@@ -127,7 +127,7 @@ class Google:
         return f"{AUTH_URL}?{urlencode(query)}"
 
     def read_state(self, state: str) -> dict[str, Any]:
-        """The signed payload, once: a bad, expired or reused state is refused."""
+        """The signed payload; a bad, expired or used state is refused. `use_state` spends it."""
         body, _, mac = state.partition(".")
         if not body or not hmac.compare_digest(mac, self._mac(body)):
             raise problem(400, "BAD_STATE", "the sign-in did not start here; try again")
@@ -135,15 +135,21 @@ class Google:
             payload = json.loads(_unb64(body))
         except (ValueError, binascii.Error) as e:
             raise problem(400, "BAD_STATE", "the sign-in did not start here; try again") from e
-        clock = self._clock()
-        if not isinstance(payload, dict) or payload.get("e", 0) < clock:
+        if not isinstance(payload, dict) or payload.get("e", 0) < self._clock():
             raise problem(400, "BAD_STATE", "the sign-in took too long (10 minutes); try again")
+        with self._lock:
+            if payload.get("n") in self._used:
+                raise problem(400, "BAD_STATE", "this sign-in was already used")
+        return payload
+
+    def use_state(self, payload: dict[str, Any]) -> None:
+        """A state works once (its code is traded right after)."""
+        clock = self._clock()
         with self._lock:
             self._used = {n: e for n, e in self._used.items() if e >= clock}
             if payload.get("n") in self._used:
                 raise problem(400, "BAD_STATE", "this sign-in was already used")
             self._used[str(payload.get("n"))] = payload["e"]
-        return payload
 
     # --- tokens --------------------------------------------------------------------------------
 
@@ -337,6 +343,7 @@ def install(app: FastAPI, routes: Routes) -> None:
             conn, row = None, db.get(AgentRow, str(state.get("a")))
             if row is None or row.removed or google_entry(row) is None:
                 raise problem(404, "UNKNOWN_AGENT", "that agent is gone")
+        google.use_state(state)
         try:
             login = google.exchange(body.code)
         except GoogleError as e:

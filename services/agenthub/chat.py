@@ -7,7 +7,8 @@
   new token once and retries.
 - External A2A agents: A2A v1.0 `SendMessage` with one TextPart to the JSON-RPC interface their
   card advertises (stored as `a2a_url`; not always `<base>/a2a/v1`), header `A2A-Version: 1.0`,
-  with the credentials their card asks for from the connection's settings. The `contextId` they
+  with the credentials their card asks for from the connection's settings; an agent the Hub
+  handed its token to (HUB_PARTNER_HOSTS) gets `Bearer hub_key` instead. The `contextId` they
   answer with is kept per connection and person, so a conversation continues; a task that asks
   for more input is continued with its `taskId`. A task still SUBMITTED or WORKING is polled with
   `GetTask` for at most 90 seconds. The reply is the TextParts of the Message, or of the Task's
@@ -86,8 +87,9 @@ def apply_external_card(row: AgentRow, card: dict[str, Any], card_url: str | Non
 
 
 def _texts(parts: Any) -> list[str]:
+    """The TextParts as they are (multi-line text and small tables included); empty ones skipped."""
     return [
-        p["text"].strip()
+        p["text"]
         for p in parts or []
         if isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"].strip()
     ]
@@ -111,7 +113,7 @@ def task_reply(task: dict[str, Any]) -> str:
             if isinstance(m, dict) and m.get("role") == "ROLE_AGENT"
         ]
         texts = _texts(agent_said[-1].get("parts")) if agent_said else []
-    return "\n\n".join(texts) or NO_TEXT.get(state, NO_REPLY)
+    return "\n".join(texts) or NO_TEXT.get(state, NO_REPLY)
 
 
 class RpcError(Exception):
@@ -131,6 +133,7 @@ class Chats:
         google: Any,
         agents_host: str | None,
         revive: Callable[[Session, AgentRow, ConnectionRow], bool] | None = None,
+        sign: Callable[[AgentRow, ConnectionRow], str | None] | None = None,
         poll_every: float = 1.0,
         budget: float = 90.0,
         sleep: Callable[[float], None] = time.sleep,
@@ -138,7 +141,7 @@ class Chats:
     ) -> None:
         self.home_runner, self.runtime, self.a2a = home_runner, runtime, a2a
         self.settings, self.google, self.agents_host = settings, google, agents_host
-        self.revive = revive
+        self.revive, self.sign = revive, sign
         self.poll_every, self.budget, self.sleep, self.clock = poll_every, budget, sleep, clock
 
     def turn(
@@ -197,6 +200,9 @@ class Chats:
             )
         values = self.settings.values(conn)
         headers, params = card_credentials(row.card, values, lambda: self._google(conn, values))
+        key = self.sign(row, conn) if self.sign is not None else None
+        if key:  # a partner that got its token from the Hub: the Hub signs as itself
+            headers["Authorization"] = f"Bearer {key}"
         ctx = db.get(ChatContextRow, (conn.id, user))
         if ctx is None:
             ctx = ChatContextRow(connection_id=conn.id, user_id=user)
@@ -259,7 +265,7 @@ class Chats:
         )
         if isinstance(result.get("message"), dict):
             answer = result["message"]
-            reply = "\n\n".join(_texts(answer.get("parts"))) or NO_REPLY
+            reply = "\n".join(_texts(answer.get("parts"))) or NO_REPLY
             return reply, None, answer.get("contextId"), None
         task = result.get("task")
         if not isinstance(task, dict):

@@ -8,9 +8,15 @@
   DELETE /connections/{id} revokes the token, the permissions and the device ownership at once.
 - Runtime checks: POST /tokens/verify, GET /ownership and GET /runtime/* answer the Gateway and the
   agents. The Hub manages and routes; the agent that owns a device still makes the final decision.
-- Running: with HUB_LAUNCHER_URL, connecting a Studio-made agent hands its token to the launcher in
-  the agents container (../scripts/launcher.mjs), which starts it; disconnecting or removing stops
-  it. The token is passed once and only its hash stays here.
+- Running (agenthub/runtime_client.py): HUB_LAUNCHER_URL is the runtime of Studio's agents (on
+  AWS the cloud runtime). Studio's registration carries the agent's files and the Hub deploys them
+  at once; connecting hands the token, the person's settings and the connection id to the runtime,
+  which starts it; disconnecting stops it, removing removes it. The token is passed once and only
+  its hash stays here. HUB_HOME_RUNNER_URL is the home's runner (LG Home Agent's chats).
+- Settings and Google (agenthub/settings.py, agenthub/oauth.py): what an agent needs per install,
+  sealed with a key from HUB_SECRET; a Google login whose refresh token never leaves the Hub.
+- Chats (agenthub/chat.py): POST /agents/{id}/chat reaches any connected agent, external ones
+  over A2A v1.0; nothing of the conversation is stored or logged.
 - People: anyone can sign up (POST /auth/signup) and log in (POST /auth/login); the session token
   is a Bearer token like the config callers' (agenthub/accounts.py). An account sees the home's own
   agents, its own, the shared ones (the catalog: GET /agents?shared=true) and whatever is connected
@@ -539,6 +545,7 @@ def create_app(
             options.hub_secret,
             sealer,
             httpx.Client(transport=options.google_transport),
+            clock=options.clock,
         )
         if options.google and options.hub_secret and sealer
         else None
@@ -1199,6 +1206,7 @@ def create_app(
         google=google,
         agents_host=agents_host,
         revive=revive,
+        sign=lambda row, conn: options.hub_key(conn.id) if options.is_partner(row.url) else None,
         poll_every=options.poll_every,
         budget=options.chat_budget,
         sleep=options.sleep,

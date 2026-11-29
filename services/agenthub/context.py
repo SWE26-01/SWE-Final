@@ -7,17 +7,22 @@ Environment (build() reads it with `Options.from_env`):
 - HUB_HOME_RUNNER_URL: the home's runner (LG Home Agent), for chats with `root`; default
   HUB_LAUNCHER_URL (one runner for everything, as in the local docker compose).
 - HUB_STUDIO_URL: Studio, to fetch an approved agent's files again when the runtime lost them.
+- HUB_PARTNER_HOSTS: agents the Hub hands their token to; its chats with them carry
+  `Bearer hub_key` (HMAC-SHA256(HUB_SECRET, connection_id), like user.decision).
 - GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI: the Google
   login of agents that declare a Google setting (no client: 503 GOOGLE_NOT_CONFIGURED).
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -37,12 +42,27 @@ class GoogleClient:
     redirect_uri: str
 
 
+def host_in(url: str | None, hosts: frozenset[str]) -> bool:
+    """The URL's host (or host:port) is one of `hosts` (agenthub/options.py does the same)."""
+    try:
+        parts = urlsplit((url or "").strip())
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not host:
+        return False
+    return host in hosts or (port is not None and f"{host}:{port}" in hosts)
+
+
 @dataclass
 class Options:
     hub_secret: str | None = None
     home_runner_url: str | None = None
     studio_url: str | None = None
     google: GoogleClient | None = None
+    # HUB_PARTNER_HOSTS: agents the Hub handed their token to; it signs its calls to them with
+    # Bearer hub_key (spec/home-a2a.md 6), chats included.
+    partner_hosts: frozenset[str] = frozenset()
     # Tests: where the calls go instead of the network, and a clock that does not wait.
     home_runner_transport: httpx.BaseTransport | None = None
     studio_transport: httpx.BaseTransport | None = None
@@ -51,6 +71,17 @@ class Options:
     poll_every: float = 1.0  # first wait between GetTask polls of an external agent
     chat_budget: float = 90.0  # longest wait for an external agent's working task
     sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.time  # OAuth states and Google token expiry
+
+    def hub_key(self, connection_id: str) -> str | None:
+        """HMAC-SHA256(HUB_SECRET, connection_id), hex: what a partner agent got with its token."""
+        if not self.hub_secret:
+            return None
+        key = self.hub_secret.encode()
+        return hmac.new(key, connection_id.encode(), hashlib.sha256).hexdigest()
+
+    def is_partner(self, url: str | None) -> bool:
+        return bool(self.hub_secret) and host_in(url, self.partner_hosts)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Options:
@@ -64,11 +95,13 @@ class Options:
             if client_id and client_secret
             else None
         )
+        partners = env.get("HUB_PARTNER_HOSTS") or ""
         return cls(
             hub_secret=env.get("HUB_SECRET") or None,
             home_runner_url=env.get("HUB_HOME_RUNNER_URL") or None,
             studio_url=env.get("HUB_STUDIO_URL") or None,
             google=google,
+            partner_hosts=frozenset(h.strip().lower() for h in partners.split(",") if h.strip()),
         )
 
 
