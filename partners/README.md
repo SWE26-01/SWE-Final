@@ -29,6 +29,8 @@ python -m partners health    # :9103
   (예: 탄수화물 에너지 비율 60% 이상 → `carb_heavy`, 20분 동안 10분당 15 mg/dL 이상 상승 → `rising_fast`).
 - 카드는 권한이 아니다. 실제 허용은 사람이 Agent Cloud에서 연결할 때 승인한 `context:`·`request:` 권한이다.
   필드는 Hub의 `GET /runtime/acl/<자기 id>`로, 기기는 LG Home Agent가 Hub로 확인한다.
+- 카드의 스킬 순서는 사람이 화면의 기능 탭에서 읽는 순서다: 에이전트 고유 스킬(`config.yaml` `skills`) → 기록 남기기 →
+  조언 → 기록 보기 → 다른 에이전트와 결론 나누기. Hub와 LG Home Agent는 순서와 상관없이 모든 스킬의 태그를 읽는다.
 
 ## 내 기록 읽기·쓰기 (`records.*`)
 
