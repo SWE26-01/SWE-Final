@@ -91,6 +91,17 @@ class Scene(_Model):
 class Skill(_Model):
     id: str
     name: str
+    description: str | None = None  # in Korean for the screens' 기능 tab; default: the agent's
+
+
+class ExtraSkill(_Model):
+    """One more thing the person can ask for in chat (its LLM's tools), on the card's skills."""
+
+    id: str
+    name: str
+    description: str
+    examples: tuple[str, ...] = ()
+    photos: bool = False  # it also reads photos sent with the words
 
 
 class ProposalText(_Model):
@@ -107,6 +118,9 @@ class RecordsText(_Model):
     write: str
     read_examples: tuple[str, ...]
     write_examples: tuple[str, ...]
+    read_name: str = "Read my records"
+    write_name: str = "Add to my records"
+    write_photos: bool = False  # a photo of what the person ate or measured can be recorded
 
 
 class RecommendText(_Model):
@@ -132,6 +146,7 @@ class AgentConf(_Model):
     proposals: dict[str, ProposalText] = {}
     records: RecordsText
     recommend: RecommendText
+    skills: tuple[ExtraSkill, ...] = ()
 
 
 class Config(_Model):

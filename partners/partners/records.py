@@ -49,6 +49,9 @@ class Kind:
 
 
 TIME = Column("time", "time", required=False)
+# Documents (not record kinds) the person may change through chat: the diet agent's daily goals.
+WRITABLE = {"goals.json"}
+
 KINDS: dict[str, dict[str, Kind]] = {
     "health": {
         "glucose": Kind(
@@ -272,6 +275,14 @@ class RecordBook:
     def document(self, name: str) -> Any:
         """A JSON file of the agent that is not a record kind (plans, targets)."""
         return json.loads((self.work_dir / name).read_text(encoding="utf-8"))
+
+    def save_document(self, name: str, data: Any) -> None:
+        """Replace one of the documents the person may change (WRITABLE) in the working folder;
+        /sim/reset brings the seed back."""
+        if name not in WRITABLE:
+            raise RecordError(f"{name} cannot be changed")
+        path = self.work_dir / name
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     def kind(self, name: Any) -> Kind:
         if not isinstance(name, str) or name not in self.kinds:

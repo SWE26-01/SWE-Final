@@ -259,7 +259,7 @@ async def test_card_offers_the_advice_skill(stack: Stack) -> None:
         assert not [t for t in skills[skill_id]["tags"] if ":" in t]  # no grant tags here
     res = await stack.http.get(f"{stack.urls['diet']}/.well-known/agent-card.json")
     diet = {s["id"]: s for s in res.json()["skills"]}["diet.recommend"]
-    assert "뭘 먹으면 될까" in diet["examples"] and diet["name"] == "메뉴 추천"
+    assert "뭘 먹으면 될까" in diet["examples"] and diet["name"] == "오늘 먹을 음식 추천"
 
 
 async def test_when_the_llm_fails_the_rules_answer_and_no_text_is_logged(
@@ -539,3 +539,76 @@ def test_a_change_outside_the_grants_or_the_values_is_refused_before_anything_is
     )
     ok = home_change(p, {"device": "bedroom_ac_temperature", "command": "SET", "value": 25.5})
     assert not isinstance(ok, str) and ok.value == 25.5
+
+
+async def test_the_diet_agent_keeps_goals_and_counts_calories() -> None:
+    """set_goal saves the person's daily goals (only in this agent's working folder); a meal is
+    recorded with its calories (4/4/9 kcal per gram); today_summary sets the day against them."""
+    outputs: list[str] = []
+    script = [
+        ("set_goal", {"kcal": 1700, "protein_g": 100}),
+        (
+            "write_record",
+            {
+                "kind": "meals",
+                "record": {
+                    "meal": "점심",
+                    "food": "비빔밥",
+                    "carb_g": 80,
+                    "protein_g": 15,
+                    "fat_g": 12,
+                },
+            },
+        ),
+        ("today_summary", {}),
+    ]
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):
+            return httpx.Response(500)
+        names = [t["function"]["name"] for t in body["tools"]]
+        assert "set_goal" in names and "today_summary" in names
+        done = [m for m in body["messages"] if m["role"] == "tool"]
+        outputs[:] = [m["content"] for m in done]
+        if len(done) < len(script):
+            name, args = script[len(done)]
+            call = {
+                "id": f"c{len(done)}",
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+            message = {"role": "assistant", "content": None, "tool_calls": [call]}
+        else:
+            message = {"role": "assistant", "content": "기록했어요."}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        text, data = reply_of(
+            await stack.chat("diet", "목표 1700kcal로 하고 점심 비빔밥 기록해 줘")
+        )
+        await stack.settle()
+    finally:
+        await stack.close()
+    assert text == "기록했어요."
+    goals = json.loads(outputs[0])["goals"]
+    assert goals["kcal"] == 1700 and goals["protein_g"] == 100 and goals["fat_g"] == 60
+    assert json.loads(outputs[1])["saved"]["kcal"] == 4 * 80 + 4 * 15 + 9 * 12
+    summary = json.loads(outputs[2])
+    assert summary["goals"]["kcal"] == 1700
+    assert summary["left"]["kcal"] == 1700 - summary["total"]["kcal"]
+    labels = [s["label"] for s in data["trace"]]
+    assert "하루 목표 저장" in labels and "오늘 먹은 양과 목표 확인" in labels
+
+
+def test_the_diet_card_shows_what_it_can_do() -> None:
+    from partners.card import build_card
+    from partners.config import Settings
+
+    skills = {s.id: s for s in build_card(Settings.from_env("diet", {})).skills}
+    assert skills["diet.goal"].name == "목표 칼로리·영양소 설정"
+    write = skills["diet.records.write"]
+    assert write.name == "사진·대화로 칼로리 계산하고 기록" and "image/jpeg" in write.input_modes
+    assert skills["diet.recommend"].name == "오늘 먹을 음식 추천"

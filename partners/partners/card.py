@@ -29,6 +29,7 @@ from .config import Settings
 
 VERSION = "0.2.0"
 TEXT = "text/plain"
+PHOTOS = ["image/jpeg", "image/png", "image/webp"]  # what a skill that reads photos takes
 
 
 def card_tags(settings: Settings) -> list[str]:
@@ -69,13 +70,25 @@ def build_card(settings: Settings) -> AgentCard:
             AgentSkill(
                 id=conf.skill.id,
                 name=conf.skill.name,
-                description=conf.description,
+                description=conf.skill.description or conf.description,
                 tags=card_tags(settings),
                 input_modes=[MEDIA_TYPE],
                 output_modes=[MEDIA_TYPE],
             ),
             *record_skills(settings),
             recommend_skill(settings),
+            *[
+                AgentSkill(
+                    id=s.id,
+                    name=s.name,
+                    description=s.description,
+                    tags=["chat"],
+                    examples=list(s.examples),
+                    input_modes=[TEXT, *PHOTOS] if s.photos else [TEXT],
+                    output_modes=[TEXT],
+                )
+                for s in conf.skills
+            ],
         ],
     )
 
@@ -101,7 +114,7 @@ def record_skills(settings: Settings) -> list[AgentSkill]:
     return [
         AgentSkill(
             id=f"{agent}.records.read",
-            name="Read my records",
+            name=records.read_name,
             description=records.read,
             tags=["records:read", *records.kinds],
             examples=list(records.read_examples),
@@ -110,11 +123,11 @@ def record_skills(settings: Settings) -> list[AgentSkill]:
         ),
         AgentSkill(
             id=f"{agent}.records.write",
-            name="Add to my records",
+            name=records.write_name,
             description=records.write,
             tags=["records:write", *records.kinds],
             examples=list(records.write_examples),
-            input_modes=modes,
+            input_modes=[*modes, *PHOTOS] if records.write_photos else modes,
             output_modes=modes,
         ),
     ]

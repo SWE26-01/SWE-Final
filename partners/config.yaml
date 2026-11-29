@@ -53,7 +53,10 @@ agents:
     port: 9101
     display: 운동 에이전트
     description: Workout agent. Adjusts today's workout from health and meal context and sets up the living room for it.
-    skill: {id: workout.plan, name: Workout plan}
+    skill:
+      id: workout.plan
+      name: 운동 계획 공유
+      description: 오늘 운동 계획과 진행 상태를 결론으로만 다른 에이전트와 나눠요.
     fields:
       plan_today: [strength_40, walk20_stretch10]
       session_state: [idle, walking, stretching, done]
@@ -91,6 +94,8 @@ agents:
         step: walk
     records:
       kinds: [workouts, inbody]
+      read_name: 내 운동·인바디 기록 보기
+      write_name: 운동·체중 기록하기
       read: >-
         Shows the person their own workout log and InBody measurements (records.read, or a Korean
         chat line). Only the person, through the Hub, sees raw records. 본인에게만 운동·인바디 기록을 보여 줍니다.
@@ -106,12 +111,24 @@ agents:
         Suggests what workout to do now from today's plan, the session in progress and the health
         agent's body state. 오늘 계획과 몸 상태를 보고 지금 할 운동을 추천합니다.
       examples: [오늘 운동 뭐 할까, 운동 추천해 줘, 지금 운동해도 될까]
+    skills:
+      - id: workout.home
+        name: 운동할 집 환경 맞추기
+        description: >-
+          운동을 시작하거나 바꿀 때 LG Home Agent에게 거실 TV 운동 영상·재생 속도·조명·음악을
+          바꿔 달라고 요청해요.
+        examples: [걷기 운동 영상 틀어 줘, 운동하게 거실 환하게 해 줘]
 
   diet:
     port: 9102
     display: 식단 에이전트
     description: Diet agent. Reads the meal log and shares only the meal balance and the minutes since the last meal.
-    skill: {id: diet.meal, name: Meal balance}
+    skill:
+      id: diet.meal
+      name: 식사 균형 공유
+      description: >-
+        식사 기록에서 결론만(탄수화물 위주인지, 마지막 식사 후 몇 분 지났는지) 다른 에이전트와
+        나눠요. 기록 자체는 나누지 않아요.
     fields:
       meal_balance: [carb_heavy, balanced, protein_rich]
       minutes_since_meal: int
@@ -127,27 +144,40 @@ agents:
         - {device: living_announcement, command: SET, value: morning_tip}
     records:
       kinds: [meals]
+      read_name: 오늘 먹은 것 보기 (목표 대비)
       read: >-
-        Shows the person their own meal log (records.read, or a Korean chat line). Only the person,
-        through the Hub, sees raw records. 본인에게만 식사 기록을 보여 줍니다.
+        오늘 먹은 음식과 칼로리·탄수화물·단백질·지방을 목표와 비교해 보여 줘요. 식사 기록은 본인에게만
+        보여요 (records.read).
+      write_name: 사진·대화로 칼로리 계산하고 기록
       write: >-
-        Adds a meal the person reports, with nutrients from its food table (records.write, or a
-        Korean chat line). 본인이 말한 식사를 기록합니다.
-      read_examples: [최근 식사 기록, 오늘 뭐 먹었는지 보여줘]
-      write_examples: [저녁에 라면이랑 김밥 먹었어, 점심에 비빔밥 먹었어]
+        먹은 음식을 말하거나 사진을 보내면 칼로리와 탄수화물·단백질·지방을 계산해 식사 기록에
+        남겨요. 사진은 음식과 양을 추정한 값이에요 (records.write).
+      write_photos: true
+      read_examples: ["오늘 몇 칼로리 먹었어?", 오늘 뭐 먹었는지 보여줘, "목표까지 얼마나 남았어?"]
+      write_examples: [점심에 비빔밥 먹었어, 이 사진 칼로리 계산해서 기록해 줘, 저녁에 라면이랑 김밥 먹었어]
     recommend:
       id: diet.recommend
-      name: 메뉴 추천
+      name: 오늘 먹을 음식 추천
       description: >-
-        Suggests what to eat next from today's meals, the health agent's glucose trend and the time
-        of day. 오늘 먹은 식사와 혈당 흐름, 시간대를 보고 다음 식사 메뉴를 추천합니다.
+        오늘 먹은 것과 목표, 건강 에이전트의 혈당 흐름, 시간대를 보고 다음 식사로 먹으면 좋을 음식을
+        추천해요.
       examples: [뭘 먹으면 될까, 저녁 뭐 먹으면 좋을까, 메뉴 추천해 줘, 배고픈데 뭐 먹지]
+    skills:
+      - id: diet.goal
+        name: 목표 칼로리·영양소 설정
+        description: >-
+          하루 목표 칼로리와 탄수화물·단백질·지방 목표를 정해 두면, 기록할 때 목표 대비로 알려 주고
+          추천에도 써요.
+        examples: [하루 1800kcal로 목표 정해 줘, 단백질은 하루 100g 목표로 해 줘, 내 목표 알려 줘]
 
   health:
     port: 9103
     display: 건강 에이전트
     description: Health agent. Watches heart rate, sleep, stress and glucose and shares only conclusions about the body.
-    skill: {id: health.monitor, name: Health monitor}
+    skill:
+      id: health.monitor
+      name: 몸 상태 공유
+      description: 혈당 추세·심박 구간·스트레스·몸 상태의 결론만 다른 에이전트와 나눠요.
     fields:
       glucose_trend: [rising_fast, stable, falling]
       heart_rate_zone: [below, in_target, above_target]
@@ -189,6 +219,8 @@ agents:
         step: relax
     records:
       kinds: [glucose, heart_rate, sleep, stress]
+      read_name: 내 건강 기록 보기
+      write_name: 혈당·심박·수면 기록하기
       read: >-
         Shows the person their own glucose, heart rate, sleep and stress records (records.read, or
         a Korean chat line). Only the person, through the Hub, sees raw records. 본인에게만 혈당·심박·수면·스트레스 기록을 보여 줍니다.
@@ -203,3 +235,10 @@ agents:
         Sums up the person's recent glucose, heart rate, stress and sleep with the trend labels;
         for reference only, never a diagnosis. 최근 혈당·심박·스트레스·수면과 흐름을 요약합니다(참고용).
       examples: [요즘 혈당 어때, 내 건강 상태 어때, 요즘 잠은 괜찮아]
+    skills:
+      - id: health.rest
+        name: 수면·휴식 환경 맞추기
+        description: >-
+          몸 상태와 스트레스를 보고 LG Home Agent에게 침실 조명·에어컨 온도·수면 모드, 거실 호흡
+          가이드와 잔잔한 음악을 요청해요.
+        examples: [내 상태 보고 수면 환경 설정해 줘, 잘 준비해 줘, 스트레스 풀리게 호흡 가이드 틀어 줘]
