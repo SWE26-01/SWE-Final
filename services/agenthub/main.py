@@ -43,7 +43,14 @@ from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from agenthub.accounts import check_password, expired, hash_password, new_session
+from agenthub.callers import make_callers
 from agenthub.cards import CardError, CardInfo, fetch_card, read_card
+from agenthub.inbox import register_inbox
+from agenthub.options import HubOptions
+from agenthub.partners import Partners
+from agenthub.reconcile import hand_back, hand_over, seed_platform_agents
+from agenthub.registry import add_agent
+from agenthub.scenario import register_scenarios
 from agenthub.store import (
     AgentRow,
     AuditRow,
@@ -61,6 +68,8 @@ from agenthub.store import (
 from common.auth import make_auth
 from common.cors import allow_dashboards
 from common.db import add_missing_columns, database_url, ensure_database, make_engine
+from common.edge import HUB as HUB_EDGE
+from common.edge import guard_edge
 from common.logs import hide_tokens_in_server_logs
 from homeconfig import HomeConfig, load_config
 from homeconfig.models import Caller, EntityId, FieldName, Role
@@ -92,6 +101,7 @@ class SignupRequest(_In):
     username: UserId
     name: Annotated[str, Field(min_length=1, max_length=40)]
     password: Annotated[str, Field(min_length=6, max_length=128)]
+    code: Annotated[str, Field(max_length=64)] | None = None  # HUB_SIGNUP_CODE, when it is set
 
 
 class LoginRequest(_In):
@@ -337,6 +347,8 @@ def _connection_out(c: ConnectionRow) -> ConnectionOut:
 
 
 def _apply_card(row: AgentRow, info: CardInfo, card: dict) -> None:
+    if row.origin == "platform" and row.name == row.id:  # config/agents.yaml gives no name
+        row.name = info.name
     row.description = info.description or row.description
     row.role = info.role or row.role
     row.space = info.space or row.space
@@ -344,54 +356,6 @@ def _apply_card(row: AgentRow, info: CardInfo, card: dict) -> None:
     row.skills = info.skills or row.skills
     row.card = card
     row.updated_at = now()
-
-
-def seed_platform_agents(db: Session, config: HomeConfig) -> None:
-    """Register the home's own agents once, connected with the devices devices.yaml gives them.
-    A platform agent the user later disconnected stays disconnected after a restart. A platform
-    agent no longer in config/agents.yaml (renamed or dropped) is removed and its devices freed."""
-    configured = {c.id for c in config.agents()}
-    stale = select(AgentRow).where(AgentRow.origin == "platform", AgentRow.removed.is_(False))
-    for row in db.scalars(stale):
-        if row.id in configured:
-            continue
-        for conn in db.scalars(
-            select(ConnectionRow).where(ConnectionRow.agent_id == row.id, ConnectionRow.active)
-        ):
-            conn.active, conn.revoked_at, conn.revoked_by = False, now(), "platform"
-        row.removed, row.updated_at = True, now()
-        audit(db, "platform", "remove", row.id, detail="no longer in config/agents.yaml")
-    for caller in config.agents():
-        row = db.get(AgentRow, caller.id)
-        if row is not None:
-            row.url = caller.url
-            continue
-        owned = config.owned_by(caller.id)
-        spaces = {config.devices[e].space for e in owned}
-        perms = [f"device:{e}" for e in owned]
-        row = AgentRow(
-            id=caller.id,
-            name=caller.id,
-            origin="platform",
-            space=spaces.pop() if len(spaces) == 1 else None,
-            url=caller.url,
-            owned_devices=owned,
-            permissions=perms,
-        )
-        db.add(row)
-        db.add(
-            ConnectionRow(
-                id=secrets.token_hex(8),
-                agent_id=caller.id,
-                space=row.space,
-                permissions=perms,
-                token_hash=None,
-                token_env=caller.token_env,
-                created_by="platform",
-            )
-        )
-        audit(db, "platform", "register", caller.id, detail="platform agent (config/agents.yaml)")
-    db.commit()
 
 
 def refresh_platform_cards(
@@ -420,12 +384,15 @@ async def keep_platform_cards(
     client: httpx.Client,
     agents_host: str | None = None,
     every: float = 10.0,
-    tries: int = 30,
+    tries: int | None = None,
 ) -> None:
-    """The agents may start after the Hub: read their cards again until all of them answered."""
-    for _ in range(tries):
+    """The agents may start after the Hub (or much later: the home runs on its own): read their
+    cards again until all of them answered, every `every` seconds (`tries` None: no limit)."""
+    done = 0
+    while tries is None or done < tries:
         if await asyncio.to_thread(refresh_platform_cards, sessions, client, agents_host) == 0:
             return
+        done += 1
         await asyncio.sleep(every)
 
 
@@ -440,6 +407,7 @@ def create_app(
     collector_transport: httpx.BaseTransport | None = None,
     launcher_url: str | None = None,
     launcher_transport: httpx.BaseTransport | None = None,
+    options: HubOptions | None = None,
 ) -> FastAPI:
     """Build the Hub. Tables are created and platform agents seeded at startup; their Agent Cards
     are read in the background (`sync_cards=False` skips that, for tests). With `collector_url`
@@ -470,6 +438,8 @@ def create_app(
         else None
     )
     auth = make_auth(config)
+    options = options or HubOptions()  # evening scenario settings (agenthub/options.py)
+    partners = Partners(options, agents_host)
 
     def launch(row: AgentRow, token: str | None) -> str | None:
         """Start (token) or stop (None) a Studio-made agent in the agents container."""
@@ -516,12 +486,14 @@ def create_app(
 
     app = FastAPI(title="Agent Hub", version="0.1.0", lifespan=lifespan)
     allow_dashboards(app, config)
+    guard_edge(app, HUB_EDGE)  # requests through the cloud edge: allowed routes only
 
     def get_db() -> Iterator[Session]:
         with sessions() as db:
             yield db
 
     DB = Annotated[Session, Depends(get_db)]
+    callers = make_callers(config, get_db)  # agents with Hub-issued tokens too (callers.py)
     bearer = HTTPBearer(auto_error=False)
     Cred = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
@@ -620,7 +592,10 @@ def create_app(
 
     @app.post("/auth/signup", status_code=status.HTTP_201_CREATED)
     def signup(body: SignupRequest, db: DB) -> SessionOut:
-        """Make an account and log it in. Open to anyone (a demo: no terms, no e-mail check)."""
+        """Make an account and log it in. Open to anyone (a demo: no terms, no e-mail check),
+        or to whoever knows HUB_SIGNUP_CODE when it is set."""
+        if not options.signup_allowed(body.code):
+            raise _problem(403, "BAD_SIGNUP_CODE", "a sign-up code is needed")
         taken = (
             body.username in config.callers
             or body.username in RESERVED_IDS
@@ -677,7 +652,7 @@ def create_app(
         ]
 
     @app.get("/ownership")
-    def ownership(db: DB, _: Anyone) -> dict[str, str | None]:
+    def ownership(db: DB, _: callers.runtime) -> dict[str, str | None]:
         now_owned = owners(db)
         return {entity: now_owned.get(entity) for entity in config.devices}
 
@@ -762,6 +737,8 @@ def create_app(
     def discover_agent(body: DiscoverRequest, db: DB, who: User) -> AgentOut:
         """Register an external agent from its Agent Card. Registering grants nothing: the agent
         works only after the user connects it and approves its permissions."""
+        if not options.may_discover(body.card_url):
+            raise _problem(422, "HOST_NOT_ALLOWED", "agents are added only from known hosts")
         try:
             card = fetch_card(cards, body.card_url, agents_host)
             info = read_card(card)
@@ -773,10 +750,7 @@ def create_app(
         old = db.get(AgentRow, agent_id)
         if old is not None and not old.removed:
             raise _problem(409, "AGENT_EXISTS", f"agent {agent_id!r} is already registered")
-        if old is not None:
-            db.delete(old)
-            db.flush()
-        unknown = [d for d in info.owned_devices if d not in config.devices]
+        unknown = [d for d in info.devices() if d not in config.devices]
         if unknown:
             raise _problem(
                 422, "INVALID_CARD", f"card claims unknown devices: {', '.join(unknown)}"
@@ -792,11 +766,11 @@ def create_app(
             skills=info.skills,
             owned_devices=info.owned_devices,
             provided_fields=info.provided_fields,
-            permissions=[f"device:{d}" for d in info.owned_devices],
+            permissions=info.permissions(),
             card=card,
             created_by=who.id,
         )
-        db.add(row)
+        row = add_agent(db, row)  # takes over a removed registration's row (registry.py)
         audit(db, who.id, "discover", agent_id, detail=info.base_url)
         db.commit()
         return _agent_out(row, None, view_of(db, who.id))
@@ -827,11 +801,14 @@ def create_app(
         conn = active_connection(db, agent_id)
         if conn is not None:
             _revoke(conn, who)
+            hand_back(db, config, conn, who)  # devices LG Home Agent handed over go back
         row.removed = True
         row.updated_at = now()
         audit(db, who.id, "remove", agent_id)
         db.commit()
         launch(row, None)
+        if conn is not None:
+            partners.take_back(row, conn.id)  # spec 6: DELETE <base>/hub/connection
         return _agent_out(row, None, view_of(db, who.id))
 
     @app.post("/agents/{agent_id}/share")
@@ -948,6 +925,7 @@ def create_app(
         unknown = [d for d in devices + asked if d not in config.devices]
         if unknown:
             raise _problem(422, "UNKNOWN_DEVICE", f"unknown devices: {', '.join(unknown)}")
+        hand_over(db, row, devices, who)  # a Studio agent takes them from LG Home Agent (5.2)
         taken = {d: o for d, o in owners(db).items() if d in devices and o != row.id}
         if taken:
             holders = ", ".join(sorted(set(taken.values())))
@@ -977,6 +955,8 @@ def create_app(
         db.add(conn)
         audit(db, who.id, "connect", row.id, conn.id, detail=f"{len(approved)} permissions")
         db.commit()
+        if (handed := partners.hand_over(row, conn.id, token)) is not None:  # spec 6: partners
+            return Connected(**_connection_out(conn).model_dump(), token=None, launch=handed)
         return Connected(
             **_connection_out(conn).model_dump(), token=token, launch=launch(row, token)
         )
@@ -989,17 +969,18 @@ def create_app(
         if not conn.active:
             raise _problem(409, "ALREADY_REVOKED", f"connection {connection_id} is already revoked")
         _revoke(conn, who)
+        hand_back(db, config, conn, who)  # devices LG Home Agent handed over go back
         audit(db, who.id, "disconnect", conn.agent_id, conn.id)
         db.commit()
         row = db.get(AgentRow, conn.agent_id)
+        partners.take_back(row, conn.id)  # spec 6: DELETE <base>/hub/connection
         stopped = launch(row, None) if row is not None else None
         return Launched(**_connection_out(conn).model_dump(), launch=stopped)
 
     @app.post("/tokens/verify")
-    def verify_token(body: VerifyRequest, db: DB, who: Anyone) -> VerifyResult:
-        """For the Gateway and the agents: is this Hub-issued token connected, and for what?"""
-        if who.role not in (Role.AGENT, Role.SERVICE):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "agents and services only")
+    def verify_token(body: VerifyRequest, db: DB, _: callers.verifier) -> VerifyResult:
+        """For the Gateway and the agents (also with their own Hub-issued token): is this
+        Hub-issued token connected, and for what?"""
         conn = db.scalars(
             select(ConnectionRow).where(
                 ConnectionRow.token_hash == token_hash(body.token), ConnectionRow.active
@@ -1012,16 +993,18 @@ def create_app(
         )
 
     @app.get("/runtime/peers")
-    def runtime_peers(db: DB, _: Anyone) -> dict[str, str]:
+    def runtime_peers(db: DB, _: callers.runtime) -> dict[str, str]:
         """A2A base URL of every connected agent (what agents/shared.json5 `peers` lists today)."""
         conns = {c.agent_id for c in db.scalars(select(ConnectionRow).where(ConnectionRow.active))}
         rows = db.scalars(select(AgentRow).where(AgentRow.id.in_(conns)))
         return {r.id: r.url for r in rows if r.url}
 
     @app.get("/runtime/acl/{agent_id}")
-    def runtime_acl(agent_id: str, db: DB, _: Anyone) -> dict[str, list[str]]:
+    def runtime_acl(agent_id: str, db: DB, who: callers.runtime) -> dict[str, list[str]]:
         """Which connected agents the user allowed to read which of `agent_id`'s context fields
-        (`context:<agent_id>.<field>` permissions): the plugin's `fieldAcl`, from the Hub."""
+        (`context:<agent_id>.<field>` permissions): the plugin's `fieldAcl`, from the Hub. An agent
+        with a Hub-issued token reads only its own."""
+        callers.only_self(who, agent_id)
         acl: dict[str, list[str]] = {}
         for c in db.scalars(select(ConnectionRow).where(ConnectionRow.active)):
             for p in c.permissions:
@@ -1063,6 +1046,19 @@ def create_app(
             agent_id=agent_id, hub=[_audit_out(r) for r in rows], flows=flows, collector=state
         )
 
+    # The evening scenario (docs/evening-scenario.md 5.1): the inbox and the scenario runner.
+    register_inbox(app, get_db, callers, partners)
+    register_scenarios(
+        app,
+        config,
+        sessions,
+        callers,
+        options,
+        agents_host=agents_host,
+        collector_url=collector_url,
+        collector_headers={"Authorization": f"Bearer {operator.token}"} if operator else {},
+        collector_transport=collector_transport,
+    )
     return app
 
 
@@ -1090,4 +1086,5 @@ def build() -> FastAPI:
         agents_host=os.environ.get("HUB_AGENTS_HOST") or None,
         collector_url=os.environ.get("HUB_COLLECTOR_URL", "http://127.0.0.1:8200") or None,
         launcher_url=os.environ.get("HUB_LAUNCHER_URL") or None,
+        options=HubOptions.from_env(),
     )

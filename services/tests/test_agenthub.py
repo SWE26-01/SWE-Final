@@ -153,22 +153,59 @@ def test_search_by_skill_space_and_text(hub):
 
 def test_each_device_keeps_one_owner(hub):
     hub.post("/agents", json=bedroom_agent(), headers=STUDIO)
+    other = bedroom_agent(id="bedroom-other-cd34", owned_devices=[SLEEP], permissions=[])
+    other["permissions"] = [f"device:{SLEEP}"]
+    hub.post("/agents", json=other, headers=STUDIO)
     body = {"agent_id": BEDROOM_AGENT}
-    taken = hub.post("/connections", json=body, headers=USER)
-    assert taken.status_code == 409
-    detail = taken.json()["detail"]
-    assert detail["reason_code"] == "OWNERSHIP_CONFLICT" and detail["owners"][SLEEP] == "root"
 
-    free_root(hub)
+    # LG Home Agent hands just those devices over and stays connected (evening-scenario.md 5.2).
     r = hub.post("/connections", json=body, headers=USER)
     assert r.status_code == 201
     conn = r.json()
     assert conn["token"] and not conn["platform"]
     assert conn["token_env"] == "AGENT_TOKEN_BEDROOM_SLEEP_MODE_AB12"
-    assert hub.get("/ownership", headers=USER).json()[SLEEP] == BEDROOM_AGENT
+    owners = hub.get("/ownership", headers=USER).json()
+    assert {e for e, o in owners.items() if o == BEDROOM_AGENT} == set(BEDROOM_DEVICES)
+    assert {o for e, o in owners.items() if e not in BEDROOM_DEVICES} == {"root"}
+    root = hub.get("/connections?agent_id=root&active=true", headers=USER).json()[0]
+    assert len(root["permissions"]) == len(CONFIG.devices) - len(BEDROOM_DEVICES)
+    handover = [a for a in hub.get("/audit", headers=USER).json() if a["action"] == "handover"]
+    assert handover[0]["agent_id"] == "root" and BEDROOM_AGENT in handover[0]["detail"]
+
+    # Another Studio agent does not take a device from it.
     assert hub.post("/connections", json=body, headers=USER).status_code == 409  # already
+    taken = hub.post("/connections", json={"agent_id": other["id"]}, headers=USER)
+    assert taken.status_code == 409
+    detail = taken.json()["detail"]
+    assert detail["reason_code"] == "OWNERSHIP_CONFLICT"
+    assert detail["owners"][SLEEP] == BEDROOM_AGENT
+
+    # Root reconnecting asks for all its devices: the Studio agent holds some.
+    free_root(hub)
     back = hub.post("/connections", json={"agent_id": "root"}, headers=USER)
     assert back.json()["detail"]["owners"][SLEEP] == BEDROOM_AGENT
+
+
+def test_devices_go_back_to_lg_home_agent_when_the_studio_agent_leaves(hub):
+    hub.post("/agents", json=bedroom_agent(), headers=STUDIO)
+    conn = hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER).json()
+    assert hub.get("/ownership", headers=USER).json()[SLEEP] == BEDROOM_AGENT
+    hub.delete(f"/connections/{conn['id']}", headers=USER)
+    assert hub.get("/ownership", headers=USER).json() == dict.fromkeys(CONFIG.devices, "root")
+    actions = [a["action"] for a in hub.get("/audit", headers=USER).json()]
+    assert actions[:2] == ["disconnect", "handback"]
+
+    hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER)
+    hub.delete(f"/agents/{BEDROOM_AGENT}", headers=USER)  # removing it gives them back too
+    assert hub.get("/ownership", headers=USER).json() == dict.fromkeys(CONFIG.devices, "root")
+
+    # A check that fails after the handover changes nothing.
+    reads = bedroom_agent(id="bedroom-reads-ef56")
+    reads["permissions"] = [*reads["permissions"], "context:nobody.stress"]
+    assert hub.post("/agents", json=reads, headers=STUDIO).status_code == 201
+    r = hub.post("/connections", json={"agent_id": reads["id"]}, headers=USER)
+    assert r.status_code == 422 and r.json()["detail"]["reason_code"] == "UNKNOWN_AGENT"
+    assert hub.get("/ownership", headers=USER).json() == dict.fromkeys(CONFIG.devices, "root")
 
 
 def test_only_the_user_connects_and_disconnects(hub):
