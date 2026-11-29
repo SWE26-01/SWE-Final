@@ -178,4 +178,12 @@ export type ChatReply = {
   routed?: boolean
   reason?: string | null
   connected?: { id: string; name: string; permissions: string[] }[]
+  /** the A2A path the answer took: Hub catalog, connect, SendMessage, the agent's own queries */
+  trace?: TraceStep[]
 }
+
+/** One step of a routed chat (labels only, never a value). */
+export type TraceStep = { from: string; to: string; kind: string; label: string }
+
+/** Hub POST /agents/root/route: who LG Home Agent will ask, before anything is sent. */
+export type ChatRoute = { agent_id: string; agent_name?: string | null; reason?: string | null; will_connect?: boolean }

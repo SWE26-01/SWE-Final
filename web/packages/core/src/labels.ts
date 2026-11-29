@@ -61,6 +61,7 @@ export const HOME_NAMES: Record<string, string> = {
   documentation: "문서 검색 에이전트",
   mock: "테스트 에이전트",
   user: "나", // the person, in Collector events (to/from "user")
+  hub: "허브", // the Hub, in a routed chat's trace
   // Agents removed on 2026-11-29: older Collector history still names them.
   room1: "내 방 에이전트",
   room2: "보호 방 에이전트",

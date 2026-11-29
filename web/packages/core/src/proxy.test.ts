@@ -13,6 +13,7 @@ test("the calls the screens make pass", () => {
     ["hub", "POST", "agents/my-room-meeting-mode-ab12/share"],
     ["hub", "POST", "agents/root/star"],
     ["hub", "POST", "agents/assistant-ab12/chat"],
+    ["hub", "POST", "agents/root/route"],
     ["hub", "POST", "agents/routine-ab12/run"],
     ["hub", "GET", "scenarios/evening"],
     ["hub", "POST", "scenarios/evening/next"],
@@ -35,6 +36,7 @@ test("the calls the screens make pass", () => {
 test("service-only, device and unknown calls are refused", () => {
   for (const [service, method, path] of [
     ["hub", "POST", "tokens/verify"], // agents and services only
+    ["hub", "POST", "agents/diet/route"], // only the home's own conversation is routed
     ["hub", "POST", "agents"], // Studio registers, not the screens
     ["hub", "GET", "runtime/peers"],
     ["hub", "POST", "auth/login"], // only through app/api/auth, which keeps the token in a cookie

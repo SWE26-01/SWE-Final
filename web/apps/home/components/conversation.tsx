@@ -4,15 +4,15 @@
 // (the Hub may hand a message to the agent that fits, connecting it first without device permissions),
 // and what the agents tell and propose on their own (Hub inbox; 수락 runs it right away). The person's
 // own lines and the replies stay only in this browser; the inbox comes from the Hub.
-import { ArrowRight, ArrowUp, Link2, Loader2, ShieldCheck } from "lucide-react"
+import { ArrowRight, ArrowUp, Link2, ShieldCheck } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { api } from "@workspace/core/api"
+import { type ApiError, api } from "@workspace/core/api"
 import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@workspace/core/components/inbox"
 import { Markdown } from "@workspace/core/components/markdown"
 import { agentIconOf } from "@workspace/core/icons"
 import { MEDICAL_NOTE, clockText, nameOf } from "@workspace/core/labels"
-import type { Agent, ChatReply, InboxItem } from "@workspace/core/types"
+import type { Agent, ChatReply, ChatRoute, InboxItem, TraceStep } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
@@ -26,6 +26,7 @@ type Line = {
   agentName?: string | null
   routed?: boolean
   connected?: ChatReply["connected"]
+  trace?: TraceStep[]
 }
 type Entry = { key: string; ts: number; line?: Line; item?: InboxItem }
 
@@ -51,6 +52,13 @@ function save(lines: Line[]) {
 }
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
+
+/** "식단 에이전트와", "건강 에이전트와": the particle after the name's last syllable. */
+function withParticle(name: string) {
+  const last = name.charCodeAt(name.length - 1)
+  const batchim = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 !== 0
+  return `${name}${batchim ? "과" : "와"}`
+}
 
 const dayText = (ts: number) => new Date(ts).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })
 
@@ -91,6 +99,7 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
       <div className="grid min-w-0 gap-1.5">
         <Speaker id={id} name={name} ts={line.ts} via={Boolean(line.routed && id !== "root")} />
         <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={line.text} /></div>
+        {line.trace && line.trace.length > 0 && <Trace steps={line.trace} agents={agents} />}
         {line.connected?.map((c) => (
           <p key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <Link2 className="size-3.5" strokeWidth={1.5} />
@@ -100,6 +109,34 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
         ))}
       </div>
     </li>
+  )
+}
+
+/** The A2A path an answer took, step by step (labels only, never a value). */
+function Trace({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
+  return (
+    <ol aria-label="통신 과정" className="grid gap-1.5 rounded-lg border px-3 py-2.5 text-xs text-muted-foreground">
+      <li className="text-foreground/80">이 답이 나온 통신 과정</li>
+      {steps.map((t, i) => (
+        <li key={i} className="grid grid-cols-[14px_1fr] gap-2">
+          <span className="tabular-nums">{i + 1}</span>
+          <span>
+            <span className="text-foreground/80">{nameOf(t.from, agents)}</span>
+            {t.to && t.to !== t.from && <> → <span className="text-foreground/80">{nameOf(t.to, agents)}</span></>}
+            {" · "}{t.label}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** Three dots that bounce while an agent is answering. */
+function Typing() {
+  return (
+    <span className="inline-flex items-center gap-1" aria-hidden="true">
+      {[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/70" style={{ animationDelay: `${i * 140}ms` }} />)}
+    </span>
   )
 }
 
@@ -128,7 +165,8 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
 }) {
   const [lines, setLines] = useState<Line[]>([])
   const [text, setText] = useState("")
-  const [asking, setAsking] = useState(false)
+  const [talking, setTalking] = useState<{ id: string; name: string } | null>(null)
+  const asking = talking !== null
   const [error, setError] = useState<string | null>(null)
   const { busy, answer, merge } = useProposalAnswers(inbox.reload)
   const scroller = useRef<HTMLDivElement>(null)
@@ -175,10 +213,20 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
     write((now) => [...now, { id: newId(), ts: Date.now(), from: "me", text: message }])
     setText("")
     requestAnimationFrame(grow)
-    setAsking(true)
+    setTalking({ id: "root", name: nameOf("root") })
     setError(null)
     try {
-      const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body: { message } })
+      // Who LG Home Agent will ask, so the screen can say so while it waits. A Hub without routing
+      // answers 404: then LG Home Agent answers itself.
+      let route: ChatRoute | null = null
+      try {
+        route = await api<ChatRoute>("hub/agents/root/route", { method: "POST", body: { message } })
+        setTalking({ id: route.agent_id, name: route.agent_name || nameOf(route.agent_id, agents) })
+      } catch (err) {
+        if ((err as ApiError).status === 401) throw err
+      }
+      const body = route ? { message, agent_id: route.agent_id } : { message }
+      const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body })
       write((now) => [
         ...now,
         {
@@ -190,13 +238,14 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
           agentName: r.agent_name ?? null,
           routed: r.routed ?? false,
           connected: r.connected ?? [],
+          trace: r.trace ?? [],
         },
       ])
       if (r.connected?.length) onConnected()
     } catch (err) {
       setError((err as Error).message)
     } finally {
-      setAsking(false)
+      setTalking(null)
     }
   }
 
@@ -235,10 +284,10 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
                 ),
               ]
             })}
-            {asking && (
-              <li className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-label="답을 기다리는 중">
-                <Tile id="root" />
-                <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />알맞은 에이전트를 찾아 묻는 중</p>
+            {talking && (
+              <li className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-live="polite">
+                <Tile id={talking.id} />
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">{withParticle(talking.name)} 대화 중<Typing /></p>
               </li>
             )}
           </ol>
@@ -269,7 +318,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
             className="max-h-32 min-h-9 flex-1 resize-none bg-transparent py-2 text-base leading-snug outline-none placeholder:text-muted-foreground"
           />
           <Button type="submit" size="icon" className="size-9 shrink-0 rounded-lg" disabled={asking || !text.trim()} aria-label="보내기">
-            {asking ? <Loader2 className="animate-spin" /> : <ArrowUp strokeWidth={2} />}
+            <ArrowUp strokeWidth={2} />
           </Button>
         </form>
       </div>

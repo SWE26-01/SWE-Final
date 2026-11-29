@@ -22,6 +22,7 @@ export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
       /^connections$/,
       /^agents\/discover$/,
       new RegExp(`^agents/${ID}/(refresh|share|star|chat|run)$`),
+      /^agents\/root\/route$/, // who LG Home Agent will ask, before the chat itself
       /^scenarios\/evening\/(next|play|reset)$/,
       /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
       /^oauth\/google\/start$/, // answers Google's sign-in address; Google comes back to app/api/oauth/google/callback
