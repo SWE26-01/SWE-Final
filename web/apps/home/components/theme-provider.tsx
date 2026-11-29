@@ -3,6 +3,8 @@
 import * as React from "react"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
 
+import { Motion } from "@workspace/core/components/motion"
+
 function ThemeProvider({
   children,
   ...props
@@ -16,7 +18,7 @@ function ThemeProvider({
       {...props}
     >
       <ThemeHotkey />
-      {children}
+      <Motion>{children}</Motion>
     </NextThemesProvider>
   )
 }

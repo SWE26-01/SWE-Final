@@ -99,7 +99,7 @@ function SheetHost() {
       agents={agents}
       devices={devices}
       online={online[id]}
-      initialTab={(params.get("panel") as AgentTab) || "overview"}
+      initialTab={(params.get("panel") as AgentTab) || undefined}
       onClose={closeAgent}
       onChanged={reload}
     />

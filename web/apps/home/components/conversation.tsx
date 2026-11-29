@@ -14,6 +14,7 @@ import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@wo
 import { Markdown } from "@workspace/core/components/markdown"
 import { agentIconOf } from "@workspace/core/icons"
 import { MEDICAL_NOTE, clockText, nameOf } from "@workspace/core/labels"
+import { AnimatePresence, motion, rise, swap, unfold } from "@workspace/core/components/motion"
 import { MAX_PHOTOS, type Photo, preparePhoto } from "@workspace/core/photos"
 import type { Agent, ChatReply, InboxItem, TraceStep } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
@@ -113,13 +114,13 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
     <>
       {asked.map((a, i) => (
         // The agents LG Home Agent asked answer first; LG Home Agent's own word closes the turn below.
-        <li key={`${a.id}-${i}`} className="grid grid-cols-[32px_1fr] gap-x-3">
+        <motion.li key={`${a.id}-${i}`} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
           <Tile id={a.id} />
           <div className="grid min-w-0 gap-1.5">
             <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via />
             <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
           </div>
-        </li>
+        </motion.li>
       ))}
       <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={asked.length === 0 && Boolean(line.routed && id !== "root")} />
     </>
@@ -128,7 +129,7 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
 
 function AgentReply({ id, name, line, agents, onOpenAgent, via }: { id: string; name: string; line: Line; agents: Agent[]; onOpenAgent: (id: string) => void; via: boolean }) {
   return (
-    <li className="grid grid-cols-[32px_1fr] gap-x-3">
+    <motion.li {...rise(0)} className="grid grid-cols-[32px_1fr] gap-x-3">
       <Tile id={id} />
       <div className="grid min-w-0 gap-1.5">
         <Speaker id={id} name={name} ts={line.ts} via={via} />
@@ -142,7 +143,7 @@ function AgentReply({ id, name, line, agents, onOpenAgent, via }: { id: string; 
           </p>
         ))}
       </div>
-    </li>
+    </motion.li>
   )
 }
 
@@ -155,7 +156,13 @@ function Trace({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
         이 답이 나온 통신 과정 · {steps.length}단계
         <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} strokeWidth={1.75} />
       </button>
-      {open && <TraceSteps steps={steps} agents={agents} />}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div key="steps" {...unfold} className="overflow-hidden">
+            <TraceSteps steps={steps} agents={agents} />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -331,7 +338,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
   const empty = lines.length === 0 && (inbox.data?.length ?? 0) === 0
   let lastDay = ""
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label="LG Home Agent와 대화">
+    <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} className="flex min-h-0 flex-1 flex-col break-keep" aria-label="LG Home Agent와 대화">
       <div ref={scroller} onScroll={onScroll} role="log" aria-live="polite" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-4">
         {(inbox.data ?? []).some((i) => i.run) && (
           <p className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
@@ -357,7 +364,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
                   <li key={`sep-${e.key}`} className="text-center text-xs text-muted-foreground">{newRun ? "새 저녁 시나리오" : day}</li>
                 ) : null,
                 e.line?.from === "me" ? (
-                  <li key={e.key} className="ml-auto grid max-w-[80%] justify-items-end gap-1.5">
+                  <motion.li key={e.key} {...rise(0)} className="ml-auto grid max-w-[80%] justify-items-end gap-1.5">
                     {e.line.photos && e.line.photos.length > 0 && (
                       <span className="flex flex-wrap justify-end gap-1.5">
                         {e.line.photos.map((src, i) => (
@@ -367,7 +374,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
                       </span>
                     )}
                     {e.line.text && <span className="rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-primary-foreground">{e.line.text}</span>}
-                  </li>
+                  </motion.li>
                 ) : e.line ? (
                   <AgentLine key={e.key} line={e.line} agents={agents} onOpenAgent={onOpenAgent} />
                 ) : (
@@ -376,10 +383,15 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
               ]
             })}
             {talking && (
-              <li className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-live="polite">
+              <motion.li {...rise(0)} className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-live="polite">
                 <Tile id={talking.id} />
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">{talking.text}<Typing /></p>
-              </li>
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span key={talking.text} {...swap}>{talking.text}</motion.span>
+                  </AnimatePresence>
+                  <Typing />
+                </p>
+              </motion.li>
             )}
           </ol>
         )}
@@ -400,13 +412,13 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
         {(photos.length > 0 || preparing) && (
           <div className="mb-2 flex gap-2" aria-label="보낼 사진">
             {photos.map((p, i) => (
-              <span key={i} className="relative">
+              <motion.span key={p.thumb.slice(-24)} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.18 }} className="relative">
                 {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL preview */}
                 <img src={p.thumb} alt={`보낼 사진 ${i + 1}`} className="size-16 rounded-xl border object-cover" />
                 <button type="button" onClick={() => setPhotos((now) => now.filter((_, j) => j !== i))} aria-label={`사진 ${i + 1} 빼기`} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-foreground text-background">
                   <X className="size-3" strokeWidth={2.5} />
                 </button>
-              </span>
+              </motion.span>
             ))}
             {preparing && <span className="grid size-16 place-items-center rounded-xl border text-muted-foreground"><Loader2 className="size-4 animate-spin" /></span>}
           </div>
@@ -431,7 +443,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
           </Button>
         </form>
       </div>
-    </section>
+    </motion.section>
   )
 }
 

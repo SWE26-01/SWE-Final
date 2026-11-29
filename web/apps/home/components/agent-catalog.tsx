@@ -6,6 +6,8 @@
 import { Search } from "lucide-react"
 import { useEffect, useState } from "react"
 
+import { motion, rise } from "@workspace/core/components/motion"
+
 import { useApi } from "@workspace/core/api"
 import { agentIcon } from "@workspace/core/icons"
 import { agentNote, displayName } from "@workspace/core/labels"
@@ -25,13 +27,15 @@ type CatalogProps = {
 /** Connected first, then the person's own, then the rest by name. */
 const order = (a: Agent) => (a.connected ? 0 : a.mine ? 1 : 2)
 
-function AgentCard({ agent, onSelect }: { agent: Agent; onSelect: (a: Agent) => void }) {
+function AgentCard({ agent, onSelect, index = 0 }: { agent: Agent; onSelect: (a: Agent) => void; index?: number }) {
   const tone = toneOf(agent.id)
   const Icon = agentIcon(agent)
   return (
-    <button
+    <motion.button
       type="button"
       onClick={() => onSelect(agent)}
+      {...rise(index)}
+      whileTap={{ scale: 0.98 }}
       className="flex min-w-0 flex-col items-start gap-3 rounded-2xl border bg-card p-3.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-primary"
     >
       <span className={cn("grid size-10 place-items-center rounded-xl", tone.icon)}><Icon className="size-5" strokeWidth={1.75} /></span>
@@ -48,7 +52,7 @@ function AgentCard({ agent, onSelect }: { agent: Agent; onSelect: (a: Agent) => 
           <span className="text-primary">연결하기</span>
         )}
       </span>
-    </button>
+    </motion.button>
   )
 }
 
@@ -82,7 +86,7 @@ function Results({ agents, error, onRetry, onSelect, term }: CatalogProps & { te
       </p>
       {cards.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{term ? "찾는 에이전트가 없어요. 하는 일로 찾아보세요" : "등록된 에이전트가 없어요"}</p>}
       <div className="grid grid-cols-2 gap-3">
-        {cards.map((agent) => <AgentCard key={agent.id} agent={agent} onSelect={onSelect} />)}
+        {cards.map((agent, i) => <AgentCard key={agent.id} agent={agent} onSelect={onSelect} index={i} />)}
       </div>
     </>
   )

@@ -33,6 +33,7 @@ import { fieldStatus, isGoogleSignIn, missingSettings, typedSettings } from "../
 import { GoogleSetupForm, useGoogleSetup } from "./google-setup.tsx"
 import type { Agent, Connection, Device, Flow, SettingField, SettingsStatus } from "../types.ts"
 import { AgentAvatar, Status, StarButton } from "./bits.tsx"
+import { motion, rise } from "./motion.tsx"
 import { useConfirm } from "./confirm.tsx"
 import { Markdown } from "./markdown.tsx"
 
@@ -473,7 +474,7 @@ function Abilities({ agent, onTry }: { agent: Agent; onTry?: (example: string) =
       </p>
       <ol className="grid gap-2">
         {skills.map((s, i) => (
-          <li key={`${s.name}-${i}`} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
+          <motion.li key={`${s.name}-${i}`} {...rise(i)} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
             <span className="grid size-7 place-items-center rounded-full bg-primary/10 text-sm font-medium text-primary tabular-nums">{i + 1}</span>
             <div className="grid min-w-0 gap-1.5 break-keep">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -497,7 +498,7 @@ function Abilities({ agent, onTry }: { agent: Agent; onTry?: (example: string) =
                 </div>
               )}
             </div>
-          </li>
+          </motion.li>
         ))}
       </ol>
       {agent.card_url && <p className="truncate font-mono text-[11px] text-muted-foreground" title={agent.card_url}>{agent.card_url}</p>}

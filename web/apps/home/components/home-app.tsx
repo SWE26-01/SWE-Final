@@ -12,6 +12,7 @@ import { toast } from "sonner"
 import { logout, useApi } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
 import { StudioChat } from "@workspace/core/components/studio-chat"
+import { motion, rise } from "@workspace/core/components/motion"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
@@ -496,14 +497,14 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
           </Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             <div className="grid gap-6">
-              {loading ? <Skeleton className="h-40 rounded-2xl" /> : <HomeCard home={home} onOpen={() => go("home")} />}
+              {loading ? <Skeleton className="h-40 rounded-2xl" /> : <motion.div {...rise(0)}><HomeCard home={home} onOpen={() => go("home")} /></motion.div>}
               <AgentCatalog
                 agents={agents.data}
                 error={agents.error}
                 onRetry={agents.reload}
                 query={query}
                 onQuery={setQuery}
-                onSelect={(a) => open({ agent: a.id, tab: a.connected ? "overview" : "connect" })}
+                onSelect={(a) => open({ agent: a.id, tab: a.connected || a.abilities?.length ? undefined : "connect" })}
               />
             </div>
           </main>

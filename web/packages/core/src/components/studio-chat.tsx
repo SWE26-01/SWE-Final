@@ -17,6 +17,7 @@ import { api, useApi } from "../api.ts"
 import { permission, timeAgo } from "../labels.ts"
 import type { Device } from "../types.ts"
 import { GoogleSetupForm, useGoogleSetup } from "./google-setup.tsx"
+import { AnimatePresence, motion, rise, swap, unfold } from "./motion.tsx"
 
 /** What has to be there first: the person's Google login. */
 type Need = { kind: string; provider: string; service: string; scopes?: string[]; why: string }
@@ -107,13 +108,15 @@ function Working() {
     return () => window.clearInterval(t)
   }, [])
   return (
-    <div className="flex items-center gap-3" aria-live="polite">
+    <motion.div {...rise(0)} className="flex items-center gap-3" aria-live="polite">
       <StudioMark />
-      <span className="text-[15px] text-muted-foreground">{WORKING[i]}</span>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span key={WORKING[i]} {...swap} className="text-[15px] text-muted-foreground">{WORKING[i]}</motion.span>
+      </AnimatePresence>
       <span className="inline-flex items-center gap-1" aria-hidden="true">
         {[0, 1, 2].map((n) => <span key={n} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60" style={{ animationDelay: `${n * 140}ms` }} />)}
       </span>
-    </div>
+    </motion.div>
   )
 }
 
@@ -188,14 +191,18 @@ function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null 
             {open ? "접기" : "자세히"}
             <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
           </button>
-          {open && (
-            <ul className="grid gap-2 border-t pt-3 text-sm">
-              {more.map((line) => <Line key={line}>{line}</Line>)}
-              {rights.map((line) => <Line key={line}>{line}</Line>)}
-              {tools.length > 0 && <Line>위의 도구만 써요. 셸이나 파일 도구는 없어요</Line>}
-              {draft.warnings.map((w) => <Line key={w}>{w}</Line>)}
-            </ul>
-          )}
+          <AnimatePresence initial={false}>
+            {open && (
+              <motion.div key="details" {...unfold} className="overflow-hidden">
+                <ul className="grid gap-2 border-t pt-3 text-sm">
+                  {more.map((line) => <Line key={line}>{line}</Line>)}
+                  {rights.map((line) => <Line key={line}>{line}</Line>)}
+                  {tools.length > 0 && <Line>위의 도구만 써요. 셸이나 파일 도구는 없어요</Line>}
+                  {draft.warnings.map((w) => <Line key={w}>{w}</Line>)}
+                </ul>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </>
       )}
     </div>
@@ -219,7 +226,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
   const checking = google && !googleSetup.data && !googleSetup.error
   const [setupOpen, setSetupOpen] = useState(false)
   return (
-    <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
+    <motion.div {...rise(0)} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
       <StudioMark className="mt-0.5" />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         {draft.status === "clarify" ? (
@@ -277,7 +284,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
           </>
         )}
       </div>
-    </div>
+    </motion.div>
   )
 }
 
@@ -390,17 +397,17 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4">
         {empty ? (
           <div className="mx-auto grid h-full max-w-xl content-center gap-8 py-8">
-            <div className="grid justify-items-center gap-3 text-center">
+            <motion.div {...rise(0, 10)} className="grid justify-items-center gap-3 text-center">
               <StudioMark className="size-11 [&_svg]:size-5" />
               <h2 className="text-2xl font-medium">어떤 에이전트를 만들까요?</h2>
               <p className="max-w-80 text-sm text-muted-foreground">원하는 일을 말로 적으면 Studio가 만들어요. 필요한 게 있으면 먼저 물어봐요</p>
-            </div>
+            </motion.div>
             <div className="grid grid-cols-2 gap-2">
-              {SUGGESTIONS.map((s) => (
-                <button key={s.title} type="button" onClick={() => void send(s.text)} className="grid content-start gap-1 rounded-2xl border bg-card p-3 text-left transition-colors hover:bg-accent/50">
+              {SUGGESTIONS.map((s, i) => (
+                <motion.button key={s.title} type="button" onClick={() => void send(s.text)} {...rise(i + 2)} whileTap={{ scale: 0.98 }} className="grid content-start gap-1 rounded-2xl border bg-card p-3 text-left transition-colors hover:bg-accent/50">
                   <span className="text-sm font-medium">{s.title}</span>
                   <span className="line-clamp-2 text-xs text-muted-foreground">{s.text}</span>
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -408,7 +415,7 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
           <div className="mx-auto grid max-w-xl grid-cols-[minmax(0,1fr)] gap-6 py-4">
             {turns.map((t, i) =>
               t.role === "me" ? (
-                <p key={t.key} className="ml-auto max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere">{t.text}</p>
+                <motion.p key={t.key} {...rise(0)} className="ml-auto max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere">{t.text}</motion.p>
               ) : (
                 <StudioTurn
                   key={t.key}
