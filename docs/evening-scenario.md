@@ -137,7 +137,30 @@ type InboxItem = {
 - `GET /flows?prefix=<run>-`: 한 실행의 흐름 목록.
 - 에이전트가 사람과 주고받은 일은 `to`/`from`이 `"user"`인 이벤트로 남긴다(필드 이름만, 문장은 남기지 않는다).
 
-## 6. 설정 값 (.env)
+## 6. 시연에서 직접 써 보기 (LG 체험)
+
+시연에서는 LG 분들이 자기 폰으로 폰 앱을 열어 직접 써 본다.
+
+- **주소:** 세 화면을 한 도메인의 경로로 연다. Agent Cloud `/`, 폰 앱 `/home`, showcase `/showcase`(클라우드는 CloudFront 주소,
+  로컬은 `http://127.0.0.1:3000`, `:3001/home`, `:3002/showcase`). 로그인 쿠키는 `Path=/`라서 한 번 로그인하면 세 화면이 같이 쓴다.
+  showcase 구석에 폰 앱 주소의 QR 코드를 띄운다. 앱끼리의 주소는 서버 환경 변수 `CLOUD_APP_URL`, `HOME_APP_URL`,
+  `SHOWCASE_APP_URL`로 정한다(기본 `/`, `/home`, `/showcase`).
+- **계정:** `scripts/demo_seed.sh`가 체험용 계정 `lg01`~`lg10`(비밀번호 `.env`의 `DEMO_PASSWORD`)을 만든다. `HUB_SIGNUP_CODE`가
+  있으면 그 코드로 직접 가입할 수도 있다. 집은 하나라서 모두 같은 집을 본다(수락은 먼저 누른 사람 것, 나중 사람은 409).
+- **해 볼 수 있는 것:** 저녁 시나리오를 큰 화면(showcase)으로 보면서 폰 대화에서 제안을 수락하기, LG Home Agent와 대화하기
+  ("거실 조명을 간접 조명으로 바꿔 줘"), 외부 연결 탭에서 기존 A2A 에이전트를 찾아 권한을 승인하고 설치한 뒤 대화하기.
+- **기존 A2A 에이전트(생태계):** 공개된 오픈소스 A2A v1.0 에이전트를 이미지 그대로 띄워 카탈로그에 올린다. inference-gateway의
+  `google-calendar-agent`(mock 모드, Google 계정 없음), `n8n-agent`, `documentation-agent`, `mock-agent`, 가능하면 `browser-agent`.
+  LLM은 OpenAI 호환 주소로 OpenRouter의 Claude Haiku를 쓴다. 로컬은 compose 서비스, AWS는 ECS 서비스 `ecosystem`이다.
+  `scripts/demo_seed.sh`가 Agent Card 주소로 등록(`POST /agents/discover`)하고 공유(`POST /agents/{id}/share`)해서 모든 계정의
+  카탈로그에 보이게 한다. 설치(연결)는 사람이 한다. A2A v0.3만 말하는 에이전트는 받지 않는다(CLAUDE.md: v1.0만).
+- **Hub의 외부 에이전트 대화:** `POST /agents/{id}/chat {message}`를 외부 에이전트에도 허용한다(연결된 경우). Hub가 그 에이전트가
+  카드에 적은 인터페이스 주소(`supportedInterfaces[].url`, `/a2a/v1`로 끝난다고 가정하지 않는다)로 TextPart 하나의
+  `SendMessage`를 보내고, 사람·에이전트마다 `contextId`를 이어 써서 여러 번 주고받는다. 답이 `TASK_STATE_WORKING`이면 끝날 때까지
+  `GetTask`로 확인한다(최대 90초). 답 문장은 Message 또는 Task의 artifacts/상태 메시지의 TextPart에서 읽는다. 연결할 수 없으면
+  502 `AGENT_UNREACHABLE`. 이를 위해 Hub는 외부 에이전트의 카드 주소와 A2A 주소를 따로 저장한다.
+
+## 7. 설정 값 (.env)
 
 | 이름 | 쓰는 곳 | 뜻 |
 |---|---|---|
@@ -148,3 +171,5 @@ type InboxItem = {
 | `HUB_SIGNUP_CODE` | Hub | 비어 있지 않으면 회원가입에 이 코드가 필요 |
 | `CLOUD_URL` | 집(하이브리드) | CloudFront 주소 |
 | `HOME_LINK_TOKEN` | 집 bridge, 클라우드 relay | homelink 인증 |
+| `DEMO_PASSWORD` | `scripts/demo_seed.sh` | 체험용 계정 `lg01`~`lg10`의 비밀번호 |
+| `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |
