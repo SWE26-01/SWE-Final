@@ -163,11 +163,16 @@ const SPACE_PREFIXES: Record<string, string> = { living: "living_room", bedroom:
 
 export const spaceName = (id?: string | null): string => (id && SPACES[id]) ?? id ?? ""
 
+/** Where a device is: the Gateway's `space`, else from its id. */
+export function spaceOf(entity: string, devices?: readonly Pick<Device, "entity" | "space">[] | null): string | null {
+  return devices?.find((d) => d.entity === entity)?.space ?? SPACE_PREFIXES[(entity.split(".").pop() ?? "").split("_")[0] ?? ""] ?? null
+}
+
 /** A device's name: the Gateway's (devices.yaml `name`), else from its id (input_select.living_music -> "거실 음악"). */
 export function deviceName(entity: string, devices?: Device[] | null): string {
   const named = devices?.find((d) => d.entity === entity)?.attributes?.friendly_name
   if (named) return named
-  const space = SPACE_PREFIXES[(entity.split(".").pop() ?? "").split("_")[0] ?? ""]
+  const space = spaceOf(entity)
   const kind = KINDS[kindOf(entity)]
   return space && kind ? `${spaceName(space)} ${kind}` : entity
 }

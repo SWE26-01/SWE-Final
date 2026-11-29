@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
-  MEDICAL_NOTE, actionLine, clockText, codeText, deviceName, displayName, kindOf, nameOf, permission, spaceName, stateOf, stateText,
-  typeText, valuesText,
+  MEDICAL_NOTE, actionLine, clockText, codeText, deviceName, displayName, kindOf, nameOf, permission, spaceName, spaceOf, stateOf,
+  stateText, typeText, valuesText,
 } from "./labels.ts"
 import type { Agent, Device } from "./types.ts"
 
@@ -68,10 +68,14 @@ test("requests read as what they change", () => {
   assert.equal(actionLine(null), "상태 공유")
 })
 
-test("devices the Gateway does not name get a name from their id", () => {
+test("devices the Gateway does not name get a name and a room from their id", () => {
   assert.equal(deviceName("input_select.living_music"), "거실 음악")
   assert.equal(deviceName("input_boolean.bedroom_sleep_mode"), "침실 수면 모드")
   assert.equal(deviceName("input_boolean.garage_door"), "input_boolean.garage_door")
+  assert.equal(spaceOf("input_number.bedroom_ac_temperature"), "bedroom")
+  assert.equal(spaceOf("input_select.living_tv_speed"), "living_room")
+  assert.equal(spaceOf("input_boolean.odd", [device("input_boolean.odd", "on", { space: "bedroom" })]), "bedroom")
+  assert.equal(spaceOf("input_boolean.garage_door"), null)
 })
 
 test("agents, spaces, permissions and codes in Korean", () => {

@@ -2,8 +2,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { clockAt, liveClock, minuteOf, nextScene, sceneTime } from "./scenario.ts"
-import type { ScenarioState, Scene } from "./types.ts"
+import { clockAt, flowEdges, liveClock, minuteOf, nextScene, sceneTime } from "./scenario.ts"
+import type { FlowEvent, ScenarioState, Scene } from "./types.ts"
 
 const scene = (id: string, at: string, status: Scene["status"] = "pending", day: 1 | 2 = 1): Scene => ({
   id, at, day, title: id, summary: "", status, flows: [], agents: [], devices: [],
@@ -53,4 +53,30 @@ test("while a scene runs the clock moves at the scenario's speed, up to the next
   assert.deepEqual(liveClock(night, T0 + 120_000), { clock: "00:30", day: 2 }) // past midnight
   const last = state({ clock: "07:00", day: 2, current: "morning", scenes: [scene("morning", "07:00", "running", 2)] })
   assert.deepEqual(liveClock(last, T0 + 120_000), { clock: "07:00", day: 2 })
+})
+
+test("a scene's picture: who sent what to whom, the first refusal, the rooms whose devices ran", () => {
+  const ev = (e: Partial<FlowEvent>): FlowEvent => ({ ts: "2026-11-30T22:00:00Z", agent: "x", dir: "out", ...e })
+  const edges = flowEdges(
+    [
+      ev({ agent: "diet", dir: "out", to: "root", type: "device.control", action: { device: "input_select.living_announcement", command: "SET", value: "morning_tip" } }),
+      ev({ agent: "root", dir: "in", from: "diet", type: "device.control", accepted: false, reason_code: "SAFETY_POLICY", message: "침실이 수면 모드라 거실 안내 방송과 음악은 바꿀 수 없어요" }),
+      ev({ agent: "diet", dir: "out-result", to: "root", type: "device.control", accepted: false, reason_code: "SAFETY_POLICY" }),
+      ev({ agent: "diet", dir: "out", to: "user", type: "user.proposal" }),
+      ev({ agent: "workout", dir: "out", to: "root", type: "device.control" }),
+      ev({ agent: "workout", dir: "out", to: "root", type: "device.control" }),
+      ev({ agent: "root", dir: "exec", action: { device: "input_boolean.living_tv", command: "TURN_ON" }, accepted: true }),
+      ev({ agent: "root", dir: "exec", action: { device: "input_boolean.living_light", command: "TURN_ON" }, accepted: true }),
+      ev({ agent: "health", dir: "out-error", to: "workout", type: "context.update" }),
+    ],
+    (entity) => (entity.includes("living") ? "living_room" : null),
+  )
+  assert.deepEqual(edges, [
+    { from: "diet", to: "root", types: ["device.control"], count: 1, refused: "SAFETY_POLICY" },
+    { from: "diet", to: "user", types: ["user.proposal"], count: 1, refused: null },
+    { from: "workout", to: "root", types: ["device.control"], count: 2, refused: null },
+    { from: "root", to: "living_room", types: ["exec"], count: 2, refused: null },
+    { from: "health", to: "workout", types: ["context.update"], count: 1, refused: "PEER_UNREACHABLE" },
+  ])
+  assert.ok(!JSON.stringify(edges).includes("수면 모드")) // what the messages said never comes along
 })

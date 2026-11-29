@@ -1,5 +1,38 @@
 // The evening scenario's clock and words (docs/evening-scenario.md §4), for Agent Cloud and the showcase.
-import type { ScenarioState, Scene } from "./types.ts"
+import type { FlowEvent, ScenarioState, Scene } from "./types.ts"
+
+/**
+ * One line of a scene's picture: `from` sent `to` messages of these `types` (or ran `exec` on a device
+ * in room `to`), `count` of them, and the first refusal's reason code. Built from the Collector's
+ * events; what the messages said is never part of it.
+ */
+export type FlowEdge = { from: string; to: string; types: string[]; count: number; refused: string | null }
+
+/** Who talked to whom in a scene ("user" is the person), and which rooms' devices ran, from its Collector events. */
+export function flowEdges(events: FlowEvent[], roomOf: (entity: string) => string | null): FlowEdge[] {
+  const edges = new Map<string, FlowEdge & { sent: number; got: number }>()
+  const add = (from: string | undefined, to: string | undefined, type: string, how: "sent" | "got" | "result", refused: string | null) => {
+    if (!from || !to || from === to) return
+    const key = `${from}>${to}`
+    const edge = edges.get(key) ?? { from, to, types: [], count: 0, refused: null, sent: 0, got: 0 }
+    if (!edge.types.includes(type)) edge.types.push(type)
+    if (how === "sent") edge.sent += 1
+    if (how === "got") edge.got += 1
+    edge.count = Math.max(edge.sent, edge.got, 1)
+    edge.refused ??= refused
+    edges.set(key, edge)
+  }
+  for (const e of events) {
+    const refused = e.accepted === false ? e.reason_code || "REFUSED" : null
+    const type = e.type || "message"
+    if (e.dir === "out") add(e.agent, e.to, type, "sent", null)
+    else if (e.dir === "in") add(e.from, e.agent, type, "got", refused)
+    else if (e.dir === "out-result") add(e.agent, e.to, type, "result", refused)
+    else if (e.dir === "out-error") add(e.agent, e.to, type, "result", e.reason_code || "PEER_UNREACHABLE")
+    else if (e.dir === "exec" && e.action?.device) add(e.agent, roomOf(e.action.device) ?? undefined, "exec", "sent", refused)
+  }
+  return [...edges.values()].map(({ sent: _sent, got: _got, ...edge }) => edge)
+}
 
 /** Scene titles to show before the Hub's scenario runner answers; once it does, its own titles are used. */
 export const SCENE_TITLES: { id: string; at: string; day: 1 | 2; title: string }[] = [

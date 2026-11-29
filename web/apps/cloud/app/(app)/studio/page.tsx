@@ -1,9 +1,10 @@
 "use client"
 
 // Agent Studio: a sentence -> Studio fills its form (LLM), builds a room, routine or assistant agent,
-// checks the capability lock -> the person reads the summary and approves -> registered, private
-// to them until they share it. /studio?draft=<id> shows a draft; /studio?prompt=... fills the box.
-import { ArrowRight, Check, FileLock2, Loader2, Plus, Share2, Wand2 } from "lucide-react"
+// checks the capability lock -> the person reads the summary and approves -> registered in the Hub
+// with its own public link and Agent Card, private to them until they share it, installed with one
+// click. /studio?draft=<id> shows a draft; /studio?prompt=... fills the box.
+import { ArrowRight, Check, Copy, FileLock2, Loader2, Plus, Share2, Wand2 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -12,7 +13,7 @@ import { api, useApi } from "@workspace/core/api"
 import { useConfirm } from "@workspace/core/components/confirm"
 import { kindIcon } from "@workspace/core/icons"
 import { kindOf, permission, spaceName, timeAgo } from "@workspace/core/labels"
-import type { Space } from "@workspace/core/types"
+import type { Agent, Space } from "@workspace/core/types"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -40,6 +41,9 @@ type Draft = {
   agent_id: string | null
   files: Record<string, string>
   updated_at: string
+  /** where the registered agent answers, when Studio says so (else from the Hub's agent url) */
+  card_url?: string | null
+  a2a_url?: string | null
 }
 
 const STATUS: Record<string, [string, "default" | "secondary" | "destructive" | "outline"]> = {
@@ -53,12 +57,48 @@ const STATUS: Record<string, [string, "default" | "secondary" | "destructive" | 
   registered: ["Agent Cloud에 등록됨", "default"],
 }
 const EXAMPLES = [
-  "매일 아침 7시 반에 커피 내려 줘",
-  "회의할 때 내 방 조명을 회의 모드로 바꿔 줘",
-  "논문을 근거로 홈 트레이닝을 도와주는 코치 만들어 줘",
-  "아기 재울 때 보호 방 수면 모드 켜 줘",
+  "밤 10시 반에 침실 조명 끄고 수면 온도로 맞춰 줘",
+  "식후 걷기를 같이 해 주는 운동 코치 만들어 줘",
+  "잘 때는 침실 수면 모드를 지켜 줘",
+  "저녁 식단을 함께 돌아봐 주는 대화형 코치 만들어 줘",
 ]
 const STEPS = ["입력 안전 검사", "LLM이 양식 채우기", "규칙·지침 만들기", "도구 잠금 검사"]
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success("복사했어요")
+  } catch {
+    toast.error("복사하지 못했어요. 주소를 직접 선택해 복사하세요")
+  }
+}
+
+/** Where a registered agent answers (spec 1): its A2A endpoint <base>/a2a/v1 and its Agent Card. */
+function PublicLinks({ draft }: { draft: Draft }) {
+  const { data: agent } = useApi<Agent>(draft.agent_id ? `hub/agents/${draft.agent_id}` : null)
+  const base = (agent?.url ?? "").replace(/\/\.well-known\/agent-card\.json$/, "").replace(/\/+$/, "")
+  const links = [
+    ["A2A 주소", draft.a2a_url ?? (base ? `${base}/a2a/v1` : null)],
+    ["Agent Card", draft.card_url ?? (base ? `${base}/.well-known/agent-card.json` : null)],
+  ].filter((x): x is [string, string] => Boolean(x[1]))
+  if (links.length === 0) return null
+  return (
+    <section className="grid gap-2">
+      <h3 className="text-sm font-semibold text-muted-foreground">공개 링크</h3>
+      <ul className="divide-y rounded-xl border">
+        {links.map(([label, url]) => (
+          <li key={label} className="flex items-center gap-3 p-3">
+            <span className="grid min-w-0 flex-1 text-sm">
+              <strong>{label}</strong>
+              <code className="truncate font-mono text-xs text-muted-foreground select-all">{url}</code>
+            </span>
+            <Button variant="outline" size="sm" onClick={() => void copy(url)} aria-label={`${label} 복사`}><Copy />복사</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 function Working() {
   const [step, setStep] = useState(0)
@@ -140,7 +180,7 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
             <AlertTitle>{draft.question}</AlertTitle>
             <AlertDescription>
               <form className="mt-2 flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); void act(`studio/drafts/${draft.id}/answer`, { answer }) }}>
-                <Input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="예: 내 방" maxLength={200} required />
+                <Input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="예: 침실" maxLength={200} required />
                 <Button type="submit" disabled={busy || !answer.trim()}>{busy ? "다시 만드는 중…" : "답하기"}</Button>
               </form>
             </AlertDescription>
@@ -179,6 +219,7 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
                 })}
               </ul>
             </section>
+            {draft.status === "registered" && <PublicLinks draft={draft} />}
             {draft.warnings.length > 0 && (
               <Alert>
                 <AlertTitle>알아 둘 점</AlertTitle>
@@ -186,7 +227,7 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
               </Alert>
             )}
             <Collapsible>
-              <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="text-muted-foreground"><FileLock2 />생성된 파일 보기 (안전 검사 통과)</Button></CollapsibleTrigger>
+              <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="text-muted-foreground"><FileLock2 />에이전트 정의 보기 (안전 검사 통과)</Button></CollapsibleTrigger>
               <CollapsibleContent className="grid gap-3 pt-2">
                 {Object.entries(draft.files).map(([name, text]) => (
                   <div key={name} className="grid gap-1">
@@ -204,7 +245,7 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
           {draft.status === "ready" && <Button size="lg" className="h-10" disabled={busy} onClick={approve}>{busy ? "등록하는 중…" : "승인하고 Agent Cloud에 등록"} <ArrowRight /></Button>}
           {draft.status === "registered" && draft.agent_id && (
             <>
-              <Button size="lg" className="h-10" onClick={() => openAgent(draft.agent_id!, "connect")}>우리 집에 연결하기 <ArrowRight /></Button>
+              <Button size="lg" className="h-10" onClick={() => openAgent(draft.agent_id!, "connect")}>Hub에서 보기·추가 <ArrowRight /></Button>
               <span className="text-sm text-muted-foreground">지금은 나만 보여요. 에이전트 화면에서 카탈로그에 공유할 수 있어요.</span>
             </>
           )}
@@ -276,7 +317,7 @@ function StudioPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-primary"><Wand2 className="size-4" />어떤 에이전트를 만들까요?</CardTitle>
-              <CardDescription>예: “매일 아침 7시 반에 커피 내려 줘”, “운동을 도와주는 코치”</CardDescription>
+              <CardDescription>예: “밤 10시 반에 침실 조명 꺼 줘”, “식후 걷기를 도와주는 코치”</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
               <Textarea
