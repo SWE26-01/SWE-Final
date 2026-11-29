@@ -290,3 +290,54 @@ async def test_advice_never_reaches_the_llm_or_a_log(caplog: pytest.LogCaptureFi
         for piece in [p for p in text.splitlines() if len(p) > 6]:
             assert not any(piece in line for line in lines), piece
     assert not any(HUNGRY in line for line in lines)
+
+
+def test_questions_and_may_i_eat_are_understood() -> None:
+    """What people actually typed in the app (2026-11-29)."""
+    asked = chat.understand("diet", "오늘 나 뭐먹었어", EVENING)
+    assert (asked.action, asked.kind, asked.since_label) == ("read", "meals", "오늘")
+    assert chat.understand("diet", "오늘 뭐 먹었지?", EVENING).action == "read"
+    check = chat.understand("diet", "배고프다 엽기떡볶이 먹어도 될까?", EVENING, ["떡볶이"])
+    assert (check.action, check.foods) == ("check", ["엽기떡볶이"])
+    assert chat.understand("diet", "치킨 먹어도 돼", EVENING).foods == ["치킨"]
+    # What already worked stays the same.
+    assert (
+        chat.understand("diet", "저녁에 라면이랑 김밥 먹었어", EVENING, ["라면", "김밥"]).action
+        == "write"
+    )
+    assert chat.understand("diet", HUNGRY, EVENING).action == "recommend"
+    assert chat.understand("workout", "오늘 30분 걸었어", EVENING).action == "write"
+    assert chat.understand("health", "혈당 150 쟀어", EVENING).action == "write"
+
+
+def test_a_heavy_food_on_a_heavy_day_gets_a_lighter_suggestion(tmp_path: Path) -> None:
+    book = RecordBook("diet", DATA_DIR, tmp_path / "diet")
+    today = book.read("meals", "2026-11-30", 200, EVENING)
+    text = chat.verdict(["엽기떡볶이"], book.foods, today, EVENING, "rising_fast")
+    assert text.startswith("오늘은 엽기떡볶이보다 가벼운 메뉴를 권해요")
+    assert "탄수화물" in text and "혈당이 빠르게" in text and "반 인분" in text and "대신" in text
+    calm = chat.verdict(["엽기떡볶이"], book.foods, [], datetime(2026, 11, 30, 12, 0), "stable")
+    assert calm.startswith("엽기떡볶이는 드셔도 괜찮아요") or calm.startswith(
+        "엽기떡볶이 드셔도 괜찮아요"
+    )
+    light = chat.verdict(
+        ["닭가슴살 샐러드"], book.foods, [], datetime(2026, 11, 30, 12, 0), "stable"
+    )
+    assert light.startswith("닭가슴살 샐러드 드셔도 좋아요")
+
+
+async def test_may_i_eat_asks_the_health_agent_through_the_hub(stack: Stack) -> None:
+    await stack.reset(RUN)
+    text, data = reply_of(await stack.chat("diet", "배고프다 엽기떡볶이 먹어도 될까?"))
+    assert data and data["accepted"] and data["kind"] == "meals"
+    assert "엽기떡볶이" in text and "가벼운 메뉴" in text
+    assert text.endswith(
+        "건강 에이전트에게 혈당 추세를 A2A로 물어보고 오늘 식사 기록과 함께 정리한 추천이에요."
+    )
+    assert [(s["from"], s["to"], s["kind"]) for s in data["trace"][:2]] == [
+        ("diet", "health", "a2a"),
+        ("health", "diet", "a2a"),
+    ]
+    assert no_values(data["trace"])
+    text, data = reply_of(await stack.chat("diet", "오늘 나 뭐먹었어"))
+    assert data and data["kind"] == "meals" and text.startswith("오늘 식사 기록이에요")

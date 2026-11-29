@@ -162,6 +162,10 @@ class Partner:
         that person, never for the LLM or a log. The trace has labels only, never a value."""
         raise NotImplementedError
 
+    async def check_food(self, names: list[str]) -> tuple[str, list[dict[str, str]]]:
+        """ "May I eat X?" (diet answers it; the others give their advice)."""
+        return await self.recommend(None)
+
     def step(self, to: str, kind: str, label: str, sender: str | None = None) -> dict[str, str]:
         """One trace step of the advice (the Hub shows it in LG Home Agent's chat)."""
         return {"from": sender or self.id, "to": to, "kind": kind, "label": label}
@@ -365,6 +369,9 @@ class Partner:
                 return result(False, "BAD_REQUEST", "bad value", kind=intent.kind), reply
             answer = result(True, "OK", "saved", kind=intent.kind, records=rows)
             return answer, chat.saved(intent.kind, rows)
+        if intent.action == "check":
+            reply, trace = await self.check_food(intent.foods)
+            return result(True, "OK", "advice", kind="meals", trace=trace), reply
         if intent.action == "recommend":
             reply, trace = await self.recommend(intent.kind)
             extra = {"kind": intent.kind} if intent.kind else {}
@@ -672,6 +679,18 @@ class Diet(Partner):
         trace.append(self.step(self.id, "records", "오늘 식사 기록 확인"))
         trace.append(self.step(self.id, "rule", "음식표에서 규칙으로 메뉴 고름"))
         text = chat.menu(self.book.foods, today, now, trend)
+        return f"{text}\n{chat.process([how], '오늘 식사 기록')}", trace
+
+    async def check_food(self, names: list[str]) -> tuple[str, list[dict[str, str]]]:
+        """Whether the food the person names suits now: the food table, today's meals and the
+        health agent's glucose_trend (asked now over A2A)."""
+        trace: list[dict[str, str]] = []
+        trend, how = await self.consult("health", "glucose_trend", trace)
+        now = self.now_at
+        today = self.book.read("meals", now.strftime("%Y-%m-%d"), 200, now)
+        trace.append(self.step(self.id, "records", "오늘 식사 기록 확인"))
+        trace.append(self.step(self.id, "rule", "음식표와 오늘 식사로 먹어도 될지 판단"))
+        text = chat.verdict(names, self.book.foods, today, now, trend)
         return f"{text}\n{chat.process([how], '오늘 식사 기록')}", trace
 
     async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:

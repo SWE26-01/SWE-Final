@@ -77,6 +77,18 @@ ADVICE = {
 }  # fmt: skip
 ADVICE_UNLESS_EATEN = ("뭘 먹", "뭐 먹", "뭐먹", "뭘먹")  # diet, unless it asks what was eaten
 SHOW = ("보여", "목록", "조회", "기록")
+# A question word makes "먹었어" a question about the records, not something to write down.
+QUESTION_WORDS = ("뭐", "뭘", "무엇", "무슨", "어떤", "언제", "몇", "얼마")
+# diet: "떡볶이 먹어도 될까?" asks whether that food is a good idea now (matched without spaces).
+CHECK = ("먹어도", "먹으면안", "먹으면 안", "먹을만", "먹어볼까", "먹어 볼까")
+# Particles cut from the word before 먹어도. Not 이/가: many foods end in 이 (떡볶이, 오이).
+PARTICLES = re.compile(r"(을|를|은|는|도|만|좀)$")
+# Foods outside the table that are heavy in carbohydrate, fat or salt, by a word in their name.
+HEAVY_WORDS = (
+    "떡볶이", "라면", "짜장", "짬뽕", "피자", "파스타", "김밥", "빵", "케이크", "과자", "탕수육",
+    "우동", "국수", "떡", "햄버거", "치킨", "튀김", "돈가스", "족발", "보쌈", "삼겹살", "마라",
+    "라볶이", "볶음밥", "도넛", "아이스크림",
+)  # fmt: skip
 SOURCES = {"cgm": "연속혈당계", "watch": "스마트워치", "manual": "직접 측정"}
 WEEKDAYS = "월화수목금토일"
 NOT_FOOD = {"그릇", "많이", "조금", "같이", "혼자", "먹고", "먹은", "그리고", "오늘", "어제"}
@@ -84,13 +96,14 @@ NOT_FOOD = {"그릇", "많이", "조금", "같이", "혼자", "먹고", "먹은"
 
 @dataclass
 class Intent:
-    action: str  # read | write | recommend | help | elsewhere
+    action: str  # read | write | recommend | check | help | elsewhere
     kind: str | None = None  # recommend: the record kind it is about, if one is named
     records: list[dict[str, Any]] = field(default_factory=list)
     since: datetime | None = None
     since_label: str = "최근"
     limit: int = 8
     problem: str | None = None  # write: what is missing, as a reply
+    foods: list[str] = field(default_factory=list)  # check: the food(s) the person asks about
     advice: bool = False  # elsewhere: advice was asked for, not records
 
 
@@ -105,9 +118,13 @@ def wants_advice(agent_id: str, t: str) -> bool:
 
 def understand(agent_id: str, text: str, now: datetime, foods: Iterable[str] = ()) -> Intent:
     t = " ".join(text.split())
+    bare = t.replace(" ", "")  # "뭐먹었어" and "뭐 먹었어" alike
     found = [k for k in ORDER if any(w in t for w in KIND_WORDS[k])]
     own = [k for k in found if k in KINDS[agent_id]]
-    asks = any(w in t for w in ASK)
+    question = any(q in bare for q in QUESTION_WORDS)
+    asks = question or any(w.replace(" ", "") in bare for w in ASK)
+    if agent_id == "diet" and any(w.replace(" ", "") in bare for w in CHECK):
+        return Intent("check", "meals", foods=check_foods(t, foods))
     tells = any(w in t for w in TELL) and not asks
     advice = any(wants_advice(a, t) for a in ADVICE)
     if found and not own and (asks or tells or advice or "기록" in t):
@@ -122,6 +139,20 @@ def understand(agent_id: str, text: str, now: datetime, foods: Iterable[str] = (
         limit = 12 if kind == "meals" else 8
         return Intent("read", kind, since=since, since_label=label, limit=limit)
     return Intent("help")
+
+
+def check_foods(t: str, foods: Iterable[str]) -> list[str]:
+    """The food asked about in "엽기떡볶이 먹어도 될까": the words just before 먹어도, else a
+    food of the table named anywhere."""
+    head = re.split(r"먹어|먹으면|먹을", t)[0]
+    words = [PARTICLES.sub("", w.strip(" ?.,!~")) for w in head.split()]
+    words = [
+        w for w in words if len(w) >= 2 and w not in NOT_FOOD and not w.startswith(("배고", "안녕"))
+    ]
+    if words:
+        return [words[-1][:40]]
+    known = [n for n in sorted(foods, key=len, reverse=True) if n in t]
+    return known[:1]
 
 
 def _since(t: str, now: datetime) -> tuple[datetime | None, str]:
@@ -423,6 +454,62 @@ def _pairs(mains: list[str], sides: list[str], count: int = 3) -> list[str]:
         used += [main] + ([side] if side else [])
         lines.append(_with(main, side) if side else main)
     return lines
+
+
+def verdict(
+    names: list[str],
+    foods: dict[str, dict[str, Any]],
+    eaten_today: list[dict[str, Any]],
+    now: datetime,
+    glucose_trend: str | None,
+) -> str:
+    """Whether the food the person asks about suits now: its carbohydrate (the food table, or a
+    word in its name), today's meals so far, the health agent's glucose_trend and the hour.
+    Rules only; the person's own records stay in this reply."""
+    name = names[0] if names else "그 음식"
+    eun = "은" if _final(name) else "는"
+    known_name = next((n for n in sorted(foods, key=len, reverse=True) if n in name), None)
+    known = foods.get(known_name) if known_name else None
+    if known is not None:
+        heavy = _share(known, "carb_g") >= 0.6 or _kcal(known) >= 500
+        carb_g = _num(known.get("carb_g"))
+        about = f"{name}{eun} 1인분에 탄수화물이 {carb_g}g쯤이에요."
+    else:
+        heavy = any(w in name for w in HEAVY_WORDS)
+        about = (
+            f"{name}{eun} 탄수화물이나 기름이 많은 편이에요."
+            if heavy
+            else f"{name}{eun} 음식표에 없어서 자세한 성분은 몰라요."
+        )
+    day = {k: sum(float(m.get(k) or 0) for m in eaten_today) for k in KCAL}
+    reasons = []
+    if eaten_today and _share(day, "carb_g") >= CARB_HEAVY_FROM:
+        reasons.append(
+            f"오늘 식사의 탄수화물 비율이 벌써 {round(_share(day, 'carb_g') * 100)}%예요"
+        )
+    if glucose_trend == "rising_fast":
+        reasons.append("건강 에이전트가 혈당이 빠르게 오르는 중이라고 해요")
+    if now.hour >= 21 or now.hour < 5:
+        reasons.append("밤 늦은 시간이에요")
+    lighter: list[str] = []
+    for n, m in foods.items():
+        light = _share(m, "protein_g") >= 0.30 and _share(m, "carb_g") <= 0.35 and _kcal(m) <= 300
+        if light and len(lighter) < 2 and not any(_overlap(n, x) for x in lighter):
+            lighter.append(n)
+    if heavy and reasons:
+        lines = [
+            f"오늘은 {name}보다 가벼운 메뉴를 권해요. {about} " + ", ".join(reasons) + ".",
+            "꼭 드시고 싶다면 반 인분만 드시고 채소를 곁들인 뒤 20분쯤 걸어 보세요.",
+        ]
+        if len(lighter) >= 2:
+            lines.append(f"대신 {_with(lighter[0], lighter[1])} 어떠세요?")
+    elif heavy:
+        lines = [f"{name} 드셔도 괜찮아요. {about}", "양을 조금 줄이고 채소를 곁들이면 더 좋아요."]
+    else:
+        lines = [f"{name} 드셔도 좋아요. {about}"]
+        if reasons:
+            lines.append(", ".join(reasons) + ". 양은 평소만큼만 드세요.")
+    return "\n".join(lines)
 
 
 def menu(
