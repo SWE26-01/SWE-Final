@@ -4,7 +4,7 @@
 // or the Collector: errors are fixed sentences, and the chat logs only a tool's name, its argument names and
 // "ok". Every Gmail call has a timeout; a failure comes back to the model as {error}, never as a throw.
 import type { ChatTool } from "./chat.ts";
-import { type GoogleAccess, borrowToken } from "./google.ts";
+import { type GoogleAccess, borrowToken, seoulTime } from "./google.ts";
 
 export const GMAIL_MESSAGES = "gmail_messages";
 export const GMAIL_READ = "gmail_read";
@@ -102,9 +102,6 @@ function header(message: any, name: string): string {
   const found = headers.find((h): h is { value: string } => isObject(h) && String(h.name).toLowerCase() === name && typeof h.value === "string");
   return found ? found.value : "";
 }
-
-/** An instant as Asia/Seoul wall time with its offset: "2026-11-30T09:12:33+09:00". */
-export const seoulTime = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "+09:00");
 
 function dateOf(message: any): string {
   const internal = Number(message?.internalDate);

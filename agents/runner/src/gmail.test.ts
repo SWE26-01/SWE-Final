@@ -14,9 +14,8 @@ import {
   decodeEntities,
   gmailTools,
   htmlToText,
-  seoulTime,
 } from "./gmail.ts";
-import { CALENDAR_SCOPE, GMAIL_SCOPE, NOT_CONNECTED, googleScopes } from "./google.ts";
+import { CALENDAR_SCOPE, GMAIL_SCOPE, NOT_CONNECTED, googleScopes, seoulTime } from "./google.ts";
 import { googleTools } from "./light.ts";
 import type { LightSpec } from "./profile.ts";
 

@@ -1,9 +1,10 @@
 // Studio's light agents (services/studio/render.py render_light): no profile and no port of their own; the
 // control API (control.ts) serves each at <public base>/agents/<id>/ (Agent Card, A2A).
-//   assistant  chats; its AGENTS.md is the system prompt. Its only possible tools are the read-only Google ones
-//              of the scopes its Google login asks for: google_calendar_events (google.ts) for the calendar,
-//              gmail_messages and gmail_read (gmail.ts) for Gmail; only those its agent.json lists, and only
-//              while it talks with its own person, never with another agent.
+//   assistant  chats; its AGENTS.md is the system prompt. Its only possible tools are the Google ones of the
+//              scopes its Google login asks for: google_calendar_events (google.ts) for calendar.readonly or
+//              calendar.events, google_calendar_create_event for calendar.events only, gmail_messages and
+//              gmail_read (gmail.ts) for gmail.readonly; only those its agent.json lists, and only while it
+//              talks with its own person, never with another agent.
 //   routine    at its time of day (Asia/Seoul) sends one device.control per approved device to the LG Home
 //              Agent with its own Hub token, through the plugin's agent.call (same Collector lines as any agent).
 // A deployed agent serves its card at once but acts only once connected (activate: its Hub token and the
@@ -12,7 +13,10 @@ import { randomUUID } from "node:crypto";
 import { type Agent, createAgent } from "../../home-a2a-plugin/src/agent.ts";
 import type { ChatAgent, ChatTool } from "./chat.ts";
 import { GMAIL_MESSAGES, GMAIL_READ, checkMessagesArgs, checkReadArgs, gmailTools } from "./gmail.ts";
-import { CALENDAR_SCOPE, CALENDAR_TOOL, GMAIL_SCOPE, type GoogleAccess, calendarTool, checkCalendarArgs, googleScopes } from "./google.ts";
+import {
+  CALENDAR_CREATE_TOOL, CALENDAR_EVENTS_SCOPE, CALENDAR_SCOPE, CALENDAR_TOOL, GMAIL_SCOPE, type GoogleAccess,
+  calendarCreateTool, calendarTool, checkCalendarArgs, checkCreateArgs, googleScopes,
+} from "./google.ts";
 import type { Logger } from "./host.ts";
 import { seoulNow } from "./net.ts";
 import type { LightSpec } from "./profile.ts";
@@ -21,16 +25,22 @@ import { type Settings, settingTags, settingsPrompt } from "./settings.ts";
 /** Each tool's check of a model's arguments (chat.ts runs it before the tool). */
 const CHECKS: Record<string, (args: unknown) => string[]> = {
   [CALENDAR_TOOL]: checkCalendarArgs,
+  [CALENDAR_CREATE_TOOL]: checkCreateArgs,
   [GMAIL_MESSAGES]: checkMessagesArgs,
   [GMAIL_READ]: checkReadArgs,
 };
 
-/** The read-only Google tools of an assistant: those of the scopes its Google login asks for, and when its
- * agent.json lists tools (Studio always writes the list) only the ones listed there too. */
+/** The Google tools of an assistant: those of the scopes its Google login asks for (making events only with
+ * calendar.events), and when its agent.json lists tools (Studio always writes the list) only those too. */
 export function googleTools(spec: LightSpec, o: GoogleAccess & { calendarUrl?: string; gmailUrl?: string }): ChatTool[] {
   if (spec.kind !== "assistant") return [];
   const scopes = googleScopes(spec.settings);
-  const tools = [...(scopes.includes(CALENDAR_SCOPE) ? [calendarTool(o)] : []), ...(scopes.includes(GMAIL_SCOPE) ? gmailTools(o) : [])];
+  const events = scopes.includes(CALENDAR_EVENTS_SCOPE);
+  const tools = [
+    ...(events || scopes.includes(CALENDAR_SCOPE) ? [calendarTool(o)] : []),
+    ...(events ? [calendarCreateTool(o)] : []),
+    ...(scopes.includes(GMAIL_SCOPE) ? gmailTools(o) : []),
+  ];
   return Array.isArray(spec.tools) ? tools.filter((t) => spec.tools!.includes(t.name)) : tools;
 }
 

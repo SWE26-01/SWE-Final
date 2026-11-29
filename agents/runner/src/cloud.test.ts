@@ -8,7 +8,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { createChat } from "./chat.ts";
 import { type Runner, createRunner } from "./control.ts";
 import { TV, fakeService, freePort, homeAgents, quiet, tempDir } from "./fixtures.ts";
-import { CALENDAR_SCOPE, GMAIL_SCOPE, checkCalendarArgs } from "./google.ts";
+import { CALENDAR_EVENTS_SCOPE, CALENDAR_SCOPE, GMAIL_SCOPE, checkCalendarArgs } from "./google.ts";
 import { checkDecls, checkValues, settingTags, settingsPrompt } from "./settings.ts";
 
 const RT = "runtime-token-cloud-0123456789";
@@ -16,6 +16,8 @@ const COACH = "hub-token-coach-000000000001";
 const WAKE = "hub-token-wake-0000000000001";
 const DIET = "hub-token-diet-0000000000001"; // another connected agent
 const MAILBOT = "hub-token-mailbot-0000000001";
+const PLANNER = "hub-token-planner-0000000001";
+const EVENT = "치과 정기검진";
 const PUBLIC = "https://d111.cloudfront.example";
 const SECRET = "SECRET-NOTION-KEY-42";
 const TITLE = "치과 예약 (강남)";
@@ -40,6 +42,12 @@ const mailSpec = {
   settings: [{ name: "google", type: "oauth", provider: "google", label: "Google 계정 (Gmail 읽기)", required: true, scopes: [GMAIL_SCOPE] }],
   tools: ["gmail_messages", "gmail_read"],
 };
+// What Studio writes for "구글캘린더 확인하고 일정 만드는 에이전트".
+const planSpec = {
+  id: "planner", kind: "assistant", name: "일정 비서", description: "일정을 보고 새 일정을 만들어요", draft: "d11",
+  settings: [{ name: "google", type: "oauth", provider: "google", label: "Google 계정 (캘린더 일정 만들기)", required: true, scopes: [CALENDAR_EVENTS_SCOPE] }],
+  tools: ["google_calendar_events", "google_calendar_create_event"],
+};
 const filesOf = (spec: object, guide = "# 코치\n짧게 답해요.") => ({ "agent.json": JSON.stringify(spec), "AGENTS.md": guide });
 
 type Llm = (body: any) => { body?: unknown; status?: number };
@@ -61,6 +69,7 @@ const verified: Record<string, { agent_id: string; connection_id: string }> = {
   [WAKE]: { agent_id: "wake", connection_id: "conn-wake" },
   [DIET]: { agent_id: "diet", connection_id: "conn-diet" },
   [MAILBOT]: { agent_id: "mailbot", connection_id: "conn-mail" },
+  [PLANNER]: { agent_id: "planner", connection_id: "conn-plan" },
 };
 
 // Everything the runner and its agents log, to check that no value, title or message ever gets there.
@@ -83,14 +92,16 @@ before(async () => {
     const token = path.match(/^\/connections\/([^/]+)\/oauth\/google\/token$/);
     if (method === "GET" && token) {
       const v = verified[auth.replace("Bearer ", "")];
-      const google = v && v.connection_id === token[1] && ["coach", "mailbot"].includes(v.agent_id);
+      const google = v && v.connection_id === token[1] && ["coach", "mailbot", "planner"].includes(v.agent_id);
       return google ? { body: { access_token: "ya29.short-lived", expires_in: 3599 } } : { status: 404 };
     }
     return { status: 404 };
   });
-  google = await fakeService(({ auth, path }) => {
+  google = await fakeService(({ method, auth, path, body }) => {
     if (auth !== "Bearer ya29.short-lived") return { status: 401 };
     const gmail = new URL(path, "http://g").pathname;
+    if (method === "POST" && gmail === "/calendars/primary/events")
+      return { body: { id: "evt9", summary: body.summary, start: body.start, end: body.end, htmlLink: "https://calendar.google.com/event?eid=evt9" } };
     if (gmail === "/gmail/v1/users/me/messages") return { body: { messages: [{ id: "m1", threadId: "t1" }] } };
     if (gmail === "/gmail/v1/users/me/messages/m1")
       return { body: { id: "m1", labelIds: ["INBOX", "UNREAD"], snippet: MAIL_TEXT, internalDate: "1795914753000",
@@ -358,7 +369,33 @@ describe("cloud mode", () => {
     assert.deepEqual((await ctl("DELETE", "/deploy/mailbot")).body, { id: "mailbot", removed: true });
   });
 
-  test("a deploy with a Google scope that is not a read-only one is refused", async () => {
+  test("a calendar assistant: its person gets the calendar tools; an event is made once and never printed", async () => {
+    await ctl("POST", "/deploy", { id: "planner", files: filesOf(planSpec, "# 일정 비서\n만들기 전에 확인해요.") });
+    await ctl("POST", "/launch", { id: "planner", token: PLANNER, connection_id: "conn-plan" });
+    google.calls.length = 0;
+    script = [
+      () => ({ body: { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "google_calendar_create_event", arguments: JSON.stringify({ summary: EVENT, start: "2026-12-01T15:00:00+09:00", duration_minutes: 30 }) } }] } }] } }),
+      () => said("만들었어요"),
+    ];
+    const output = await printed(async () => {
+      const r = await ctl("POST", "/chat", { id: "planner", session: "hub-u1", message: "응, 만들어 줘" });
+      assert.deepEqual(r.body, { reply: "만들었어요" });
+    });
+    const sent = llm.calls.at(-1)!.body;
+    assert.deepEqual(sent.tools.map((t: any) => t.function.name), ["google_calendar_events", "google_calendar_create_event"]);
+    const posted = google.calls.filter((c) => c.method === "POST");
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body.end, { dateTime: "2026-12-01T15:30:00+09:00", timeZone: "Asia/Seoul" });
+    const made = JSON.parse(sent.messages.find((m: any) => m.role === "tool").content);
+    assert.deepEqual(made, { id: "evt9", summary: EVENT, start: "2026-12-01T15:00:00+09:00", end: "2026-12-01T15:30:00+09:00", link: "https://calendar.google.com/event?eid=evt9" });
+    assert.ok(!output.includes(EVENT) && !JSON.stringify(collector.calls).includes(EVENT));
+    assert.match(output, /google_calendar_create_event\(summary:string start:string duration_minutes:number\) -> ok/);
+    await say("planner", "안녕", DIET); // another agent: no tools
+    assert.equal(llm.calls.at(-1)!.body.tools, undefined);
+    assert.deepEqual((await ctl("DELETE", "/deploy/planner")).body, { id: "planner", removed: true });
+  });
+
+  test("a deploy whose Google login asks for a scope outside the allowlist is refused", async () => {
     const bad = { ...mailSpec, id: "greedy", settings: [{ ...mailSpec.settings[0], scopes: ["https://mail.google.com/"] }] };
     assert.equal((await ctl("POST", "/deploy", { id: "greedy", files: filesOf(bad) })).status, 422);
     const odd = { ...mailSpec, id: "odd", settings: [{ name: "city", type: "text", scopes: [CALENDAR_SCOPE] }] };
