@@ -33,6 +33,7 @@ HUB: list[Rule] = [
     # the screens (proxy.ts `hub`)
     ("GET", f"/agents|/agents/{ID}|/agents/{ID}/activity|/spaces|/connections"),
     ("POST", f"/connections|/agents/discover|/agents/{ID}/(refresh|share|star|chat|run)"),
+    ("POST", "/agents/root/route"),  # who will answer in LG Home Agent's chat (5.1)
     ("DELETE", f"/connections/{HEX}|/agents/{ID}"),
     # conversations and the evening scenario (docs/evening-scenario.md 5.1)
     ("GET", f"/inbox|/scenarios/{ID}"),

@@ -127,6 +127,7 @@ def direct(reply: str, state: str | None, agent: str = "notes") -> dict:
         "routed": False,
         "reason": None,
         "connected": [],
+        "trace": [],  # only the routed chat of LG Home Agent tells how
     }
 
 
@@ -147,6 +148,14 @@ def test_lg_home_agent_answers_through_the_home_runner():
             "routed": False,  # nobody else to ask: LG Home Agent answers as before
             "reason": None,
             "connected": [],
+            "trace": [
+                {
+                    "from": "hub",
+                    "to": "root",
+                    "kind": "route",
+                    "label": "집 기기와 일상 대화는 LG Home Agent가 직접 답해요",
+                }
+            ],
         }
     assert home.calls == [
         (

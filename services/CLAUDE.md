@@ -48,7 +48,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   logged by the Hub. `POST /agents/root/chat` is routed (`agenthub/router.py`): the Hub picks who
   answers from the cards the person may see (Haiku, else keywords) and connects a picked agent
   for them with its `context:` grants only, never `request:`/`device:` (logs: ids and the
-  decision kind only, never the text or the router's reason).
+  decision kind only, never the text or the router's reason). `POST /agents/root/route` tells
+  the screen that decision first and changes nothing; the reply's `trace` copies an agent's own
+  steps only through `chat.agent_steps` (known ids, short one-line labels).
 - Studio (`studio/`): the LLM only fills the slot form (`studio/slots.py`, enums from the catalogs).
   It never writes device ids, permissions, settings, tools or paths: `studio/compile.py` does.
   Studio never makes an agent that owns devices (LG Home Agent owns them all; such a request is

@@ -12,13 +12,16 @@
   answer with is kept per connection and person, so a conversation continues; a task that asks
   for more input is continued with its `taskId`. A task still SUBMITTED or WORKING is polled with
   `GetTask` for at most 90 seconds. The reply is the TextParts of the Message, or of the Task's
-  artifacts, or of its status message (a question when it needs more input).
+  artifacts, or of its status message (a question when it needs more input). A DataPart of the
+  answer may carry the agent's own steps (`trace`: [{from, to, kind, label}]); `agent_steps`
+  keeps only well-formed, short ones between known agents (the routed chat shows them).
 Chat text is never stored or logged by the Hub.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -51,6 +54,9 @@ NO_TEXT = {
 }
 NO_REPLY = "(에이전트가 글로 된 답을 보내지 않았어요)"
 REPLY_MAX = 8000
+STEPS_MAX = 8  # an agent's own trace steps the Hub keeps
+STEP_KIND = re.compile(r"^[a-z][a-z0-9_.]{0,23}$")
+STEP_LABEL_MAX = 80
 
 
 class ChatContextRow(Base):
@@ -93,6 +99,44 @@ def _texts(parts: Any) -> list[str]:
         for p in parts or []
         if isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"].strip()
     ]
+
+
+def _raw_steps(parts: Any) -> list[Any]:
+    """The `trace` lists of the DataParts among `parts` (not checked yet)."""
+    found: list[Any] = []
+    for p in parts or []:
+        data = p.get("data") if isinstance(p, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("trace"), list):
+            found += data["trace"]
+    return found
+
+
+def task_steps(task: dict[str, Any]) -> list[Any]:
+    status = task.get("status") if isinstance(task.get("status"), dict) else {}
+    found = _raw_steps((status.get("message") or {}).get("parts"))
+    for a in task.get("artifacts") or []:
+        if isinstance(a, dict):
+            found += _raw_steps(a.get("parts"))
+    return found
+
+
+def agent_steps(raw: list[Any], known: set[str]) -> list[dict[str, str]]:
+    """An agent's own steps as the Hub shows them: `from` and `to` known agent ids (or hub,
+    root, user), a short `kind`, a one-line `label` of at most 80 characters; nothing else is
+    copied. At most 8."""
+    steps: list[dict[str, str]] = []
+    for s in raw:
+        if len(steps) == STEPS_MAX:
+            break
+        if not isinstance(s, dict):
+            continue
+        sender, to, kind, label = (s.get(k) for k in ("from", "to", "kind", "label"))
+        if not all(isinstance(v, str) for v in (sender, to, kind, label)):
+            continue
+        label = " ".join(label.split())[:STEP_LABEL_MAX]
+        if sender in known and to in known and STEP_KIND.match(kind) and label:
+            steps.append({"from": sender, "to": to, "kind": kind, "label": label})
+    return steps
 
 
 def task_reply(task: dict[str, Any]) -> str:
@@ -146,8 +190,9 @@ class Chats:
 
     def turn(
         self, db: Session, row: AgentRow, conn: ConnectionRow, user: str, message: str
-    ) -> tuple[str, str | None]:
-        """(reply, A2A task state for external agents)."""
+    ) -> tuple[str, str | None, list[Any]]:
+        """(reply, A2A task state for external agents, the agent's own trace steps unchecked:
+        `agent_steps` filters them)."""
         if row.origin == "external":
             return self._external(db, row, conn, user, message)
         runner = self.home_runner if row.origin == "platform" else self.runtime
@@ -161,7 +206,7 @@ class Chats:
             body = {"id": row.id, "port": port, "session": f"hub-{user}", "message": message}
         for again in (True, False):
             try:
-                return runner.chat(body), None
+                return runner.chat(body), None, []
             except httpx.TimeoutException as e:
                 raise problem(504, "AGENT_TIMEOUT", f"{row.id} did not answer in time") from e
             except httpx.HTTPStatusError as e:
@@ -183,7 +228,7 @@ class Chats:
 
     def _external(
         self, db: Session, row: AgentRow, conn: ConnectionRow, user: str, message: str
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, list[Any]]:
         url = row.a2a_url or a2a_endpoint(row.card)
         if not url:
             raise problem(
@@ -208,7 +253,7 @@ class Chats:
             ctx = ChatContextRow(connection_id=conn.id, user_id=user)
             db.add(ctx)
         try:
-            reply, state, context_id, task_id = self._send(
+            reply, state, context_id, task_id, steps = self._send(
                 row.id, url, message, headers, params, ctx
             )
         except RpcError as e:
@@ -216,7 +261,7 @@ class Chats:
                 raise problem(502, "AGENT_ERROR", f"{row.id} answered A2A error {e.code}") from e
             ctx.context_id = ctx.task_id = None  # its context is gone (a restart?): start afresh
             try:
-                reply, state, context_id, task_id = self._send(
+                reply, state, context_id, task_id, steps = self._send(
                     row.id, url, message, headers, params, ctx
                 )
             except RpcError as again:
@@ -227,7 +272,7 @@ class Chats:
         ctx.task_id = task_id
         ctx.updated_at = now()
         db.commit()
-        return reply[:REPLY_MAX], state
+        return reply[:REPLY_MAX], state, steps
 
     def _google(self, conn: ConnectionRow, values: dict[str, Any]) -> str:
         login = next(
@@ -248,8 +293,8 @@ class Chats:
         headers: dict[str, str],
         params: dict[str, str],
         ctx: ChatContextRow,
-    ) -> tuple[str, str | None, str | None, str | None]:
-        """(reply, state, contextId, taskId to continue next time)."""
+    ) -> tuple[str, str | None, str | None, str | None, list[Any]]:
+        """(reply, state, contextId, taskId to continue next time, the agent's trace steps)."""
         deadline = self.clock() + self.budget
         message: dict[str, Any] = {
             "messageId": uuid.uuid4().hex,
@@ -266,7 +311,7 @@ class Chats:
         if isinstance(result.get("message"), dict):
             answer = result["message"]
             reply = "\n".join(_texts(answer.get("parts"))) or NO_REPLY
-            return reply, None, answer.get("contextId"), None
+            return reply, None, answer.get("contextId"), None, _raw_steps(answer.get("parts"))
         task = result.get("task")
         if not isinstance(task, dict):
             raise problem(
@@ -288,6 +333,7 @@ class Chats:
             state,
             task.get("contextId"),
             task.get("id") if state in ASKING else None,
+            task_steps(task),
         )
 
     def _rpc(

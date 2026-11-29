@@ -151,7 +151,7 @@ class Candidate:
 @dataclass(frozen=True)
 class Decision:
     agent: str  # a candidate's id, or root
-    kind: str  # llm | keywords | hint | none (nobody else to ask)
+    kind: str  # llm | keywords | hint | given (the screen's /route) | none (nobody else)
     reason: str | None = None  # for the person, never logged
 
 
@@ -340,11 +340,33 @@ def agent_words(name: str) -> str:
     return name if name.endswith(("에이전트", "agent", "Agent")) else f"{name} 에이전트"
 
 
-def keywords(message: str, candidates: list[Candidate], hint: str | None = None) -> Decision:
+def _words(message: str) -> tuple[str, list[str], bool]:
+    """(the message without small talk, its words worth matching, was there small talk)."""
     text = " ".join(message.lower().split()) + " "
     chatty = any(w in text for w in SMALL_TALK)
     for w in SMALL_TALK:
         text = text.replace(w, " ")
+    tokens = [t for t in WORD.findall(text) if len(t) >= 2 and t not in STOP_WORDS]
+    return text, list(dict.fromkeys(tokens)), chatty
+
+
+def best_skill(message: str, agent: Candidate) -> str | None:
+    """The name of the agent's skill that fits the message best (for the trace), if any does."""
+    text, tokens, _ = _words(message)
+    best, top = None, 0
+    for skill in agent.skills:
+        about = " ".join([skill.name, skill.description, *skill.examples, *skill.tags]).lower()
+        score = sum(1 for t in tokens if _in_card(t, about))
+        for marks, words in TOPICS:
+            if any(m in skill.name.lower() for m in marks):
+                score += sum(1 for w in words if w in text)
+        if score > top:
+            best, top = skill.name, score
+    return best
+
+
+def keywords(message: str, candidates: list[Candidate], hint: str | None = None) -> Decision:
+    text, tokens, chatty = _words(message)
     home = 2.0 * sum(1 for w in HOME_WORDS if w in text)
     scores = {c.id: 0.0 for c in candidates}
     for c in candidates:
@@ -353,8 +375,7 @@ def keywords(message: str, candidates: list[Candidate], hint: str | None = None)
             if any(m in anchors for m in marks):
                 scores[c.id] += 2.0 * sum(1 for w in words if w in text)
     profiles = {c.id: c.profile() for c in candidates}
-    tokens = [t for t in WORD.findall(text) if len(t) >= 2 and t not in STOP_WORDS]
-    for token in dict.fromkeys(tokens):
+    for token in tokens:
         hits = [cid for cid, p in profiles.items() if _in_card(token, p)]
         if hits and (len(hits) < len(candidates) or len(candidates) == 1):
             for cid in hits:

@@ -144,6 +144,22 @@ class Agents(httpx.BaseTransport):
         if request.url.path == "/a2a/v1":
             text = body["params"]["message"]["parts"][0]["text"]
             self.chats.append((agent, request.headers.get("authorization", ""), text))
+            if agent == "diet":  # like the partners: a Task, its result DataPart with a trace
+                data = {"accepted": True, "reason_code": "OK", "message": "advice"}
+                task = {
+                    "id": "t-diet",
+                    "contextId": "ctx-diet",
+                    "status": {"state": "TASK_STATE_COMPLETED"},
+                    "artifacts": [
+                        {
+                            "artifactId": "a",
+                            "parts": [{"text": "diet의 답"}, {"data": data | {"trace": STEPS}}],
+                        }
+                    ],
+                }
+                return httpx.Response(
+                    200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"task": task}}
+                )
             message = {
                 "messageId": "m",
                 "contextId": f"ctx-{agent}",
@@ -154,6 +170,21 @@ class Agents(httpx.BaseTransport):
                 200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"message": message}}
             )
         return httpx.Response(404)
+
+
+# What the diet agent says it did: two good steps, and some the Hub must not copy.
+QUERY = {"from": "diet", "to": "health", "kind": "a2a", "label": "context.query: 혈당 추세"}
+ANSWER = {"from": "health", "to": "diet", "kind": "a2a", "label": "혈당 추세: 빠르게 오르는 중"}
+STEPS = [
+    QUERY,
+    ANSWER | {"value": 211},  # an extra field is dropped
+    {"from": "evil", "to": "diet", "kind": "a2a", "label": "모르는 에이전트"},
+    {"from": "diet", "to": "health", "kind": "BAD KIND", "label": "x"},
+    {"from": "diet", "to": "diet", "kind": "rule", "label": ""},
+    {"from": "diet", "to": "diet", "kind": "rule", "label": 3},
+    "not a step",
+    {"from": "diet", "to": "diet", "kind": "rule", "label": "규칙으로\n메뉴를 " + "고름" * 60},
+]
 
 
 class Llm:
@@ -235,17 +266,45 @@ def test_routed_to_the_diet_agent_which_is_connected_for_the_person():
         assert r.status_code == 200, r.text
         conn = hub.get("/connections?agent_id=diet&active=true", headers=USER).json()[0]
         audit = hub.get("/audit", headers=USER).json()
-    assert r.json() == {
-        "reply": "diet의 답",
-        "state": None,
-        "agent_id": "diet",
-        "agent_name": "diet",
-        "routed": True,
-        "reason": REASON,
-        "connected": [
-            {"id": "diet", "name": "diet", "permissions": ["context:health.glucose_trend"]}
-        ],
-    }
+    long_label = "규칙으로 메뉴를 " + "고름" * 60
+    assert (
+        r.json()
+        == {
+            "reply": "diet의 답",
+            "state": "TASK_STATE_COMPLETED",
+            "agent_id": "diet",
+            "agent_name": "diet",
+            "routed": True,
+            "reason": REASON,
+            "connected": [
+                {"id": "diet", "name": "diet", "permissions": ["context:health.glucose_trend"]}
+            ],
+            "trace": [
+                {
+                    "from": "hub",
+                    "to": "diet",
+                    "kind": "catalog",
+                    "label": "Agent Card에서 '메뉴 추천' 스킬을 찾음",
+                },
+                {
+                    "from": "hub",
+                    "to": "diet",
+                    "kind": "connect",
+                    "label": "우리 집에 연결 (기기 권한 없음)",
+                },
+                {
+                    "from": "root",
+                    "to": "diet",
+                    "kind": "a2a",
+                    "label": "A2A SendMessage로 질문 전달",
+                },
+                QUERY,
+                ANSWER,  # without its extra field
+                {"from": "diet", "to": "diet", "kind": "rule", "label": long_label[:80]},
+                {"from": "diet", "to": "root", "kind": "a2a", "label": "답 (TASK_STATE_COMPLETED)"},
+            ],
+        }
+    )
     # The diet agent got the token handed over and the person's words, signed with its hub_key.
     assert agents.keys["diet"] == key(conn["id"])
     assert agents.chats == [("diet", f"Bearer {key(conn['id'])}", HUNGRY)]
@@ -332,6 +391,8 @@ def test_an_agent_that_needs_settings_is_not_connected():
     assert r.json()["connected"] == [] and r.json()["reason"] == "메모 요청이에요"
     assert "notes 에이전트" in r.json()["reply"] and "설정" in r.json()["reply"]
     assert agents.chats == [] and home.calls == []
+    assert [s["kind"] for s in r.json()["trace"]] == ["catalog", "connect"]
+    assert r.json()["trace"][1]["label"] == "설정이 필요해 연결하지 않음"
 
 
 def test_a_failed_handoff_leaves_nothing_connected():
@@ -361,6 +422,14 @@ def test_a_device_request_still_goes_to_lg_home_agent_as_before():
         "routed": False,
         "reason": None,
         "connected": [],
+        "trace": [
+            {
+                "from": "hub",
+                "to": "root",
+                "kind": "route",
+                "label": "집 기기와 일상 대화는 LG Home Agent가 직접 답해요",
+            }
+        ],
     }
     assert home.calls == [
         (
@@ -433,18 +502,96 @@ def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
     agents = Agents()
     with hub_with(agents, Llm(answer("diet"))) as hub:
         discover(hub, "diet", "workout", "health")
+        assert hub.post("/agents/root/route", json={"message": HUNGRY}, headers=USER).json()
         assert say(hub, HUNGRY).json()["reason"] == REASON
     with hub_with(Agents()) as hub:  # keywords, and a follow-up on the hint
         discover(hub, "diet", "workout", "health")
         say(hub, HUNGRY)
         say(hub, "다른 건 없어?")
     lines = [r.getMessage() for r in caplog.records]
+    assert any("route: diet (llm)" in line for line in lines)
     assert any("diet answers (llm)" in line for line in lines)
     assert any("diet answers (keywords)" in line for line in lines)
     assert any("diet answers (hint)" in line for line in lines)
     for line in lines:
-        for secret in (HUNGRY, "밥먹으려고", REASON, "diet의 답", "다른 건 없어"):
+        for secret in (HUNGRY, "밥먹으려고", REASON, "diet의 답", "다른 건 없어", "혈당 추세"):
             assert secret not in line, line
+
+
+def route(hub: TestClient, message: str, who: dict = USER) -> dict:
+    r = hub.post("/agents/root/route", json={"message": message}, headers=who)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_route_says_who_will_answer_before_the_chat_and_the_chat_follows_it():
+    agents, llm = Agents(), Llm(answer("diet"))
+    with hub_with(agents, llm) as hub:
+        discover(hub, "diet", "workout", "health")
+        assert route(hub, HUNGRY) == {
+            "agent_id": "diet",
+            "agent_name": "diet",
+            "reason": REASON,
+            "will_connect": True,
+            "needs_setup": False,
+        }
+        # Nothing was connected, sent or remembered.
+        assert hub.get("/connections?agent_id=diet", headers=USER).json() == []
+        assert agents.chats == [] and len(llm.requests) == 1
+
+        body = {"message": HUNGRY, "agent_id": "diet"}  # what the screen got from /route
+        r = hub.post("/agents/root/chat", json=body, headers=USER)
+        assert r.status_code == 200 and r.json()["agent_id"] == "diet"
+        assert r.json()["trace"][0]["kind"] == "catalog" and r.json()["connected"]
+        assert len(llm.requests) == 1  # the chat did not route again
+        assert route(hub, HUNGRY)["will_connect"] is False  # connected now
+
+        llm.pick = answer("root")
+        assert route(hub, "거실 조명 켜 줘") == {
+            "agent_id": "root",
+            "agent_name": "LG Home Agent",
+            "reason": None,
+            "will_connect": False,
+            "needs_setup": False,
+        }
+        home = hub.post("/agents/root/chat", json={"message": "켜 줘", "agent_id": "root"})
+        assert home.status_code == 401  # a person only
+        asked = len(llm.requests)
+        r = hub.post(
+            "/agents/root/chat",
+            json={"message": "거실 조명 켜 줘", "agent_id": "root"},
+            headers=USER,
+        )
+        assert r.json()["agent_id"] == "root" and len(llm.requests) == asked
+
+
+def test_route_tells_when_the_agent_needs_setup_and_never_names_a_hidden_one():
+    llm = Llm(answer("notes", "메모 요청이에요"))
+    with hub_with(Agents(), llm) as hub:
+        r = hub.post("/auth/signup", json={"username": "alice", "name": "앨", "password": "pw1234"})
+        alice = bearer(r.json()["token"])
+        r = hub.post("/auth/signup", json={"username": "bob", "name": "밥", "password": "pw1234"})
+        bob = bearer(r.json()["token"])
+        discover(hub, "notes", who=alice)
+        found = route(hub, "메모 남겨 줘", alice)
+        assert found["agent_id"] == "notes" and found["needs_setup"] is True
+        assert found["will_connect"] is False
+        assert route(hub, "메모 남겨 줘", bob)["agent_id"] == "root"  # not his to see
+        # bob names it anyway: the Hub routes as if he had not.
+        body = {"message": "메모 남겨 줘", "agent_id": "notes"}
+        r = hub.post("/agents/root/chat", json=body, headers=bob)
+        assert r.status_code == 200 and r.json()["agent_id"] == "root"
+        ghost = {"message": "메모 남겨 줘", "agent_id": "BAD ID"}
+        assert hub.post("/agents/root/chat", json=ghost, headers=bob).status_code == 422
+
+
+def test_route_does_not_move_the_hint():
+    with hub_with(Agents()) as hub:  # keywords
+        discover(hub, "diet", "workout", "health")
+        assert route(hub, HUNGRY)["agent_id"] == "diet"
+        assert route(hub, "다른 건 없어?")["agent_id"] == "root"  # nobody answered yet
+        say(hub, HUNGRY)
+        assert route(hub, "다른 건 없어?")["agent_id"] == "diet"
 
 
 def test_keywords_read_cards_the_korean_way():
