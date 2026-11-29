@@ -8,16 +8,19 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { createChat } from "./chat.ts";
 import { type Runner, createRunner } from "./control.ts";
 import { TV, fakeService, freePort, homeAgents, quiet, tempDir } from "./fixtures.ts";
-import { checkCalendarArgs } from "./google.ts";
+import { CALENDAR_SCOPE, GMAIL_SCOPE, checkCalendarArgs } from "./google.ts";
 import { checkDecls, checkValues, settingTags, settingsPrompt } from "./settings.ts";
 
 const RT = "runtime-token-cloud-0123456789";
 const COACH = "hub-token-coach-000000000001";
 const WAKE = "hub-token-wake-0000000000001";
 const DIET = "hub-token-diet-0000000000001"; // another connected agent
+const MAILBOT = "hub-token-mailbot-0000000001";
 const PUBLIC = "https://d111.cloudfront.example";
 const SECRET = "SECRET-NOTION-KEY-42";
 const TITLE = "치과 예약 (강남)";
+const MAIL_SUBJECT = "계약서 검토 요청";
+const MAIL_TEXT = "금요일까지 계약서를 검토해 주세요";
 
 const coachSpec = {
   id: "coach", kind: "assistant", name: "운동 코치", description: "일정에 맞춰 운동을 추천해요", draft: "d9",
@@ -30,6 +33,12 @@ const coachSpec = {
 const wakeSpec = {
   id: "wake", kind: "routine", name: "기상 루틴", description: "아침에 TV를 켜요",
   routine: { at: "07:30", via: "root", requests: [{ device: TV, command: "TURN_ON" }] },
+};
+// What Studio writes for "최근 메일을 확인하고 질의가 가능한 에이전트" answered with Gmail.
+const mailSpec = {
+  id: "mailbot", kind: "assistant", name: "메일 비서", description: "최근 메일을 읽고 답해요", draft: "d10",
+  settings: [{ name: "google", type: "oauth", provider: "google", label: "Google 계정 (Gmail 읽기)", required: true, scopes: [GMAIL_SCOPE] }],
+  tools: ["gmail_messages", "gmail_read"],
 };
 const filesOf = (spec: object, guide = "# 코치\n짧게 답해요.") => ({ "agent.json": JSON.stringify(spec), "AGENTS.md": guide });
 
@@ -51,6 +60,7 @@ const verified: Record<string, { agent_id: string; connection_id: string }> = {
   [COACH]: { agent_id: "coach", connection_id: "conn-coach" },
   [WAKE]: { agent_id: "wake", connection_id: "conn-wake" },
   [DIET]: { agent_id: "diet", connection_id: "conn-diet" },
+  [MAILBOT]: { agent_id: "mailbot", connection_id: "conn-mail" },
 };
 
 // Everything the runner and its agents log, to check that no value, title or message ever gets there.
@@ -59,7 +69,7 @@ const keep = { info: (m: string) => void logged.push(m), warn: (m: string) => vo
 const runnerFor = () =>
   createRunner({
     mode: "cloud", agentsDir, home, env: { OPENCLAW_GATEWAY_TOKEN: "gw" }, runtimeToken: RT, hubUrl: hub.url, rootUrl: homeAgent.url,
-    collectorUrl: collector.url, publicUrl: PUBLIC, calendarUrl: google.url, chat: createChat({ apiKey: "k", llmUrl: llm.url }),
+    collectorUrl: collector.url, publicUrl: PUBLIC, calendarUrl: google.url, gmailUrl: `${google.url}/gmail/v1`, chat: createChat({ apiKey: "k", llmUrl: llm.url }),
     logger: keep, agentLogger: () => keep, retryMs: 20,
   });
 
@@ -73,19 +83,25 @@ before(async () => {
     const token = path.match(/^\/connections\/([^/]+)\/oauth\/google\/token$/);
     if (method === "GET" && token) {
       const v = verified[auth.replace("Bearer ", "")];
-      return v && v.connection_id === token[1] && v.agent_id === "coach" ? { body: { access_token: "ya29.short-lived", expires_in: 3599 } } : { status: 404 };
+      const google = v && v.connection_id === token[1] && ["coach", "mailbot"].includes(v.agent_id);
+      return google ? { body: { access_token: "ya29.short-lived", expires_in: 3599 } } : { status: 404 };
     }
     return { status: 404 };
   });
-  google = await fakeService(({ auth }) =>
-    auth === "Bearer ya29.short-lived"
-      ? { body: { items: [
-          { summary: TITLE, start: { dateTime: "2026-11-30T10:00:00+09:00" }, end: { dateTime: "2026-11-30T11:00:00+09:00" },
-            description: "private notes", attendees: [{ email: "a@example.com" }], location: "강남" },
-          { summary: "휴가", start: { date: "2026-12-01" }, end: { date: "2026-12-02" } },
-        ] } }
-      : { status: 401 },
-  );
+  google = await fakeService(({ auth, path }) => {
+    if (auth !== "Bearer ya29.short-lived") return { status: 401 };
+    const gmail = new URL(path, "http://g").pathname;
+    if (gmail === "/gmail/v1/users/me/messages") return { body: { messages: [{ id: "m1", threadId: "t1" }] } };
+    if (gmail === "/gmail/v1/users/me/messages/m1")
+      return { body: { id: "m1", labelIds: ["INBOX", "UNREAD"], snippet: MAIL_TEXT, internalDate: "1795914753000",
+        payload: { mimeType: "text/plain", headers: [{ name: "From", value: "김민수 <minsu@example.com>" }, { name: "Subject", value: MAIL_SUBJECT }],
+          body: { data: Buffer.from(MAIL_TEXT).toString("base64url") } } } };
+    return { body: { items: [
+      { summary: TITLE, start: { dateTime: "2026-11-30T10:00:00+09:00" }, end: { dateTime: "2026-11-30T11:00:00+09:00" },
+        description: "private notes", attendees: [{ email: "a@example.com" }], location: "강남" },
+      { summary: "휴가", start: { date: "2026-12-01" }, end: { date: "2026-12-02" } },
+    ] } };
+  });
   llm = await fakeService((call) => (script.shift() ?? (() => said("네")))(call.body));
   homeAgent = await fakeService(({ body }) => ({
     body: { jsonrpc: "2.0", id: body.id, result: { task: { status: { state: "TASK_STATE_COMPLETED" }, artifacts: [{ parts: [{ data: { accepted: true, reason_code: "OK", message: "done" } }] }] } } },
@@ -305,6 +321,54 @@ describe("cloud mode", () => {
     assert.deepEqual(homeAgent.calls.at(-1)!.body.params.message.parts[0].data.action, { device: TV, command: "TURN_ON" });
   });
 
+  test("a Gmail assistant: its person gets exactly the read-only Gmail tools; the mail stays in that chat", async () => {
+    const d = await ctl("POST", "/deploy", { id: "mailbot", files: filesOf(mailSpec, "# 메일 비서\n메일은 도구로만 읽어요.") });
+    assert.equal(d.body.deployed, true);
+    assert.deepEqual((await ctl("POST", "/launch", { id: "mailbot", token: MAILBOT, connection_id: "conn-mail" })).body, { id: "mailbot", running: true });
+    collector.calls.length = 0;
+
+    await say("mailbot", "안녕", DIET); // another agent: no tools, no mail
+    assert.equal(llm.calls.at(-1)!.body.tools, undefined);
+
+    const call = (id: string, name: string, args: object) => () => ({
+      body: { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] },
+    });
+    script = [call("g1", "gmail_messages", { query: "newer_than:7d", max: 5 }), call("g2", "gmail_read", { id: "m1" }), () => said("계약서 검토 요청이 와 있어요")];
+    const output = await printed(async () => {
+      const r = await ctl("POST", "/chat", { id: "mailbot", session: "hub-u1", message: "최근 메일 요약해 줘" });
+      assert.deepEqual(r.body, { reply: "계약서 검토 요청이 와 있어요" });
+    });
+    const sent = llm.calls.at(-1)!.body;
+    assert.deepEqual(sent.tools.map((t: any) => t.function.name), ["gmail_messages", "gmail_read"]); // no calendar: no calendar scope
+    const [listed, read] = sent.messages.filter((m: any) => m.role === "tool").map((m: any) => JSON.parse(m.content));
+    assert.deepEqual(listed, {
+      messages: [{ id: "m1", from: "김민수 <minsu@example.com>", subject: MAIL_SUBJECT, date: "2026-11-29T10:12:33+09:00", snippet: MAIL_TEXT, unread: true }],
+    });
+    assert.equal(read.text, MAIL_TEXT);
+    const asked = hub.calls.filter((c) => c.path === "/connections/conn-mail/oauth/google/token");
+    assert.ok(asked.length >= 1 && asked.every((c) => c.auth === `Bearer ${MAILBOT}`));
+    const list = google.calls.find((c) => c.path.startsWith("/gmail/v1/users/me/messages?"))!;
+    assert.equal(new URL(list.path, "http://g").searchParams.get("q"), "newer_than:7d");
+    for (const secret of [MAIL_SUBJECT, MAIL_TEXT, "minsu@example.com", "ya29", MAILBOT]) {
+      assert.ok(!output.includes(secret), `printed: ${secret}`);
+      assert.ok(!JSON.stringify(collector.calls).includes(secret), `collector: ${secret}`);
+    }
+    assert.match(output, /gmail_messages\(query:string max:number\) -> ok/); // what is logged: names and outcome only
+
+    assert.deepEqual((await ctl("DELETE", "/deploy/mailbot")).body, { id: "mailbot", removed: true });
+  });
+
+  test("a deploy with a Google scope that is not a read-only one is refused", async () => {
+    const bad = { ...mailSpec, id: "greedy", settings: [{ ...mailSpec.settings[0], scopes: ["https://mail.google.com/"] }] };
+    assert.equal((await ctl("POST", "/deploy", { id: "greedy", files: filesOf(bad) })).status, 422);
+    const odd = { ...mailSpec, id: "odd", settings: [{ name: "city", type: "text", scopes: [CALENDAR_SCOPE] }] };
+    assert.equal((await ctl("POST", "/deploy", { id: "odd", files: filesOf(odd) })).status, 422);
+    const card = await ctl("GET", "/agents/greedy/.well-known/agent-card.json", undefined, null);
+    assert.equal(card.status, 404); // never served
+    await ctl("DELETE", "/deploy/greedy");
+    await ctl("DELETE", "/deploy/odd");
+  });
+
   test("disconnecting keeps the card; removing deletes files, token and settings", async () => {
     assert.deepEqual((await ctl("DELETE", "/launch/coach")).body, { id: "coach", stopped: true });
     assert.equal((await ctl("GET", "/agents/coach/.well-known/agent-card.json", undefined, null)).status, 200);
@@ -332,7 +396,7 @@ describe("cloud mode", () => {
   test("logs and Collector events carry no setting value, calendar title, token or message", () => {
     assert.ok(logged.length > 0);
     const everything = `${logged.join("\n")}\n${JSON.stringify(collector.calls.map((c) => c.body))}`; // the events, not their auth header
-    for (const secret of [SECRET, "서울", "부산", "치과", "휴가", "ya29", COACH, WAKE, DIET, "오늘 운동 뭐 할까", "내일 일정 알려 줘", "오늘은 가볍게 걸어요"])
+    for (const secret of [SECRET, "서울", "부산", "치과", "휴가", "ya29", COACH, WAKE, DIET, MAILBOT, MAIL_SUBJECT, MAIL_TEXT, "minsu@example.com", "오늘 운동 뭐 할까", "내일 일정 알려 줘", "오늘은 가볍게 걸어요", "최근 메일 요약해 줘"])
       assert.ok(!everything.includes(secret), `logged: ${secret}`);
   });
 });
@@ -350,5 +414,14 @@ describe("settings", () => {
     assert.equal(settingsPrompt(decls, { notion_key: SECRET }), "");
     assert.equal(settingsPrompt(decls, { city: " 서울\n강남 ", notion_key: SECRET }), "## 사용자 설정\n- 사는 도시 (city): 서울 강남");
     assert.deepEqual(settingTags(decls), ["setting:city:text", "setting:notion_key:secret", "setting:google:oauth:google"]);
+  });
+
+  test("a Google login may ask only for read-only Google scopes, each once", () => {
+    const google = (scopes: unknown) => [{ name: "google", type: "oauth", provider: "google", scopes }];
+    assert.equal(checkDecls(google([GMAIL_SCOPE])), null);
+    assert.equal(checkDecls(google([CALENDAR_SCOPE, GMAIL_SCOPE])), null);
+    for (const bad of [[], [GMAIL_SCOPE, GMAIL_SCOPE], ["https://mail.google.com/"], ["https://www.googleapis.com/auth/gmail.modify"], "gmail"])
+      assert.match(String(checkDecls(google(bad))), /read-only Google scopes/, JSON.stringify(bad));
+    assert.match(String(checkDecls([{ name: "city", type: "text", scopes: [CALENDAR_SCOPE] }])), /only a Google login has scopes/);
   });
 });

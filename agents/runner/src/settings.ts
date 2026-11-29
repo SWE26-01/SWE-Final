@@ -3,13 +3,15 @@
 //   text    a plain preference; its value may go into the system prompt as "사용자 설정"
 //   secret  a key or password; it reaches tools only, never a prompt
 //   oauth   a login the Hub holds (provider "google"): no value here; tools ask the Hub for a short-lived
-//           access token, so this runner never sees refresh tokens or client secrets
+//           access token, so this runner never sees refresh tokens or client secrets. Its `scopes` (read-only
+//           Google scopes; none: the calendar) decide its tools (google.ts)
 // Values are never logged and never echoed in an error. They are kept in memory and, for recovery after a
 // restart, in $AGENT_HOME/state/<id>/settings.json (mode 600) like the agent's token.
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { GOOGLE_SCOPES } from "./google.ts";
 
 export type SettingType = "text" | "secret" | "oauth";
-export type SettingDecl = { name: string; type: SettingType; label?: string; provider?: string };
+export type SettingDecl = { name: string; type: SettingType; label?: string; provider?: string; scopes?: string[] };
 export type Settings = Record<string, string>;
 
 export const SETTING_NAME = /^[a-z][a-z0-9_]{0,31}$/;
@@ -29,6 +31,12 @@ export function checkDecls(raw: unknown): string | null {
     if (!TYPES.includes(d.type)) return `setting ${d.name}: type must be ${TYPES.join(", ")}`;
     if (d.type === "oauth" && !PROVIDERS.includes(d.provider)) return `setting ${d.name}: oauth needs provider ${PROVIDERS.join(", ")}`;
     if (d.label !== undefined && (typeof d.label !== "string" || d.label.length > 80)) return `setting ${d.name}: label must be short text`;
+    if (d.scopes !== undefined) {
+      if (d.type !== "oauth" || d.provider !== "google") return `setting ${d.name}: only a Google login has scopes`;
+      const scopes: unknown[] = Array.isArray(d.scopes) ? d.scopes : [];
+      if (!scopes.length || new Set(scopes).size !== scopes.length || scopes.some((s) => !GOOGLE_SCOPES.includes(s as string)))
+        return `setting ${d.name}: scopes must be read-only Google scopes, each once (${GOOGLE_SCOPES.join(", ")})`;
+    }
   }
   return null;
 }
@@ -47,8 +55,6 @@ export function checkValues(decls: SettingDecl[], values: unknown): Settings {
   }
   return out;
 }
-
-export const googleDeclared = (decls: SettingDecl[] = []) => decls.some((d) => d.type === "oauth" && d.provider === "google");
 
 /** Card tag hints (skills[].tags): setting:<name>:<type>[:<provider>]. */
 export const settingTags = (decls: SettingDecl[] = []) => decls.map((d) => `setting:${d.name}:${d.type}${d.provider ? `:${d.provider}` : ""}`);

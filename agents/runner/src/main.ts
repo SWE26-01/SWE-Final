@@ -7,7 +7,8 @@
 //   node agents/runner/src/main.ts      (Node 24 runs the TypeScript sources as they are)
 // Environment: RUNNER_MODE, RUNTIME_TOKEN, AGENT_HUB_URL, EVENT_COLLECTOR_URL, OPENROUTER_API_KEY, LLM_BASE_URL,
 // AGENT_MODEL, AGENT_HOME, LAUNCHER_PORT (18700), LAUNCHER_HOST, PUBLIC_BASE_URL (or LAUNCHER_PUBLIC_URL),
-// ROOT_AGENT_URL, GOOGLE_CALENDAR_URL, plus whatever the profiles read (agents/shared.json5, agents/gateway.json5).
+// ROOT_AGENT_URL, GOOGLE_CALENDAR_URL, GMAIL_API_URL (both default to Google's), plus whatever the profiles read
+// (agents/shared.json5, agents/gateway.json5).
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,7 @@ const runner = createRunner({
   collectorUrl: trim(env.EVENT_COLLECTOR_URL),
   publicUrl: trim(env.PUBLIC_BASE_URL) || trim(env.LAUNCHER_PUBLIC_URL) || `http://127.0.0.1:${PORT}`,
   calendarUrl: trim(env.GOOGLE_CALENDAR_URL) || undefined,
+  gmailUrl: trim(env.GMAIL_API_URL) || undefined,
   controlPort: PORT,
   chat: createChat({ apiKey: env.OPENROUTER_API_KEY ?? "", llmUrl: trim(env.LLM_BASE_URL) || "https://openrouter.ai/api/v1" }),
 });

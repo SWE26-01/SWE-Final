@@ -5,7 +5,13 @@ import { type FunctionTool, type LlmMessage, LlmError, type ToolCall, complete }
 import { seoulNow } from "./net.ts";
 import { type HistoryMessage, Sessions } from "./sessions.ts";
 
-export type ChatTool = { name: string; description: string; parameters: unknown; run(args: any): Promise<unknown> };
+export type ChatTool = {
+  name: string;
+  description: string;
+  parameters: unknown;
+  maxOutput?: number; // bytes of its answer the model gets (default TOOL_OUTPUT_MAX)
+  run(args: any): Promise<unknown>;
+};
 
 export type ChatAgent = {
   id: string;
@@ -84,7 +90,7 @@ export function createChat(o: {
     const problems = agent.check?.(tool, args) ?? [];
     if (problems.length) return JSON.stringify({ error: "invalid arguments", problems });
     try {
-      return capped(JSON.stringify((await tool.run(args)) ?? null));
+      return capped(JSON.stringify((await tool.run(args)) ?? null), tool.maxOutput);
     } catch (err) {
       return JSON.stringify({ error: `the tool failed: ${(err as Error)?.message ?? err}` });
     }

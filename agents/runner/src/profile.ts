@@ -37,6 +37,7 @@ export type LightSpec = {
   draft?: string;
   routine?: { at: string; via: string; requests: Action[] };
   settings?: SettingDecl[]; // per-install settings the person fills in when connecting it (settings.ts)
+  tools?: string[]; // the read-only tools Studio gave it (light.ts offers no other, and only with their scope)
 };
 
 export const STUDIO_PORTS = { min: 19400, max: 24999 }; // services/studio/harness.py PORT_RANGE
@@ -172,6 +173,8 @@ export function loadLight(dir: string): { spec: LightSpec; guide: string } {
   }
   const bad = checkDecls(spec.settings);
   if (bad) throw new ProfileError(`${id}: ${bad}`);
+  if (spec.tools !== undefined && (!Array.isArray(spec.tools) || spec.tools.some((t: unknown) => typeof t !== "string")))
+    throw new ProfileError(`${id}: tools must be a list of tool names`);
   const guide = join(dir, "AGENTS.md");
   return {
     spec: { ...spec, name: typeof spec.name === "string" && spec.name ? spec.name : id, description: typeof spec.description === "string" ? spec.description : "" },

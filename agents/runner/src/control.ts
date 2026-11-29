@@ -56,6 +56,7 @@ export type RunnerOptions = {
   collectorUrl?: string;
   publicUrl: string; // this API's address as others reach it (light agents' cards)
   calendarUrl?: string; // Google Calendar API (tests point it elsewhere)
+  gmailUrl?: string; // Gmail API (tests point it elsewhere)
   chat: Chat;
   controlPort?: number; // no agent may take this port
   logger?: Logger;
@@ -115,7 +116,7 @@ export function createRunner(o: RunnerOptions) {
     await drop(id);
     const light = deployLight(spec, guide, {
       mode, rootUrl: o.rootUrl, collectorUrl: o.collectorUrl ?? "", publicUrl: o.publicUrl, model: modelId(undefined, o.env),
-      logger: agentLogger(id), hubUrl: o.hubUrl, calendarUrl: o.calendarUrl, connectionOf: async (t) => hub?.connection(t),
+      logger: agentLogger(id), hubUrl: o.hubUrl, calendarUrl: o.calendarUrl, gmailUrl: o.gmailUrl, connectionOf: async (t) => hub?.connection(t),
     });
     agents.set(id, { kind: "light", light });
     if (wasActive && existsSync(tokenFile(id))) light.activate(readToken(id), { settings: loadSettings(settingsFile(id)) });

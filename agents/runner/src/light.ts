@@ -1,7 +1,8 @@
 // Studio's light agents (services/studio/render.py render_light): no profile and no port of their own; the
 // control API (control.ts) serves each at <public base>/agents/<id>/ (Agent Card, A2A).
-//   assistant  chats; its AGENTS.md is the system prompt. Its one possible tool is the read-only
-//              google_calendar_events (google.ts): only when its settings declare a Google login, and only
+//   assistant  chats; its AGENTS.md is the system prompt. Its only possible tools are the read-only Google ones
+//              of the scopes its Google login asks for: google_calendar_events (google.ts) for the calendar,
+//              gmail_messages and gmail_read (gmail.ts) for Gmail; only those its agent.json lists, and only
 //              while it talks with its own person, never with another agent.
 //   routine    at its time of day (Asia/Seoul) sends one device.control per approved device to the LG Home
 //              Agent with its own Hub token, through the plugin's agent.call (same Collector lines as any agent).
@@ -9,12 +10,29 @@
 // person's settings); disconnecting deactivates it and forgets both. Setting values are never logged.
 import { randomUUID } from "node:crypto";
 import { type Agent, createAgent } from "../../home-a2a-plugin/src/agent.ts";
-import type { ChatAgent } from "./chat.ts";
-import { CALENDAR_TOOL, calendarTool, checkCalendarArgs } from "./google.ts";
+import type { ChatAgent, ChatTool } from "./chat.ts";
+import { GMAIL_MESSAGES, GMAIL_READ, checkMessagesArgs, checkReadArgs, gmailTools } from "./gmail.ts";
+import { CALENDAR_SCOPE, CALENDAR_TOOL, GMAIL_SCOPE, type GoogleAccess, calendarTool, checkCalendarArgs, googleScopes } from "./google.ts";
 import type { Logger } from "./host.ts";
 import { seoulNow } from "./net.ts";
 import type { LightSpec } from "./profile.ts";
-import { type Settings, googleDeclared, settingTags, settingsPrompt } from "./settings.ts";
+import { type Settings, settingTags, settingsPrompt } from "./settings.ts";
+
+/** Each tool's check of a model's arguments (chat.ts runs it before the tool). */
+const CHECKS: Record<string, (args: unknown) => string[]> = {
+  [CALENDAR_TOOL]: checkCalendarArgs,
+  [GMAIL_MESSAGES]: checkMessagesArgs,
+  [GMAIL_READ]: checkReadArgs,
+};
+
+/** The read-only Google tools of an assistant: those of the scopes its Google login asks for, and when its
+ * agent.json lists tools (Studio always writes the list) only the ones listed there too. */
+export function googleTools(spec: LightSpec, o: GoogleAccess & { calendarUrl?: string; gmailUrl?: string }): ChatTool[] {
+  if (spec.kind !== "assistant") return [];
+  const scopes = googleScopes(spec.settings);
+  const tools = [...(scopes.includes(CALENDAR_SCOPE) ? [calendarTool(o)] : []), ...(scopes.includes(GMAIL_SCOPE) ? gmailTools(o) : [])];
+  return Array.isArray(spec.tools) ? tools.filter((t) => spec.tools!.includes(t.name)) : tools;
+}
 
 export type Mode = "home" | "cloud";
 export type Audience = "user" | "agent"; // its own person (through the Hub) or another agent
@@ -29,6 +47,7 @@ export type LightOptions = {
   mode?: Mode;
   hubUrl?: string;
   calendarUrl?: string;
+  gmailUrl?: string;
   connectionOf?: (token: string) => Promise<string | undefined>; // the Hub connection of an agent token
   tickMs?: number;
   now?: () => Date;
@@ -72,15 +91,15 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
   let last: (RoutineRun & { at: string }) | null = null;
   let lastDay = "";
 
-  const calendar =
-    spec.kind === "assistant" && googleDeclared(spec.settings) && o.hubUrl
-      ? calendarTool({
-          hubUrl: o.hubUrl,
-          calendarUrl: o.calendarUrl,
-          token: () => token,
-          connectionId: async () => connection ?? (token && o.connectionOf ? (connection = await o.connectionOf(token)) : undefined),
-        })
-      : null;
+  const tools = o.hubUrl
+    ? googleTools(spec, {
+        hubUrl: o.hubUrl,
+        calendarUrl: o.calendarUrl,
+        gmailUrl: o.gmailUrl,
+        token: () => token,
+        connectionId: async () => connection ?? (token && o.connectionOf ? (connection = await o.connectionOf(token)) : undefined),
+      })
+    : [];
 
   async function run(): Promise<RoutineRun> {
     if (!caller) throw new Error("not connected");
@@ -137,14 +156,14 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
     setSettings(values: Settings) {
       settings = values;
     },
-    /** Its chat as one audience sees it: only its own person gets the calendar and the text settings. */
+    /** Its chat as one audience sees it: only its own person gets the Google tools and the text settings. */
     chatAgent(audience: Audience): ChatAgent {
       return {
         id: spec.id,
         guide,
         model: o.model,
-        tools: audience === "user" && calendar ? [calendar] : [],
-        check: (tool, args) => (tool.name === CALENDAR_TOOL ? checkCalendarArgs(args) : []),
+        tools: audience === "user" ? tools : [],
+        check: (tool, args) => CHECKS[tool.name]?.(args) ?? [],
         extra: () =>
           [audience === "user" ? settingsPrompt(spec.settings, settings) : "", spec.routine && last ? `## Last run\n${JSON.stringify(last)}` : ""]
             .filter(Boolean)

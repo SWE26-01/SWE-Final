@@ -157,11 +157,14 @@ describe("loadLight", () => {
       "other/agent.json": JSON.stringify({ ...routine, id: "nope" }),
       "late/agent.json": JSON.stringify({ ...routine, id: "late", routine: { ...routine.routine, at: "25:00" } }),
       "odd/agent.json": JSON.stringify({ ...routine, id: "odd", routine: { ...routine.routine, requests: [{ device: "input_select.x", command: "TURN_ON" }] } }),
+      "mail/agent.json": JSON.stringify({ id: "mail", kind: "assistant", name: "메일", tools: ["gmail_messages", "gmail_read"] }),
+      "shell/agent.json": JSON.stringify({ id: "shell", kind: "assistant", name: "x", tools: "bash" }),
     });
     const wake = loadLight(join(dir, "wake"));
     assert.equal(wake.spec.routine?.at, "07:30");
     assert.equal(wake.guide, "# wake");
     assert.equal(loadLight(join(dir, "coach")).spec.name, "coach"); // no name: its id
-    for (const bad of ["other", "late", "odd", "missing"]) assert.throws(() => loadLight(join(dir, bad)), ProfileError, bad);
+    assert.deepEqual(loadLight(join(dir, "mail")).spec.tools, ["gmail_messages", "gmail_read"]);
+    for (const bad of ["other", "late", "odd", "shell", "missing"]) assert.throws(() => loadLight(join(dir, bad)), ProfileError, bad);
   });
 });
