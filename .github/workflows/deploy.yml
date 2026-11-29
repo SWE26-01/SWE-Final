@@ -1,0 +1,52 @@
+# OPTIONAL: deploy the AWS side from GitHub (manual runs only). The usual way is to run the scripts
+# from a laptop (infra/aws/README.md). This needs, once, in the AWS account (as root/admin):
+#   - an IAM OIDC identity provider for token.actions.githubusercontent.com (audience sts.amazonaws.com)
+#   - a role swe-github-deploy that trusts it for this repository only, e.g.
+#       "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
+#                     "StringLike": {"token.actions.githubusercontent.com:sub": "repo:<owner>/<repo>:ref:refs/heads/main"}}
+#     with the customer-managed policy swe-deployer attached (infra/aws/00_bootstrap.sh makes it)
+#   - the repository variable AWS_ACCOUNT_ID
+# The cloud must already exist (10_network .. 60_edge.sh); this builds, deploys and checks.
+name: deploy (AWS, manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      services:
+        description: "ECS services to deploy (empty: all)"
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: {group: aws-deploy, cancel-in-progress: false}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SWE_CI: "1" # credentials come from the OIDC role, not AWS_PROFILE
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3 # linux/arm64 images on an x86 runner
+      - uses: docker/setup-buildx-action@v3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/swe-github-deploy
+          aws-region: ap-northeast-2
+      - name: build and push the images
+        run: infra/aws/build_push.sh
+      - name: deploy
+        env:
+          DEPLOY_SERVICES: ${{ inputs.services }} # through the environment, never into the script text
+        run: |
+          for svc in $DEPLOY_SERVICES; do
+            case $svc in core|home|partners|ecosystem|runtime) ;; *) echo "unknown service: $svc"; exit 1 ;; esac
+          done
+          # shellcheck disable=SC2086
+          infra/aws/deploy.sh $DEPLOY_SERVICES
+      - name: smoke test
+        run: infra/aws/smoke.sh
