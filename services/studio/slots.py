@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
 
 from homeconfig import HomeConfig
-from studio.templates import SOURCES, TEMPLATES, TEXT_SETTINGS
+from studio.templates import SOURCES, TEMPLATES, TEXT_SETTINGS, WATCH_MAX, WATCH_MIN
 
 Outcome = Literal["draft", "clarify", "unsupported"]
 Line = Annotated[str, Field(max_length=200)]
@@ -26,6 +26,18 @@ def known_sources(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return list(dict.fromkeys(v for v in value if isinstance(v, str) and v in SOURCES))
+
+
+def minutes(value: Any) -> int | None:
+    """How often an assistant checks by itself, in whole minutes between WATCH_MIN and WATCH_MAX
+    (more often than WATCH_MIN is not possible: it becomes WATCH_MIN); None when not a number."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return min(max(n, WATCH_MIN), WATCH_MAX) if n > 0 else None
 
 
 def _short_list(value: Any) -> list[str]:
@@ -48,6 +60,7 @@ def _capped(size: int) -> Callable[[Any], Any]:
 
 
 SourceIds = Annotated[list[str], BeforeValidator(known_sources)]
+Minutes = Annotated[int | None, BeforeValidator(minutes)]
 ShortList = Annotated[list[str], BeforeValidator(_short_list)]
 Text = Annotated[Line | None, BeforeValidator(_capped(TEXT_LENGTH))]
 
@@ -122,7 +135,24 @@ def slot_model(config: HomeConfig) -> type[BaseModel]:
         ),
         at=(
             Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None,
-            Field(default=None, description="routine_agent only: daily time, HH:MM (24h)"),
+            Field(
+                default=None,
+                description=(
+                    "routine_agent: its daily time, HH:MM (24h). assistant_agent, optional: a "
+                    "daily time at which it checks by itself and messages the person"
+                ),
+            ),
+        ),
+        every=(
+            Minutes,
+            Field(
+                default=None,
+                description=(
+                    "assistant_agent only, optional: check by itself every this many minutes "
+                    f"({WATCH_MIN}-{WATCH_MAX}; '10분마다' 10, '매시간' 60) and message the person "
+                    "when there is something worth telling; never together with `at`"
+                ),
+            ),
         ),
         command=(
             Literal["TURN_ON", "TURN_OFF"] | None,
@@ -185,6 +215,7 @@ class Slots(BaseModel):
     instructions: list[str] = []
     settings: list[str] = []
     at: str | None = None
+    every: Minutes = None
     command: str | None = None
     sources: SourceIds = []
     question: Text = None

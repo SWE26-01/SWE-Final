@@ -12,7 +12,11 @@ A2A endpoint, signed `Bearer <hub_key>` (agenthub/partners.py), and keeps the re
 `{accepted, reason_code, message}` of the Task it gets back. The first person to decide wins.
 
 Texts are what agents wrote for people (conclusions, no raw records); the Hub stores them only
-here and never logs them."""
+here and never logs them.
+
+An agent made in Studio writes to the person who added it to the home (`account`: the account of
+its active connection); only that person (and config callers) sees it. What the home's other
+agents write (the evening scenario) is for every person of the home (`account` empty)."""
 
 # No `from __future__ import annotations`: FastAPI reads the route annotations at runtime.
 import logging
@@ -27,7 +31,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import JSON, DateTime, String, select, update
+from sqlalchemy import JSON, DateTime, String, or_, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from agenthub.callers import Callers
@@ -53,6 +57,8 @@ class InboxRow(Base):
     run: Mapped[str | None] = mapped_column(String(32), index=True)
     clock: Mapped[str | None] = mapped_column(String(5))
     agent: Mapped[str] = mapped_column(String(64), index=True)  # who wrote it (`from`)
+    # The one person it is for (a Studio agent's own person); None: every person of the home.
+    account: Mapped[str | None] = mapped_column(String(64), index=True, default=None)
     text: Mapped[str] = mapped_column(String(TEXT_LIMIT))
     request_id: Mapped[str | None] = mapped_column(String(128))
     # A proposal (all None for a plain message):
@@ -283,14 +289,20 @@ def register_inbox(
 
     @app.post("/inbox", status_code=status.HTTP_201_CREATED, response_model_exclude_unset=True)
     def post_inbox(body: InboxPost, db: DB, who: callers.agent) -> InboxItem:
-        """An agent writes to the people of this home: a message, or a proposal to decide."""
+        """An agent writes to the people of this home: a message, or a proposal to decide. An
+        agent made in Studio writes to its own person only."""
         p = body.proposal
+        made = db.get(AgentRow, who.id)
+        conn = (
+            active_connection(db, who.id) if made is not None and made.origin == "studio" else None
+        )
         row = InboxRow(
             id=secrets.token_hex(8),
             ts=now(),
             run=body.run,
             clock=body.clock,
             agent=who.id,
+            account=conn.created_by if conn is not None else None,
             text=body.text,
             request_id=body.request_id,
         )
@@ -305,21 +317,24 @@ def register_inbox(
     @app.get("/inbox", response_model_exclude_unset=True)
     def list_inbox(
         db: DB,
-        _: callers.reader,
+        who: callers.reader,
         run: Annotated[str | None, Query(pattern=RUN)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> list[InboxItem]:
-        """The latest `limit` items (of one scenario run), oldest first."""
+        """The latest `limit` items (of one scenario run), oldest first: a person's own and the
+        home's."""
         expire_due(db)
         db.commit()
         query = select(InboxRow).order_by(InboxRow.ts.desc(), InboxRow.id.desc()).limit(limit)
         if run is not None:
             query = query.where(InboxRow.run == run)
+        if not callers.is_config(who):
+            query = query.where(or_(InboxRow.account.is_(None), InboxRow.account == who.id))
         return [item_out(r) for r in reversed(db.scalars(query).all())]
 
-    def decide(item_id: str, decision: str, db: Session, who_id: str) -> InboxItem:
+    def decide(item_id: str, decision: str, db: Session, who_id: str, config: bool) -> InboxItem:
         row = db.get(InboxRow, item_id)
-        if row is None:
+        if row is None or (row.account is not None and row.account != who_id and not config):
             raise _problem(404, "UNKNOWN_ITEM", f"no inbox item {item_id!r}")
         if row.proposal_id is None:
             raise _problem(409, "NOT_A_PROPOSAL", "this item is a message, not a proposal")
@@ -387,8 +402,8 @@ def register_inbox(
 
     @app.post("/inbox/{item_id}/accept", response_model_exclude_unset=True)
     def accept(item_id: str, db: DB, who: callers.person) -> InboxItem:
-        return decide(item_id, "accept", db, who.id)
+        return decide(item_id, "accept", db, who.id, callers.is_config(who))
 
     @app.post("/inbox/{item_id}/decline", response_model_exclude_unset=True)
     def decline(item_id: str, db: DB, who: callers.person) -> InboxItem:
-        return decide(item_id, "decline", db, who.id)
+        return decide(item_id, "decline", db, who.id, callers.is_config(who))

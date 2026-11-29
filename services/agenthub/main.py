@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agenthub import oauth
+from agenthub import oauth, search
 from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
 from agenthub.callers import make_callers
@@ -602,6 +602,10 @@ def create_app(
         else None
     )
     a2a = httpx.Client(transport=options.a2a_transport)
+    # Naver Search for Studio's agents: the environment's key, else one set through the screens.
+    naver = search.NaverSearch(
+        options.naver, sealer, httpx.Client(transport=options.naver_transport), clock=options.clock
+    )
     kakao = (
         Kakao(
             options.kakao,
@@ -1569,6 +1573,7 @@ def create_app(
     )
     connection_settings.install(app, routes)  # PUT /connections/{id}/settings
     oauth.install(app, routes)  # /oauth/google/*, GET /connections/{id}/oauth/google/token
+    search.install(app, routes, naver, callers.agent)  # /search/naver (setup, agents' searches)
     # The evening scenario (docs/evening-scenario.md 5.1): the inbox and the scenario runner.
     register_inbox(app, get_db, callers, partners)
     register_scenarios(

@@ -10,8 +10,9 @@
    that owns nothing; a routine asks LG Home Agent (root) to turn on or off exactly the devices it
    asks permission for; settings come only from Studio's catalog; the only tools are those of
    the data sources whose scope the assistant's Google login asks for (reading the Google
-   calendar, making events with calendar.events only, reading Gmail). The guide is scanned like
-   the input.
+   calendar, making events with calendar.events only, reading Gmail), of the other sources it
+   names (Naver Shopping and web search, reading a public page), and notify_user and save_note
+   when it checks by itself on a schedule (`watch`). The guide is scanned like the input.
 5. The user approves the draft before anything is registered or deployed (studio/main.py).
 """
 
@@ -21,7 +22,17 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from studio.templates import GOOGLE_SETTINGS, SOURCES, TEXT_SETTINGS, sources_of
+from studio.templates import (
+    GOOGLE_SETTINGS,
+    SOURCES,
+    TEXT_SETTINGS,
+    WATCH_MAX,
+    WATCH_MIN,
+    WATCH_TOOLS,
+    chosen,
+    other_sources,
+    sources_of,
+)
 
 REQUEST_LIMIT = 500  # characters of one Studio request
 
@@ -112,11 +123,36 @@ def _walk(value: Any, path: str = "") -> list[tuple[str, Any]]:
     return [(path, value)]
 
 
-AGENT_KEYS = {"id", "kind", "name", "description", "draft", "settings", "tools", "routine"}
+AGENT_KEYS = {
+    "id",
+    "kind",
+    "name",
+    "description",
+    "draft",
+    "settings",
+    "tools",
+    "routine",
+    "sources",
+    "watch",
+}
 # Every setting a Studio agent may declare, exactly as Studio's catalog writes it: the Google login
 # of each combination of data sources (exactly their scopes), and the fixed text settings.
 CATALOG_SETTINGS = [*GOOGLE_SETTINGS, *TEXT_SETTINGS.values()]
-SOURCE_TOOLS = {s.scope: s.tool_names for s in SOURCES.values()}
+SOURCE_TOOLS = {s.scope or s.id: s.tool_names for s in SOURCES.values()}
+
+
+def watch_problems(watch: Any) -> list[str]:
+    """An assistant's own schedule: every WATCH_MIN..WATCH_MAX minutes, or a daily HH:MM."""
+    if watch is None:
+        return []
+    if isinstance(watch, dict) and set(watch) == {"every_minutes"}:
+        n = watch["every_minutes"]
+        if isinstance(n, int) and not isinstance(n, bool) and WATCH_MIN <= n <= WATCH_MAX:
+            return []
+    if isinstance(watch, dict) and set(watch) == {"at"}:
+        if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(watch["at"])):
+            return []
+    return [f"watch must be {{every_minutes: {WATCH_MIN}-{WATCH_MAX}}} or {{at: HH:MM}}"]
 
 
 def check_agent(agent: dict[str, Any], agent_id: str, asked: list[str], guide: str) -> list[str]:
@@ -141,16 +177,26 @@ def check_agent(agent: dict[str, Any], agent_id: str, asked: list[str], guide: s
     if kind == "routine" and settings:
         problems.append("a routine has no settings")
     google = next((s for s in settings if s["type"] == "oauth"), None)
+    named = agent.get("sources", [])
+    others = other_sources(named) if isinstance(named, list) else []
+    if not isinstance(named, list) or named != [s.id for s in others]:
+        problems.append("sources may only name Studio's other data sources, each once, in order")
+    watch = agent.get("watch")
+    problems += watch_problems(watch)
+    if kind != "assistant" and (named or watch is not None):
+        problems.append("only an assistant has data sources or a schedule")
+    sources = chosen([*(sources_of(google) if google is not None else []), *others])
     tools = (
-        [tool for source in sources_of(google) for tool in source.tool_names]
-        if google is not None and kind == "assistant"
+        [tool for source in sources for tool in source.tool_names]
+        + (list(WATCH_TOOLS) if watch is not None else [])
+        if kind == "assistant"
         else []
     )
     if agent.get("tools") != tools:
         problems.append(
-            f"tools must be exactly {tools}: only an assistant gets the tools of the Google "
-            f"scopes its Google login asks for ({SOURCE_TOOLS}), and no agent gets a shell, file, "
-            "web or device tool"
+            f"tools must be exactly {tools}: only an assistant gets the tools of its data sources "
+            f"({SOURCE_TOOLS}) and, on a schedule, {list(WATCH_TOOLS)}; no agent gets a shell, "
+            "file or device tool"
         )
     routine = agent.get("routine")
     if kind == "routine":

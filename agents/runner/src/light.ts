@@ -1,10 +1,12 @@
 // Studio's light agents (services/studio/render.py render_light): no profile and no port of their own; the
 // control API (control.ts) serves each at <public base>/agents/<id>/ (Agent Card, A2A).
-//   assistant  chats; its AGENTS.md is the system prompt. Its only possible tools are the Google ones of the
-//              scopes its Google login asks for: google_calendar_events (google.ts) for calendar.readonly or
-//              calendar.events, google_calendar_create_event for calendar.events only, gmail_messages and
-//              gmail_read (gmail.ts) for gmail.readonly; only those its agent.json lists, and only while it
-//              talks with its own person, never with another agent.
+//   assistant  chats; its AGENTS.md is the system prompt. Its only possible tools are those of its data sources,
+//              only those its agent.json lists, and only while it talks with its own person (never another
+//              agent): the Google ones of the scopes its Google login asks for (google_calendar_events for
+//              calendar.readonly or calendar.events, google_calendar_create_event for calendar.events only,
+//              gmail_messages and gmail_read for gmail.readonly), shopping_search and web_search through the
+//              Hub (search.ts), web_page (web.ts). With `watch` it also checks by itself on that schedule: one
+//              chat turn with notify_user and save_note on top (watch.ts), whose reply goes nowhere.
 //   routine    at its time of day (Asia/Seoul) sends one device.control per approved device to the LG Home
 //              Agent with its own Hub token, through the plugin's agent.call (same Collector lines as any agent).
 // A deployed agent serves its card at once but acts only once connected (activate: its Hub token and the
@@ -20,7 +22,12 @@ import {
 import type { Logger } from "./host.ts";
 import { seoulNow } from "./net.ts";
 import type { LightSpec } from "./profile.ts";
+import { type HubAccess, SHOPPING_TOOL, WEB_SEARCH_TOOL, checkShoppingArgs, checkWebArgs, shoppingTool, webSearchTool } from "./search.ts";
 import { type Settings, settingTags, settingsPrompt } from "./settings.ts";
+import {
+  NOTE_TOOL, NOTIFY_TOOL, Notebook, checkNoteArgs, checkNotifyArgs, checkPrompt, due, notePrompt, noteTool, notifyTool,
+} from "./watch.ts";
+import { WEB_PAGE_TOOL, checkPageArgs, webPageTool } from "./web.ts";
 
 /** Each tool's check of a model's arguments (chat.ts runs it before the tool). */
 const CHECKS: Record<string, (args: unknown) => string[]> = {
@@ -28,7 +35,24 @@ const CHECKS: Record<string, (args: unknown) => string[]> = {
   [CALENDAR_CREATE_TOOL]: checkCreateArgs,
   [GMAIL_MESSAGES]: checkMessagesArgs,
   [GMAIL_READ]: checkReadArgs,
+  [SHOPPING_TOOL]: checkShoppingArgs,
+  [WEB_SEARCH_TOOL]: checkWebArgs,
+  [WEB_PAGE_TOOL]: checkPageArgs,
+  [NOTIFY_TOOL]: checkNotifyArgs,
+  [NOTE_TOOL]: checkNoteArgs,
 };
+
+/** An assistant's tools without a Google login, those its agent.json lists: the Naver searches (through the Hub)
+ * and reading a public page. */
+export function otherTools(spec: LightSpec, hub: HubAccess | null, pageTool: () => ChatTool = webPageTool): ChatTool[] {
+  if (spec.kind !== "assistant" || !Array.isArray(spec.tools)) return [];
+  const listed = spec.tools;
+  return [
+    ...(hub && listed.includes(SHOPPING_TOOL) ? [shoppingTool(hub)] : []),
+    ...(hub && listed.includes(WEB_SEARCH_TOOL) ? [webSearchTool(hub)] : []),
+    ...(listed.includes(WEB_PAGE_TOOL) ? [pageTool()] : []),
+  ];
+}
 
 /** The Google tools of an assistant: those of the scopes its Google login asks for (making events only with
  * calendar.events), and when its agent.json lists tools (Studio always writes the list) only those too. */
@@ -59,6 +83,9 @@ export type LightOptions = {
   calendarUrl?: string;
   gmailUrl?: string;
   connectionOf?: (token: string) => Promise<string | undefined>; // the Hub connection of an agent token
+  // A scheduled check (watch): one chat turn of the agent with this prompt; its HTTP-like status.
+  runCheck?: (agent: ChatAgent, prompt: string) => Promise<number>;
+  pageTool?: () => ChatTool; // tests: web_page without the network
   tickMs?: number;
   now?: () => Date;
 };
@@ -100,16 +127,70 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let last: (RoutineRun & { at: string }) | null = null;
   let lastDay = "";
+  const book = new Notebook(); // a watcher's note between its checks
+  let lastCheck = { at: 0, day: "" };
+  let checking = false;
 
-  const tools = o.hubUrl
-    ? googleTools(spec, {
-        hubUrl: o.hubUrl,
-        calendarUrl: o.calendarUrl,
-        gmailUrl: o.gmailUrl,
-        token: () => token,
-        connectionId: async () => connection ?? (token && o.connectionOf ? (connection = await o.connectionOf(token)) : undefined),
-      })
-    : [];
+  const hub: HubAccess | null = o.hubUrl ? { hubUrl: o.hubUrl, token: () => token } : null;
+  const tools = [
+    ...(o.hubUrl
+      ? googleTools(spec, {
+          hubUrl: o.hubUrl,
+          calendarUrl: o.calendarUrl,
+          gmailUrl: o.gmailUrl,
+          token: () => token,
+          connectionId: async () => connection ?? (token && o.connectionOf ? (connection = await o.connectionOf(token)) : undefined),
+        })
+      : []),
+    ...otherTools(spec, hub, o.pageTool),
+  ];
+  const listed = (name: string) => Array.isArray(spec.tools) && spec.tools.includes(name);
+  const watchTools: ChatTool[] =
+    spec.kind === "assistant" && spec.watch && hub
+      ? [
+          ...(listed(NOTIFY_TOOL) ? [notifyTool(hub)] : []),
+          ...(listed(NOTE_TOOL) ? [noteTool(book, () => o.now?.() ?? new Date())] : []),
+        ]
+      : [];
+
+  /** One scheduled check now (watch): a chat turn whose reply goes nowhere. */
+  async function check(): Promise<{ status: number }> {
+    if (!token) throw new Error("not connected");
+    if (!o.runCheck) throw new Error("no chat here");
+    if (checking) return { status: 409 };
+    checking = true;
+    const now = o.now?.() ?? new Date();
+    lastCheck = { at: now.getTime(), day: seoulNow(now).day };
+    try {
+      const status = await o.runCheck(checkAgent(), checkPrompt(now));
+      o.logger.info(`check: ${status}`);
+      return { status };
+    } finally {
+      checking = false;
+    }
+  }
+
+  function checkAgent(): ChatAgent {
+    return { ...chatAgent("user"), tools: [...tools, ...watchTools] };
+  }
+
+  function chatAgent(audience: Audience): ChatAgent {
+    return {
+      id: spec.id,
+      guide,
+      model: o.model,
+      tools: audience === "user" ? tools : [],
+      check: (tool, args) => CHECKS[tool.name]?.(args) ?? [],
+      extra: () =>
+        [
+          audience === "user" ? settingsPrompt(spec.settings, settings) : "",
+          audience === "user" ? notePrompt(book) : "",
+          spec.routine && last ? `## Last run\n${JSON.stringify(last)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+    };
+  }
 
   async function run(): Promise<RoutineRun> {
     if (!caller) throw new Error("not connected");
@@ -125,7 +206,11 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
   }
 
   function tick() {
-    const now = seoulNow(o.now?.());
+    const at = o.now?.() ?? new Date();
+    if (spec.watch && token && !checking && due(spec.watch, at, lastCheck)) {
+      check().catch((err) => o.logger.warn(`check failed: ${(err as Error)?.message ?? err}`));
+    }
+    const now = seoulNow(at);
     if (!spec.routine || now.time !== spec.routine.at || lastDay === now.day) return;
     lastDay = now.day;
     run().catch((err) => o.logger.warn(`routine failed: ${(err as Error)?.message ?? err}`));
@@ -138,6 +223,9 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
     caller = null;
     connection = undefined;
     settings = {};
+    book.note = "";
+    book.saved = "";
+    lastCheck = { at: 0, day: "" };
   }
 
   return {
@@ -156,32 +244,22 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
         { agentId: spec.id, role: "external", publicUrl: `${o.publicUrl}/agents/${spec.id}`, peers: { root: o.rootUrl }, tokens: {}, token: newToken, collectorUrl: o.collectorUrl },
         o.logger,
       );
-      if (spec.routine && !timer) {
+      if ((spec.routine || (spec.watch && o.runCheck)) && !timer) {
         timer = setInterval(tick, o.tickMs ?? 20_000);
         timer.unref();
       }
-      o.logger.info(`connected (light ${spec.kind}${spec.routine ? `, daily ${spec.routine.at}` : ""})`);
+      const when = spec.routine ? `, daily ${spec.routine.at}` : spec.watch ? `, checks ${spec.watch.at ? `daily ${spec.watch.at}` : `every ${spec.watch.every_minutes} min`}` : "";
+      o.logger.info(`connected (light ${spec.kind}${when})`);
     },
     deactivate,
     setSettings(values: Settings) {
       settings = values;
     },
-    /** Its chat as one audience sees it: only its own person gets the Google tools and the text settings. */
-    chatAgent(audience: Audience): ChatAgent {
-      return {
-        id: spec.id,
-        guide,
-        model: o.model,
-        tools: audience === "user" ? tools : [],
-        check: (tool, args) => CHECKS[tool.name]?.(args) ?? [],
-        extra: () =>
-          [audience === "user" ? settingsPrompt(spec.settings, settings) : "", spec.routine && last ? `## Last run\n${JSON.stringify(last)}` : ""]
-            .filter(Boolean)
-            .join("\n\n"),
-      };
-    },
+    /** Its chat as one audience sees it: only its own person gets its tools, the text settings and its note. */
+    chatAgent,
     describe: () => describeRoutine(spec),
     run,
+    check,
     stop: deactivate,
   };
 }

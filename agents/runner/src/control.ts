@@ -14,7 +14,7 @@
 //   PUT    /agents/<id>/settings {settings}   new setting values for a connected light agent
 //   GET    /launch                     the Studio agents that run now
 //   POST   /chat {id, port, session, message}   one chat turn of a person with any connected agent here
-//   POST   /run/<id>                   run a routine now
+//   POST   /run/<id>                   run a routine, or a watcher's scheduled check, now
 //   POST   /agents/<id>/stop | start   stop (its port closes, idle keep-alive sockets too) or start any agent
 // Without the runtime token:
 //   GET    /agents/<id>/.well-known/agent-card.json   a light agent's card (public, like every card)
@@ -117,6 +117,8 @@ export function createRunner(o: RunnerOptions) {
     const light = deployLight(spec, guide, {
       mode, rootUrl: o.rootUrl, collectorUrl: o.collectorUrl ?? "", publicUrl: o.publicUrl, model: modelId(undefined, o.env),
       logger: agentLogger(id), hubUrl: o.hubUrl, calendarUrl: o.calendarUrl, gmailUrl: o.gmailUrl, connectionOf: async (t) => hub?.connection(t),
+      // A watcher's scheduled check: one turn without a session (each check starts fresh, with its note).
+      runCheck: async (agent, prompt) => (await o.chat.turn(agent, { messages: [{ role: "user", content: prompt }] }))[0],
     });
     agents.set(id, { kind: "light", light });
     if (wasActive && existsSync(tokenFile(id))) light.activate(readToken(id), { settings: loadSettings(settingsFile(id)) });
@@ -271,11 +273,11 @@ export function createRunner(o: RunnerOptions) {
     return o.chat.turn(agent, { session: `conv:${user}`, messages: [{ role: "user", content: message }] });
   }
 
-  async function run(id: string): Promise<RoutineRun> {
+  async function run(id: string): Promise<RoutineRun | { status: number }> {
     const e = agents.get(id);
-    if (e?.kind !== "light" || !e.light.spec.routine) throw new HttpError(404, "no routine");
+    if (e?.kind !== "light" || !(e.light.spec.routine || e.light.spec.watch)) throw new HttpError(404, "no routine or schedule");
     if (!e.light.active) throw new HttpError(409, "connect it first");
-    return e.light.run();
+    return e.light.spec.routine ? e.light.run() : e.light.check();
   }
 
   /** Who sends an A2A message: the Hub for the agent's own person (RUNTIME_TOKEN) or a connected agent. */

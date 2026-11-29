@@ -7,9 +7,11 @@ Studio makes two kinds of agents, and neither owns a device (LG Home Agent, `roo
 - assistant_agent: a conversational helper. The LLM's one-line instructions go into its guide
   (AGENTS.md) after the harness checked every line. The LLM decides which data sources it needs,
   only by id from the fixed list (templates.SOURCES: reading the person's Google calendar, making
-  events in it, reading their Gmail; slots.py drops any other id). Code maps them: one Google login
-  setting with exactly their scopes, their tools, the draft's `needs`, the summary and the guide's
-  rules. The LLM may only add text settings from a fixed list.
+  events in it, reading their Gmail, Naver Shopping and web search, reading a public page; slots.py
+  drops any other id). Code maps them: one Google login setting with exactly the Google ones'
+  scopes, their tools, the draft's `needs`, the summary and the guide's rules. With `every`
+  (minutes) or `at` (a daily time) it also checks by itself on that schedule (`watch`) and gets
+  notify_user and save_note for it. The LLM may only add text settings from a fixed list.
 Whether to ask first (`clarify` with `options`) or refuse (`unsupported`: an outside service it
 names in `outside`) is the LLM's decision too, made in main.py's pipeline before anything compiles.
 Nothing the LLM wrote reaches the files except through these lookups and checks."""
@@ -23,13 +25,17 @@ from studio.harness import check_text
 from studio.slots import Slots
 from studio.templates import (
     KIND_NAMES,
+    NOTE_TOOL,
+    NOTIFY_TOOL,
     SOURCES,
     SPACE_NAMES,
     TEMPLATES,
     TEXT_SETTINGS,
+    WATCH_TOOLS,
     Source,
     chosen,
     google_setting,
+    other_sources,
     rights,
     sources_of,
 )
@@ -52,7 +58,12 @@ class AgentSpec(BaseModel):
     instructions: list[str] = []
     routine: dict | None = None  # routine_agent: {"at": "HH:MM", "requests": [{device, command}]}
     settings: list[dict] = []  # Hub settings_schema: the person fills these in when connecting
-    tools: list[str] = []  # an assistant's data sources' tools (templates.SOURCES)
+    tools: list[
+        str
+    ] = []  # an assistant's data sources' tools (templates.SOURCES), then WATCH_TOOLS
+    sources: list[str] = []  # an assistant's sources without a Google login (Naver, web pages)
+    # an assistant that checks by itself: {"every_minutes": N} or {"at": "HH:MM"} (Asia/Seoul)
+    watch: dict | None = None
 
 
 def data_sources(slots: Slots) -> list[Source]:
@@ -60,9 +71,29 @@ def data_sources(slots: Slots) -> list[Source]:
     return chosen(SOURCES[s] for s in slots.sources if s in SOURCES)
 
 
+def needs_of(spec: dict | None) -> list[dict]:
+    """What has to be there before the agent works (DraftOut.needs): the person's Google login,
+    one entry per Google data source, and the Hub's Naver Search key (set once, for every agent)."""
+    spec = spec or {}
+    naver = [s for s in other_sources(spec.get("sources") or []) if s.provider == "naver"]
+    key = (
+        [
+            {
+                "kind": "key",
+                "provider": "naver",
+                "service": "네이버 검색",
+                "why": naver[0].why,
+                "sources": [s.id for s in naver],
+            }
+        ]
+        if naver
+        else []
+    )
+    return login_needs(spec.get("settings") or []) + key
+
+
 def login_needs(settings: list[dict]) -> list[dict]:
-    """What the person does before the agent works (DraftOut.needs): a Google login, one entry per
-    data source, with its scope and why."""
+    """The Google login part of `needs_of`: one entry per data source, with its scope and why."""
     google = next((s for s in settings if s.get("type") == "oauth"), None)
     if google is None or google.get("provider") != "google":
         return []
@@ -79,9 +110,26 @@ def login_needs(settings: list[dict]) -> list[dict]:
 
 
 def spec_sources(spec: AgentSpec) -> list[Source]:
-    """The data sources of the agent's Google login (none without one)."""
+    """The agent's data sources: those of its Google login, then the others it names."""
     google = next((s for s in spec.settings if s.get("type") == "oauth"), None)
-    return sources_of(google) if google is not None else []
+    return chosen(
+        [*(sources_of(google) if google is not None else []), *other_sources(spec.sources)]
+    )
+
+
+def source_tools(sources: list[Source], watch: dict | None) -> list[str]:
+    """Exactly the tools of these sources (SOURCES order), then the scheduled ones."""
+    return [t for s in chosen(sources) for t in s.tool_names] + (list(WATCH_TOOLS) if watch else [])
+
+
+def watch_words(watch: dict | None) -> str:
+    """ "10분마다", "2시간마다", "매일 08:00에": when an assistant checks by itself."""
+    if not watch:
+        return ""
+    if watch.get("at"):
+        return f"매일 {watch['at']}에"
+    n = int(watch.get("every_minutes") or 0)
+    return f"{n // 60}시간마다" if n >= 60 and n % 60 == 0 else f"{n}분마다"
 
 
 def outdated(spec: AgentSpec) -> bool:
@@ -170,8 +218,13 @@ def compile_assistant(slots: Slots, suffix: str) -> tuple[AgentSpec | None, list
     if errors:
         return None, errors
     sources = data_sources(slots)
-    settings = [google_setting(sources)] if sources else []
+    google = [s for s in sources if s.provider == "google"]
+    settings = [google_setting(google)] if google else []
     settings += [dict(TEXT_SETTINGS[s]) for s in dict.fromkeys(slots.settings)]
+    # Its own schedule: every N minutes, else a daily time (the LLM sets one of them).
+    watch = (
+        {"every_minutes": slots.every} if slots.every else {"at": slots.at} if slots.at else None
+    )
     template = TEMPLATES[ASSISTANT]
     return AgentSpec(
         agent_id=f"assistant-{suffix}",
@@ -181,7 +234,9 @@ def compile_assistant(slots: Slots, suffix: str) -> tuple[AgentSpec | None, list
         description=slots.description or "",
         instructions=lines,
         settings=settings,
-        tools=[tool for source in sources for tool in source.tool_names],
+        tools=source_tools(sources, watch),
+        sources=[s.id for s in sources if s.provider != "google"],
+        watch=watch,
     ), []
 
 
@@ -212,17 +267,30 @@ def summarize(spec: AgentSpec) -> list[str]:
         "집의 기기는 맡지 않고, 다른 에이전트의 정보도 읽지 않아요",
     ]
     sources = spec_sources(spec)
+    google = [s for s in sources if s.provider == "google"]
     for source in sources:
         lines += source.summary
-    if sources:
-        lines.append(f"추가할 때 Google 계정으로 로그인해요 ({rights(sources)} 권한)")
+    if spec.watch:
+        lines.append(
+            f"{watch_words(spec.watch)} 스스로 확인하고, 알려 줄 만한 게 있으면 스마트홈 앱 "
+            "채팅으로 알려 줘요. 지난번에 본 것은 메모로 남겨 다음 확인 때 비교해요"
+        )
+    if google:
+        lines.append(f"추가할 때 Google 계정으로 로그인해요 ({rights(google)} 권한)")
     asked = [s["label"] for s in spec.settings if s["type"] != "oauth"]
     if asked:
         lines.append(f"추가할 때 입력하는 설정: {', '.join(asked)} (나중에 바꿀 수 있어요)")
     if sources:  # exactly the tools it has
-        tools = ", ".join(f"{name}({what})" for s in sources for name, what in s.tools)
+        named = [pair for s in sources for pair in s.tools] + (
+            [(NOTIFY_TOOL, "채팅으로 알리기"), (NOTE_TOOL, "메모 남기기")] if spec.watch else []
+        )
+        tools = ", ".join(f"{name}({what})" for name, what in named)
         kind = "" if any(s.right for s in sources) else "읽기 전용인 "
-        lines.append(f"쓸 수 있는 도구는 {kind}{tools}뿐이에요. 셸, 파일, 웹 도구는 없어요")
+        web = any(s.provider != "google" for s in sources)
+        lines.append(
+            f"쓸 수 있는 도구는 {kind}{tools}뿐이에요. "
+            f"셸, 파일{'' if web else ', 웹'} 도구는 없어요"
+        )
     else:
         lines.append(
             "셸, 파일, 웹 도구는 없어요. 인터넷 검색 없이 알고 있는 지식으로 답하고, "

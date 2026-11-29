@@ -11,6 +11,7 @@ import JSON5 from "json5";
 import type { Config } from "../../home-a2a-plugin/src/agent.ts";
 import { type Action, checkAction } from "../../home-a2a-plugin/src/core.ts";
 import { type SettingDecl, checkDecls } from "./settings.ts";
+import { type Watch, checkWatch } from "./watch.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -37,7 +38,9 @@ export type LightSpec = {
   draft?: string;
   routine?: { at: string; via: string; requests: Action[] };
   settings?: SettingDecl[]; // per-install settings the person fills in when connecting it (settings.ts)
-  tools?: string[]; // the read-only tools Studio gave it (light.ts offers no other, and only with their scope)
+  tools?: string[]; // the tools Studio gave it (light.ts offers no other, and only with their source)
+  sources?: string[]; // its data sources without a Google login: shopping.search, web.search, web.read
+  watch?: Watch; // an assistant that checks by itself: every N minutes or at a daily time (watch.ts)
 };
 
 export const STUDIO_PORTS = { min: 19400, max: 24999 }; // services/studio/harness.py PORT_RANGE
@@ -175,6 +178,10 @@ export function loadLight(dir: string): { spec: LightSpec; guide: string } {
   if (bad) throw new ProfileError(`${id}: ${bad}`);
   if (spec.tools !== undefined && (!Array.isArray(spec.tools) || spec.tools.some((t: unknown) => typeof t !== "string")))
     throw new ProfileError(`${id}: tools must be a list of tool names`);
+  if (spec.sources !== undefined && (!Array.isArray(spec.sources) || spec.sources.some((t: unknown) => typeof t !== "string")))
+    throw new ProfileError(`${id}: sources must be a list of source ids`);
+  const watch = checkWatch(spec.watch);
+  if (watch || (spec.watch !== undefined && spec.kind !== "assistant")) throw new ProfileError(`${id}: ${watch ?? "only an assistant has a schedule"}`);
   const guide = join(dir, "AGENTS.md");
   return {
     spec: { ...spec, name: typeof spec.name === "string" && spec.name ? spec.name : id, description: typeof spec.description === "string" ? spec.description : "" },

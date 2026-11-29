@@ -17,7 +17,7 @@ export const SERVICES: Record<string, Service> = {
 const ID = "[a-z0-9][a-z0-9_-]{0,63}"
 export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
   hub: {
-    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/],
+    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/, /^search\/naver\/setup$/],
     POST: [
       /^connections$/,
       /^agents\/discover$/,
@@ -27,7 +27,8 @@ export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
       /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
       /^oauth\/google\/start$/, // answers Google's sign-in address; Google comes back to app/api/oauth/google/callback
     ],
-    PUT: [/^connections\/[a-f0-9]{1,64}\/settings$/, /^oauth\/google\/setup$/], // the platform's Google client, set once and sealed by the Hub
+    // The platform's Google client and Naver Search key, each set once and sealed by the Hub.
+    PUT: [/^connections\/[a-f0-9]{1,64}\/settings$/, /^oauth\/google\/setup$/, /^search\/naver\/setup$/],
     DELETE: [/^connections\/[a-f0-9]{1,64}$/, new RegExp(`^agents/${ID}$`)],
   },
   studio: {

@@ -5,7 +5,7 @@ import pytest
 from support import ENV
 
 from homeconfig import load_config
-from studio.compile import compile_spec
+from studio.compile import compile_spec, needs_of, summarize
 from studio.filler import LangChainFiller, RuleFiller, catalog_text
 from studio.harness import check_agent, check_text, scan
 from studio.render import render
@@ -21,7 +21,12 @@ from studio.templates import (
     GMAIL_READ,
     GMAIL_SCOPE,
     MAIL,
+    NOTE_TOOL,
+    NOTIFY_TOOL,
+    SHOPPING_TOOL,
     TEXT_SETTINGS,
+    WEB_PAGE_TOOL,
+    WEB_SEARCH_TOOL,
     google_setting,
 )
 
@@ -111,6 +116,9 @@ ASSISTANT = Slots(
         (ASSISTANT, ("calendar.read", "gmail.read")),
         (ASSISTANT, ("calendar.write",)),
         (ASSISTANT, ("calendar.read", "calendar.write", "gmail.read")),
+        (ASSISTANT, ("shopping.search",)),
+        (ASSISTANT, ("web.search", "web.read")),
+        (ASSISTANT, ("gmail.read", "shopping.search", "web.search", "web.read")),
     ],
 )
 def test_rendered_agents_pass_the_capability_lock(slots, sources):
@@ -296,6 +304,9 @@ def test_the_llm_sees_only_catalog_choices():
         "calendar.read",
         "calendar.write",
         "gmail.read",
+        "shopping.search",
+        "web.search",
+        "web.read",
     ]
     for free in ("options", "outside"):  # free text, capped and checked by code
         assert schema["properties"][free]["type"] == "array"
@@ -332,3 +343,80 @@ def test_live_llm_fills_the_form():  # pragma: no cover - needs the network and 
         filler.fill("침실 수면 모드일 때 에어컨이 꺼지지 않게 지켜 줘", []).model_dump()
     )
     assert owning.outcome == "unsupported"
+
+
+# Naver searches, reading a page and an assistant's own schedule ---------------------------------
+
+SHOPPER = ASSISTANT.model_copy(
+    update={"display_name": "최저가 알리미", "settings": [], "every": 10}
+)
+
+
+def test_a_price_watcher_gets_the_naver_tool_and_its_scheduled_tools_only():
+    agent, files, asked = built(SHOPPER, "shopping.search")
+    assert agent["settings"] == []  # no Google login: the Hub holds the Naver key
+    assert agent["sources"] == ["shopping.search"] and agent["watch"] == {"every_minutes": 10}
+    assert agent["tools"] == [SHOPPING_TOOL, NOTIFY_TOOL, NOTE_TOOL]
+    assert check_agent(agent, "assistant-ab12", asked, files["AGENTS.md"]) == []
+    guide = files["AGENTS.md"]
+    assert "Every 10 minutes" in guide and "[정기 확인]" in guide
+    assert "no shell or file access" in guide and "cannot search the internet" not in guide
+
+
+def test_a_web_reader_has_no_schedule_tools_and_a_daily_check_reads_as_a_time():
+    agent, files, _ = built(ASSISTANT, "web.search", "web.read")
+    assert agent["tools"] == [WEB_SEARCH_TOOL, WEB_PAGE_TOOL] and "watch" not in agent
+    assert "## On your schedule" not in files["AGENTS.md"]
+    daily, files, _ = built(ASSISTANT.model_copy(update={"at": "08:00"}), "web.search")
+    assert daily["watch"] == {"at": "08:00"}
+    assert daily["tools"] == [WEB_SEARCH_TOOL, NOTIFY_TOOL, NOTE_TOOL]
+    assert "Every day at 08:00 (Asia/Seoul)" in files["AGENTS.md"]
+
+
+def test_a_schedule_is_never_more_often_than_ten_minutes():
+    assert Slots(outcome="draft", every=3).every == 10
+    assert Slots(outcome="draft", every="30").every == 30
+    assert Slots(outcome="draft", every=99999).every == 1440
+    assert Slots(outcome="draft", every="자주").every is None
+
+
+def test_needs_and_summary_name_the_naver_key_and_the_schedule():
+    spec, _ = compile_spec(
+        SHOPPER.model_copy(update={"sources": ["shopping.search"]}), CONFIG, "ab12"
+    )
+    assert spec is not None
+    needs = needs_of(spec.model_dump())
+    assert [(n["kind"], n["provider"]) for n in needs] == [("key", "naver")]
+    assert needs[0]["sources"] == ["shopping.search"]
+    lines = summarize(spec)
+    assert any(line.startswith("10분마다 스스로 확인하고") for line in lines)
+    assert any("쿠팡" in line for line in lines)  # what a mall's prices depend on, said plainly
+    assert not any("Google 계정으로 로그인" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    "change, problem",
+    [
+        (lambda a: a["tools"].append(WEB_PAGE_TOOL), "tools must be exactly"),
+        (lambda a: a["tools"].remove(NOTIFY_TOOL), "tools must be exactly"),
+        (lambda a: a.pop("watch"), "tools must be exactly"),  # no schedule, no scheduled tools
+        (lambda a: a.update(watch={"every_minutes": 1}), "watch must be"),
+        (lambda a: a.update(watch={"every_minutes": 10, "at": "08:00"}), "watch must be"),
+        (lambda a: a.update(sources=["drive.read"]), "sources may only name"),
+        (lambda a: a.update(sources=["gmail.read"]), "sources may only name"),  # Google: a login
+        (lambda a: a.update(kind="routine"), "only an assistant has data sources"),
+    ],
+)
+def test_the_lock_ties_the_other_tools_to_their_sources_and_schedule(change, problem):
+    agent, files, asked = built(SHOPPER, "shopping.search")
+    changed = copy.deepcopy(agent)
+    change(changed)
+    problems = check_agent(changed, "assistant-ab12", asked, files["AGENTS.md"])
+    assert any(problem in p for p in problems), problems
+
+
+def test_the_offline_filler_makes_a_price_watcher():
+    filler = RuleFiller(CONFIG)
+    slots = filler.fill("쿠팡 식료품 최저가를 10분마다 확인하고 좋은 상품이 나오면 추천해 줘", [])
+    assert slots.outcome == "draft" and slots.sources == ["shopping.search"]
+    assert slots.every == 10

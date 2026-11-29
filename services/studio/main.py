@@ -57,7 +57,7 @@ from studio.compile import (
     apply_picks,
     compile_spec,
     decision_problems,
-    login_needs,
+    needs_of,
     outdated,
     summarize,
 )
@@ -127,8 +127,9 @@ class DraftOut(BaseModel):
     )
     needs: list[dict[str, Any]] = Field(
         default_factory=list,
-        description="what the person does before it works: [{kind: login, provider: google, "
-        "service, scopes, why}], one per data source",
+        description="what has to be there before it works: [{kind: login, provider: google, "
+        "service, scopes, why}] one per Google data source, and [{kind: key, provider: naver, "
+        "service, why, sources}] for the Hub's Naver Search key",
     )
     agent_id: str | None
     port: int | None
@@ -169,7 +170,7 @@ def _out(row: DraftRow) -> DraftOut:
         summary=row.summary,
         permissions=(row.spec or {}).get("permissions", []),
         settings=(row.spec or {}).get("settings", []),
-        needs=login_needs((row.spec or {}).get("settings", [])),
+        needs=needs_of(row.spec),
         agent_id=row.agent_id,
         port=row.port,
         spec=row.spec,

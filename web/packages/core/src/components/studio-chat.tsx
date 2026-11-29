@@ -1,10 +1,10 @@
 "use client"
 
 // Agent Studio as a conversation. The person says what they want; Studio answers in the thread:
-// a question with choices to tap, or the agent it will make (what it does, the login it needs),
-// then 만들기 and 우리 집에 추가. The thread lives in this screen only; Studio keeps the drafts
+// a question with choices to tap, or the agent it will make (what it does, what it uses, its
+// schedule, the login or key it needs), then 만들기 and 우리 집에 추가. The thread lives in this screen only; Studio keeps the drafts
 // (the history menu opens them again).
-import { ArrowUp, Blocks, Bot, Check, ChevronDown, History, KeyRound, Loader2, ShieldCheck, SquarePen, X } from "lucide-react"
+import { ArrowUp, Blocks, Bot, Check, ChevronDown, Clock, History, KeyRound, Loader2, ShieldCheck, SquarePen, X } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -17,8 +17,11 @@ import { api, useApi } from "../api.ts"
 import { permission, timeAgo } from "../labels.ts"
 import type { Device } from "../types.ts"
 import { GoogleSetupForm, useGoogleSetup } from "./google-setup.tsx"
+import { NaverSetupForm, useNaverSetup } from "./naver-setup.tsx"
 
-type Need = { kind: string; provider: string; service: string; scopes?: string[]; why: string }
+/** What has to be there first: the person's Google login, or the Hub's Naver Search key. */
+type Need = { kind: string; provider: string; service: string; scopes?: string[]; why: string; sources?: string[] }
+type Watch = { every_minutes?: number; at?: string }
 
 export type Draft = {
   id: string
@@ -34,7 +37,7 @@ export type Draft = {
   updated_at: string
   options?: string[] | null
   needs?: Need[]
-  spec?: { display_name?: string; description?: string; tools?: string[] } | null
+  spec?: { display_name?: string; description?: string; tools?: string[]; sources?: string[]; watch?: Watch | null } | null
 }
 
 type Turn = { key: string; role: "me"; text: string } | { key: string; role: "studio"; draft: Draft }
@@ -53,7 +56,7 @@ const SUGGESTIONS = [
   { title: "밤 11시에 침실 조명 끄기", text: "매일 밤 11시에 침실 조명을 꺼 줘" },
   { title: "Google 캘린더 비서", text: "구글 캘린더 일정을 확인하고 새 일정도 만들어 주는 비서" },
   { title: "최근 메일 요약", text: "최근 메일을 확인하고 질문에 답해 주는 에이전트" },
-  { title: "저녁 메뉴 대화 친구", text: "저녁 메뉴 고민을 같이 들어 주는 대화 친구" },
+  { title: "최저가 알리미", text: "쿠팡에서 계란과 우유 최저가를 30분마다 확인해서 싸지면 알려 줘" },
 ]
 const WORKING = ["요청을 안전하게 검사하는 중", "필요한 일과 권한을 정하는 중", "에이전트를 만드는 중", "권한을 잠그는 중"]
 const SCOPE_WORDS: Record<string, string> = {
@@ -67,6 +70,19 @@ const TOOL_WORDS: Record<string, string> = {
   google_calendar_create_event: "일정 만들기 (확인 후)",
   gmail_messages: "메일 찾기",
   gmail_read: "메일 읽기",
+  shopping_search: "상품 가격 찾기",
+  web_search: "웹·뉴스 찾기",
+  web_page: "웹 페이지 읽기",
+  notify_user: "채팅으로 알리기",
+  save_note: "메모 남기기",
+}
+
+/** "10분마다 확인", "매일 08:00 확인". */
+function watchText(watch?: Watch | null): string | null {
+  if (!watch) return null
+  if (watch.at) return `매일 ${watch.at} 확인`
+  const n = watch.every_minutes ?? 0
+  return n >= 60 && n % 60 === 0 ? `${n / 60}시간마다 확인` : `${n}분마다 확인`
 }
 
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
@@ -126,20 +142,21 @@ function chipsOf(draft: Draft, devices: Device[] | null) {
  * The rest of the summary (what it never does, the login's rights) opens under 자세히. */
 function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null }) {
   const [open, setOpen] = useState(false)
-  const needs = draft.needs ?? []
+  const google = (draft.needs ?? []).filter((n) => n.provider === "google")
   const tools = draft.spec?.tools ?? []
   const lines = draft.summary
     .filter(
       (l) =>
         !l.startsWith("대화형 에이전트예요") &&
-        !(needs.length > 0 && l.startsWith("추가할 때 Google 계정으로 로그인해요")) &&
+        !(google.length > 0 && l.startsWith("추가할 때 Google 계정으로 로그인해요")) &&
         !(tools.length > 0 && l.startsWith("쓸 수 있는 도구는")),
     )
     .map((l) => l.replace(/^지침:\s*/, ""))
   const about = draft.spec?.description || lines[0] || ""
   const more = draft.spec?.description ? lines : lines.slice(1)
-  const rights = needs.flatMap((n) => (n.scopes ?? []).map((s) => `Google 로그인 권한: ${SCOPE_WORDS[s] ?? s}`))
+  const rights = google.flatMap((n) => (n.scopes ?? []).map((s) => `Google 로그인 권한: ${SCOPE_WORDS[s] ?? s}`))
   const chips = chipsOf(draft, devices)
+  const schedule = watchText(draft.spec?.watch)
   const details = more.length + rights.length + draft.warnings.length + (tools.length ? 1 : 0)
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
@@ -152,10 +169,15 @@ function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null 
           {about && <span className="text-sm text-muted-foreground wrap-anywhere">{about}</span>}
         </div>
       </div>
-      {(chips.length > 0 || needs.length > 0) && (
+      {(chips.length > 0 || google.length > 0 || schedule) && (
         <div className="flex flex-wrap gap-1.5">
+          {schedule && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary">
+              <Clock className="size-3" strokeWidth={2} />{schedule}
+            </span>
+          )}
           {chips.map((c) => <span key={c.key} title={c.title} className="rounded-full border px-2.5 py-1 text-xs">{c.label}</span>)}
-          {needs.length > 0 && (
+          {google.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary">
               <KeyRound className="size-3" strokeWidth={2} />Google 로그인 필요
             </span>
@@ -172,7 +194,7 @@ function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null 
             <ul className="grid gap-2 border-t pt-3 text-sm">
               {more.map((line) => <Line key={line}>{line}</Line>)}
               {rights.map((line) => <Line key={line}>{line}</Line>)}
-              {tools.length > 0 && <Line>위의 도구만 써요. 셸, 파일, 웹 도구는 없어요</Line>}
+              {tools.length > 0 && <Line>위의 도구만 써요. 셸이나 파일 도구는 없어요</Line>}
               {draft.warnings.map((w) => <Line key={w}>{w}</Line>)}
             </ul>
           )}
@@ -191,10 +213,19 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
   onApprove: () => void
   onAdd: (agentId: string) => void
 }) {
-  const google = live && draft.status === "ready" && Boolean(draft.needs?.some((n) => n.provider === "google"))
-  const setup = useGoogleSetup(google)
-  const needsSetup = google && setup.data && !setup.data.configured
-  const [setupOpen, setSetupOpen] = useState(false)
+  const ready = live && draft.status === "ready"
+  const google = ready && Boolean(draft.needs?.some((n) => n.provider === "google"))
+  const naver = ready && Boolean(draft.needs?.some((n) => n.provider === "naver"))
+  const googleSetup = useGoogleSetup(google)
+  const naverSetup = useNaverSetup(naver)
+  const missing = [
+    ...(google && googleSetup.data && !googleSetup.data.configured ? (["google"] as const) : []),
+    ...(naver && naverSetup.data && !naverSetup.data.configured ? (["naver"] as const) : []),
+  ]
+  // Until both answers are in, 만들기 waits (it would show, then vanish).
+  const checking = (google && !googleSetup.data && !googleSetup.error) || (naver && !naverSetup.data && !naverSetup.error)
+  const [setupOpen, setSetupOpen] = useState<"google" | "naver" | null>(null)
+  const SETUP_LINE = { google: "Google 연결 정보가 아직 없어요", naver: "네이버 검색 키가 아직 없어요" }
   return (
     <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
       <StudioMark className="mt-0.5" />
@@ -222,21 +253,22 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
           <>
             <p className="text-[15px] leading-relaxed">{draft.status === "registered" ? "만들었어요. 우리 집에 추가하면 바로 일을 시작해요" : "이렇게 만들 수 있어요. 확인하고 만들어 주세요"}</p>
             <AgentCard draft={draft} devices={devices} />
-            {live && needsSetup && (
-              <div className="flex items-center gap-3 rounded-2xl border bg-card py-2.5 pr-2.5 pl-4">
-                <span className="min-w-0 flex-1 text-sm">Google 연결 정보가 아직 없어요. 한 번만 넣으면 만들 수 있어요</span>
-                <Button size="sm" className="h-8 shrink-0 rounded-full px-3.5" onClick={() => setSetupOpen(true)}>넣기</Button>
+            {missing.map((kind) => (
+              <div key={kind} className="flex items-center gap-3 rounded-2xl border bg-card py-2.5 pr-2.5 pl-4">
+                <span className="min-w-0 flex-1 text-sm">{SETUP_LINE[kind]}. 한 번만 넣으면 만들 수 있어요</span>
+                <Button size="sm" className="h-8 shrink-0 rounded-full px-3.5" onClick={() => setSetupOpen(kind)}>넣기</Button>
               </div>
-            )}
-            {google && setup.data && (
-              <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
-                <DialogContent className="max-h-[90svh] overflow-y-auto break-keep sm:max-w-md" aria-describedby={undefined}>
-                  <DialogTitle className="sr-only">Google 연결 정보</DialogTitle>
-                  <GoogleSetupForm setup={setup.data} onDone={() => { setSetupOpen(false); void setup.reload() }} />
-                </DialogContent>
-              </Dialog>
-            )}
-            {live && draft.status === "ready" && !needsSetup && (
+            ))}
+            <Dialog open={setupOpen !== null} onOpenChange={(open) => { if (!open) setSetupOpen(null) }}>
+              <DialogContent className="max-h-[90svh] overflow-y-auto break-keep sm:max-w-md" aria-describedby={undefined}>
+                <DialogTitle className="sr-only">{setupOpen === "naver" ? "네이버 검색 키" : "Google 연결 정보"}</DialogTitle>
+                {setupOpen === "google" && googleSetup.data && (
+                  <GoogleSetupForm setup={googleSetup.data} onDone={() => { setSetupOpen(null); void googleSetup.reload() }} />
+                )}
+                {setupOpen === "naver" && <NaverSetupForm onDone={() => { setSetupOpen(null); void naverSetup.reload() }} />}
+              </DialogContent>
+            </Dialog>
+            {ready && !checking && missing.length === 0 && (
               <div className="flex gap-2">
                 <Button className="h-10 rounded-full px-5" disabled={Boolean(busy)} onClick={onApprove}>
                   {busy === "approve" ? <Loader2 className="animate-spin" /> : <Check />}만들기
@@ -246,7 +278,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
             {live && draft.status === "registered" && draft.agent_id && (
               <div className="grid gap-2">
                 <Button className="h-10 w-fit rounded-full px-5" onClick={() => onAdd(draft.agent_id!)}>
-                  {draft.needs?.length ? "로그인하고 우리 집에 추가" : "우리 집에 추가"}
+                  {draft.needs?.some((n) => n.provider === "google") ? "로그인하고 우리 집에 추가" : "우리 집에 추가"}
                 </Button>
                 <span className="text-xs text-muted-foreground">지금은 나만 보여요. 에이전트 화면에서 허브에 공유할 수 있어요</span>
               </div>

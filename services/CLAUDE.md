@@ -59,7 +59,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Everything else becomes an `assistant_agent`: no device, no permission, and the LLM's one-line
   `instructions` (at most 10, each through `harness.check_text`) go into its AGENTS.md. The LLM
   decides its data sources, only as ids from the fixed list (`templates.SOURCES`: `calendar.read`,
-  `calendar.write`, `gmail.read`; any other id is dropped by `slots.py`), whether to ask first
+  `calendar.write`, `gmail.read`, `shopping.search`, `web.search`, `web.read`; any other id is
+  dropped by `slots.py`), its own schedule (`every` minutes, at least 10, or a daily `at`; code
+  writes agent.json `watch` and adds `notify_user` and `save_note`), whether to ask first
   (`clarify` with its `question` and `options`, e.g. which mail service) and what the request
   needs that cannot be connected (`unsupported` with `outside` names and a `reason`; a draft that
   names one is never built). An answer is decided again by the LLM with the question it answers.
@@ -68,11 +70,15 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   exactly theirs (making events: `calendar.events` only), their tools (`google_calendar_events`,
   `google_calendar_create_event`, `gmail_messages`, `gmail_read`), the draft's `needs`, the summary
   and the guide's rules (an event is made only after the person says yes; no tool changes or
-  deletes one): never an assistant that pretends to reach data it cannot. Without a key
+  deletes one): never an assistant that pretends to reach data it cannot. The Naver sources
+  (`shopping_search`, `web_search`) search through the Hub with the platform's key, `web_page`
+  reads public pages in the runtime (private and cloud-internal addresses refused), and a
+  watcher's scheduled check messages its person through the Hub inbox. Without a key
   (`STUDIO_LLM=rules`) a few keywords stand in for the LLM. The LLM may add text settings from a
   fixed list only. Studio writes `agent.json` and AGENTS.md, and the capability lock
   (`harness.check_agent`) must pass before an agent is registered: settings only from the
-  catalog, tools only those of the scopes its Google login asks for. Gmail's read-only scope is
+  catalog, tools exactly those of the scopes its Google login asks for, of the other sources it
+  names (`sources`) and, with a `watch`, the two scheduled tools. Gmail's read-only scope is
   restricted at Google: the OAuth consent screen must list it, and while the app is unverified
   only its test users can sign in.
   Approving registers it at
@@ -96,4 +102,10 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   (`agenthub/partners.py`, never shown on a screen); the inbox (`agenthub/inbox.py`) never logs a
   text; the scenario runner (`agenthub/scenario.py`, `config/scenarios/`) only calls the agents'
   `/sim/*` and never commands a device. Requests from the cloud edge (`X-Swe-Edge`) reach only the
-  routes in `common/edge.py`: add a route there only when a screen or an agent needs it.
+  routes in `common/edge.py`: add a route there only when a screen or an agent needs it. A Studio
+  agent's inbox message is for the person who connected it (`account`); others never see it.
+- Naver Search (`agenthub/search.py`): the platform's key comes from `NAVER_CLIENT_ID`/
+  `NAVER_CLIENT_SECRET` or is set once through the screens (`PUT /search/naver/setup`, checked at
+  Naver, sealed like the Google client) and never leaves the Hub. Only connected Studio agents
+  call `POST /search/naver` (inside the cloud, never through the edge), with a per-agent hourly
+  and a daily limit; queries and results are never logged.

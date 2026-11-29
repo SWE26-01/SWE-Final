@@ -49,23 +49,37 @@ or the music): outcome=unsupported with reason="""
     + """
 - Everything else people want from an agent (coaching, exercise or study help, explanations, \
 planning, recipes, habits, a briefing of their own schedule, making events in their calendar, \
-questions about their own mail, conversation...): template=assistant_agent, outcome=draft. Leave \
-space and devices empty, and write `instructions`: 3 to 10 short Korean lines on how the agent \
-helps (its expertise, the steps it follows, the questions it asks first, its tone, its limits). \
-Plain sentences only: no tool names, code, links, headings or markup. If the user wants evidence \
-or papers, say the agent explains which well-known research or guidelines its advice follows and \
-says when it is unsure (it cannot search the internet).
-- sources (assistant_agent): the person's own data the agent needs for its job, only from this \
-list. Studio connects them through the person's Google login and gives the agent the matching \
-tools; there is no other data an agent can reach:
+questions about their own mail, product prices and deals, news and web information, reading a \
+page, conversation...): template=assistant_agent, outcome=draft. Leave space and devices empty, \
+and write `instructions`: 3 to 10 short Korean lines on how the agent helps (its expertise, the \
+steps it follows, the questions it asks first, what it looks for, its tone, its limits). Plain \
+sentences only: no tool names, code, links, headings or markup. If the user wants evidence or \
+papers and the agent has no web source, say the agent explains which well-known research or \
+guidelines its advice follows and says when it is unsure.
+- sources (assistant_agent): the data the agent needs for its job, only from this list. Studio \
+connects them (the Google ones through the person's Google login, the Naver searches through the \
+Hub's Naver Search key) and gives the agent the matching tools; there is no other data an agent \
+can reach:
 """
     + "\n".join(f"  - {s.id}: {s.meaning}" for s in SOURCES.values())
     + """
   Pick every source the job needs and nothing more (to make events pick calendar.write: it reads \
-events too). A topic is not a source: an agent that helps write emails, explains how calendars \
-work or chats in a KakaoTalk style needs none. In `instructions` describe how the agent uses its \
-sources (find, read, summarize, create an event after the person confirms it); never write that it \
-sends, deletes or changes mail or events, and never make up mail or event contents.
+events too). Product prices, deals or the cheapest price, also on a named mall such as 쿠팡, \
+11번가 or G마켓: shopping.search (it sees what the malls list on Naver Shopping; never refuse a \
+mall's prices as outside). News, facts from the web or blog posts: web.search; a page at an \
+address the person gives: web.read (add it to web.search when the agent should read what it \
+found). A topic is not a source: an agent that helps write emails, explains how calendars work or \
+chats in a KakaoTalk style needs none. In `instructions` describe how the agent uses its sources \
+(find, read, compare prices, summarize, create an event after the person confirms it); never \
+write that it buys, sends, deletes or changes anything, and never make up contents or prices.
+- every / at (assistant_agent, optional): when the person wants the agent to check by itself and \
+tell them ("10분마다 최저가 확인해서 알려 줘", "매시간", "매일 아침 8시에 뉴스 요약해서 보내 줘"), \
+set `every` in minutes (10 to 1440; 10분마다 -> 10, 매시간 -> 60; more often than every 10 \
+minutes is not possible, use 10) or `at`, a daily time HH:MM, never both. The agent then checks on \
+that schedule and messages the person in the smart home app's chat when something is worth \
+telling; say in `instructions` what it checks, what counts as worth telling (e.g. a price lower \
+than last time) and what the message holds. Leave both empty for an agent that only answers when \
+talked to.
 - When the agent needs the person's mail but the request leaves out which mail service (only \
 "메일" or "이메일"), outcome=clarify with one short Korean `question` and 2-5 short `options` the \
 person can tap, Gmail first. Example: question "어떤 메일을 확인할까요?", options ["Gmail", \
@@ -75,8 +89,9 @@ other calendar (네이버 캘린더, Outlook ...) is unsupported as below.
 - When the request, or the person's answer to Studio's question, needs any service, data or action \
 that is not in the sources list (another mail or calendar service such as Outlook, 네이버 메일 \
 or 네이버 캘린더; messengers such as Slack or 카카오톡; notes or files such as Notion or Google \
-Drive; SMS; web search; news; weather; prices; sending, deleting or changing mail; changing or \
-deleting events): outcome=unsupported, `outside` = the names of exactly what is missing (e.g. \
+Drive; SMS; logging in to a site; ordering, buying or paying; sending, deleting or changing \
+mail; changing or deleting events): outcome=unsupported, `outside` = the names of exactly what \
+is missing (e.g. \
 ["Slack"]) and a short Korean `reason` that names them and says what can be connected, e.g. \
 "Slack은 아직 연결할 수 없어요. """
     + CONNECTABLE
@@ -193,10 +208,11 @@ OUTSIDE_WORDS = {
     "Notion": ["notion", "노션"],
     "Outlook": ["outlook", "아웃룩"],
     "네이버 메일": ["네이버 메일", "네이버메일"],
-    "웹 검색": ["웹 검색", "인터넷 검색"],
-    "뉴스": ["뉴스"],
     "날씨": ["날씨"],
 }
+SHOPPING_WORDS = ["최저가", "가격", "쇼핑", "쿠팡", "특가", "할인"]
+WEB_WORDS = ["웹 검색", "인터넷 검색", "뉴스", "검색해"]
+EVERY = re.compile(r"(\d{1,4})\s*(분|시간)\s*마다")
 MAIL_WORDS = ["메일", "mail", "편지함", "inbox"]
 GMAIL_WORDS = ["gmail", "지메일", "구글"]
 CALENDAR_WORDS = ["캘린더", "calendar", "일정", "스케줄"]
@@ -264,6 +280,18 @@ class RuleFiller:
             sources.append("gmail.read")
         if any(w in text for w in CALENDAR_WORDS):
             sources.append("calendar.write" if MAKE_EVENT.search(text) else "calendar.read")
+        if any(w in text for w in SHOPPING_WORDS):
+            sources.append("shopping.search")
+        if any(w in text for w in WEB_WORDS):
+            sources.append("web.search")
+        if "http://" in text or "https://" in text:
+            sources.append("web.read")
+        every = EVERY.search(text)
+        minutes = None
+        if every:
+            minutes = int(every.group(1)) * (60 if every.group(2) == "시간" else 1)
+        elif "매시간" in text:
+            minutes = 60
         line = " ".join(own.replace("`", "'").split())[:150]
         return self._slots(
             outcome="draft",
@@ -277,6 +305,7 @@ class RuleFiller:
                 "확실하지 않은 것은 모른다고 말하고 지어내지 않는다",
             ],
             sources=sources,
+            every=minutes,
         )
 
     def _routine(self, text: str, when: re.Match, kinds: list[str]) -> BaseModel:

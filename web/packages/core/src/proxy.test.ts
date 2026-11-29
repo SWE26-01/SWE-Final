@@ -16,6 +16,8 @@ test("the calls the screens make pass", () => {
     ["hub", "POST", "agents/root/route"],
     ["hub", "GET", "oauth/google/setup"],
     ["hub", "PUT", "oauth/google/setup"],
+    ["hub", "GET", "search/naver/setup"],
+    ["hub", "PUT", "search/naver/setup"],
     ["hub", "POST", "agents/routine-ab12/run"],
     ["hub", "GET", "scenarios/evening"],
     ["hub", "POST", "scenarios/evening/next"],
@@ -47,6 +49,7 @@ test("service-only, device and unknown calls are refused", () => {
     ["gateway", "POST", "api/services/input_select/select_option"],
     ["gateway", "POST", "api/services/input_number/set_value"],
     ["hub", "POST", "inbox"], // agents post messages with their own token
+    ["hub", "POST", "search/naver"], // agents search with their own token, inside the cloud
     ["hub", "GET", "inbox/9f3a0c1d"],
     ["hub", "DELETE", "inbox/9f3a0c1d"],
     ["hub", "POST", "inbox/9f3a0c1d/accept/again"],
