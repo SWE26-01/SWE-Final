@@ -65,6 +65,9 @@
 | `bedtime` | 22:30 | health | 취침 준비 | bedroom_light OFF, bedroom_ac ON, ac_temperature=26, bedroom_sleep_mode ON | 알림 |
 | `morning` | 다음 날 07:00 | diet, workout | 식단: 단백질 위주 아침을 안내 방송으로 시도 → 수면 모드라 **`SAFETY_POLICY` 거절** → 대화 메시지로 보냄. 운동: 07:00 하체 근력 30분 | announcement=`morning_tip`(거절됨) | 메시지 2개 |
 
+**요청 id:** 장면은 `<run>-<HHMM>[/<단계>]`, 수락으로 이어지는 일은 제안의 흐름을 이어서 `<run>-1935/accept`,
+`<run>-2130/accept`, 초기화는 `<run>-reset/<agent>`다.
+
 **reset:** 새 실행 id `ev<6자리 hex>`를 만든다. 각 에이전트가 자기가 바꾼 기기를 처음 값으로 되돌린다(workout: TV·조명 off,
 `none`/`normal`/`silent`; diet: announcement `none`; health: 침실 조명 off, 에어컨 off, 24°C, 수면 모드 off, light_scene `normal`).
 
@@ -190,7 +193,7 @@ type InboxItem = {
 | 이름 | 쓰는 곳 | 뜻 |
 |---|---|---|
 | `HUB_SECRET` | Hub | `hub_key` 계산용 비밀 |
-| `HUB_PARTNER_HOSTS` | Hub | 토큰을 직접 전달할 에이전트 호스트(쉼표 목록). 로컬 `partners`, AWS `partners.swe.internal` |
+| `HUB_PARTNER_HOSTS` | Hub | 토큰을 직접 전달할 에이전트 호스트(쉼표 목록). 로컬 `workout,diet,health`(compose 서비스 이름), AWS `partners.swe.internal` |
 | `SCENARIO_TOKEN` | Hub, partners | 시나리오 실행기 → 에이전트 `/sim/*` |
 | `PARTNER_LLM` | partners | `on`(기본) / `off`(고정 문장만, 테스트·리허설) |
 | `HUB_SIGNUP_CODE` | Hub | 비어 있지 않으면 회원가입에 이 코드가 필요 |
