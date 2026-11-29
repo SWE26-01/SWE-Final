@@ -31,6 +31,20 @@ class CardInfo:
     space: str | None = None
     owned_devices: list[str] = field(default_factory=list)
     provided_fields: list[str] = field(default_factory=list)
+    requested_devices: list[str] = field(default_factory=list)  # request:<entity id> tags
+    context_fields: list[str] = field(default_factory=list)  # context:<agent>.<field> tags
+
+    def devices(self) -> list[str]:
+        """Every device the card names: owned (device:) and asked for (request:)."""
+        return [*self.owned_devices, *self.requested_devices]
+
+    def permissions(self) -> list[str]:
+        """What the agent asks the person to approve when connecting it (spec/home-a2a.md 1):
+        device:<entity> for what it owns, request:<entity> and context:<agent>.<field>."""
+        found = [f"device:{d}" for d in self.owned_devices]
+        found += [f"request:{d}" for d in self.requested_devices]
+        found += [f"context:{c}" for c in self.context_fields]
+        return list(dict.fromkeys(found))
 
 
 def card_location(url: str) -> str:
@@ -92,4 +106,6 @@ def read_card(card: dict[str, Any]) -> CardInfo:
         space=tags.space,
         owned_devices=tags.owned_devices,
         provided_fields=tags.provided_fields,
+        requested_devices=tags.requested_devices,
+        context_fields=tags.context_fields,
     )

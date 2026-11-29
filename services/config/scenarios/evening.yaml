@@ -1,0 +1,54 @@
+# The evening scenario (docs/evening-scenario.md 4): the timeline the Agent Hub's scenario runner
+# plays (agenthub/scenario.py). Change that document first. Loaded by homeconfig.load_config().
+#
+# Each scene asks its lead agents, in order, to act (POST <base>/sim/scene {run, scene, clock}, Bearer
+# SCENARIO_TOKEN, only to HUB_PARTNER_HOSTS). The runner never commands a device: the agents ask the
+# LG Home Agent (`home`), whose exec events tell which devices a scene changed. `wait_for`: the scene
+# waits while that agent's proposal of this run is pending in the Hub inbox. `speed`: story minutes
+# per second between scenes when playing (each pause at least 2 s).
+id: evening
+title: 저녁 협업 시나리오
+home: root
+speed: 20
+agents: [workout, diet, health]
+
+scenes:
+  - id: meal
+    at: "19:30"
+    leads: [diet]
+    title: 늦은 저녁 식사
+    summary: 식단 에이전트가 탄수화물 위주 식사를 알아채고 건강·운동 에이전트에 알려요. 건강 에이전트는 혈당이 빠르게 오를 수 있다고 답하고, 거실 안내 방송이 식후 관리를 알려요.
+  - id: plan
+    at: "19:35"
+    leads: [workout]
+    wait_for: workout
+    resume_at: "19:50"
+    title: 운동 계획 조정
+    summary: 운동 에이전트가 건강 에이전트에게 몸 상태를, 식단 에이전트에게 식사 후 시간을 묻고 하체 근력 대신 식후 걷기 20분과 스트레칭 10분을 제안해요. 수락하면 거실 TV와 조명, 음악을 준비해요.
+  - id: pace
+    at: "20:00"
+    leads: [health]
+    title: 걷기 속도 조절
+    summary: 건강 에이전트가 심박이 목표보다 높다고 알리면 운동 에이전트가 영상 속도를 늦추고 음악을 차분하게 바꿔요.
+  - id: stretch
+    at: "20:10"
+    leads: [workout]
+    title: 스트레칭
+    summary: 걷기 20분이 끝나 운동 에이전트가 스트레칭 영상으로 바꾸고 거실 조명을 부드럽게 해요.
+  - id: relax
+    at: "21:30"
+    leads: [health]
+    wait_for: health
+    title: 호흡 가이드
+    summary: 건강 에이전트가 스트레스가 높다고 보고 호흡 가이드를 제안해요. 수락하면 간접 조명과 차분한 음악, 호흡 영상을 틀어요.
+  - id: bedtime
+    at: "22:30"
+    leads: [health]
+    title: 취침 준비
+    summary: 건강 에이전트가 침실 조명을 끄고 에어컨을 26도로 켠 뒤 수면 모드를 켜요.
+  - id: morning
+    at: "07:00"
+    day: 2
+    leads: [diet, workout]
+    title: 다음 날 아침
+    summary: 식단 에이전트의 아침 안내 방송은 침실이 수면 모드라 LG Home Agent가 거절해서 대화 메시지로 보내요. 운동 에이전트는 미뤄 둔 하체 근력 30분을 안내해요.
