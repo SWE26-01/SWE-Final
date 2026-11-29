@@ -41,7 +41,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
@@ -212,6 +212,15 @@ class TraceStep(BaseModel):
     label: str
 
 
+class ConsultedAnswer(BaseModel):
+    """The agent the Hub asked in LG Home Agent's chat, and its answer to the person."""
+
+    agent_id: str
+    agent_name: str
+    reply: str
+    state: str | None = None
+
+
 class ChatReply(BaseModel):
     reply: str
     state: str | None = Field(
@@ -233,6 +242,11 @@ class ChatReply(BaseModel):
         default_factory=list,
         description="POST /agents/root/chat: how the answer came about, in order (the Hub's "
         "steps and the answering agent's own)",
+    )
+    consulted: ConsultedAnswer | None = Field(
+        default=None,
+        description="POST /agents/root/chat: the agent that answered the person first; `reply` "
+        "is then LG Home Agent's closing answer (the screens show both, this one first)",
     )
 
 
@@ -1155,7 +1169,7 @@ def create_app(
         conn = active_connection(db, agent_id)
         if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {agent_id} first")
-        reply, state, _ = chats.turn(db, row, conn, who.id, body.message, body.images)
+        reply, state, _, _ = chats.turn(db, row, conn, who.id, body.message, body.images)
         return ChatReply(reply=reply, state=state, agent_id=row.id, agent_name=row.name)
 
     # --- the routed chat of LG Home Agent (agenthub/router.py) -------------------------------
@@ -1247,7 +1261,7 @@ def create_app(
             conn = active_connection(db, home.id)
             if conn is None:
                 raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
-            reply, state, _ = chats.turn(db, home, conn, who.id, message, images)
+            reply, state, _, _ = chats.turn(db, home, conn, who.id, message, images)
             router.answered(who.id, home.id)
             trace = [
                 step("hub", home.id, "route", "집 기기와 일상 대화는 LG Home Agent가 직접 답해요")
@@ -1283,7 +1297,7 @@ def create_app(
             else step(HOME_AGENT, row.id, "chat", "에이전트 실행기로 질문 전달")
         )
         try:
-            reply, state, raw = chats.turn(db, row, conn, who.id, message, images)
+            reply, state, raw, asked = chats.turn(db, row, conn, who.id, message, images)
         except HTTPException as e:
             code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
             if code in ("SETTINGS_MISSING", "GOOGLE_NOT_CONNECTED"):
@@ -1298,6 +1312,20 @@ def create_app(
             else step(row.id, HOME_AGENT, "chat", "답")
         )
         router.answered(who.id, row.id)
+        consulted = ConsultedAnswer(agent_id=row.id, agent_name=row.name, reply=reply, state=state)
+        closing = close_with_home(db, home, who, message, row, asked)
+        if closing is not None:  # every answer ends with LG Home Agent, the home's own agent
+            final, steps = closing
+            return ChatReply(
+                reply=final,
+                agent_id=home.id,
+                agent_name=home.name,
+                routed=True,
+                reason=decision.reason,
+                connected=added,
+                trace=trace + steps,
+                consulted=consulted,
+            )
         return ChatReply(
             reply=reply,
             state=state,
@@ -1308,6 +1336,74 @@ def create_app(
             connected=added,
             trace=trace,
         )
+
+    def close_with_home(
+        db: Session,
+        home: AgentRow,
+        who: Caller,
+        message: str,
+        row: AgentRow,
+        asked: list[dict[str, Any]],
+    ) -> tuple[str, list[TraceStep]] | None:
+        """LG Home Agent closes the turn another agent answered: it gets the person's words, who
+        answered and the device changes that agent asked it for with their results, never that
+        agent's answer (it holds the person's records, spec §3). It may still do at home what
+        the person asked and says what changed. None (the agent's answer stands alone) when it
+        cannot, in time for the edge's limit."""
+        conn = active_connection(db, home.id)
+        if conn is None:
+            return None
+        try:
+            final, _, _, _ = chats.turn(
+                db, home, conn, who.id, closing_brief(message, row.name, asked), timeout=25
+            )
+        except HTTPException:
+            log.warning("closing with %s failed", home.id)
+            return None
+        if not final.strip():
+            return None
+        done = sum(1 for c in asked if c["accepted"])
+        steps = [
+            step(
+                "hub",
+                home.id,
+                "chat",
+                f"마무리 요청: 요청 문장과 기기 결과 {done}/{len(asked)}건만 전달 (답 내용 제외)"
+                if asked
+                else "마무리 요청: 요청 문장만 전달 (답 내용 제외)",
+            ),
+            step(home.id, "user", "chat", "LG Home Agent가 집 상태를 확인하고 마지막 답"),
+        ]
+        return final, steps
+
+    def device_words(change: dict[str, Any]) -> str:
+        """ "침실 에어컨 온도 26" in the words of the home's devices (config/devices.yaml)."""
+        device = config.devices.get(change["device"])
+        name = device.name if device is not None and device.name else change["device"]
+        if change["command"] == "TURN_ON":
+            return f"{name} 켜기"
+        if change["command"] == "TURN_OFF":
+            return f"{name} 끄기"
+        return f"{name} {change.get('value')}"
+
+    def closing_brief(message: str, agent_name: str, asked: list[dict[str, Any]]) -> str:
+        """What LG Home Agent reads to close a turn (agents/internal/root/AGENTS.md)."""
+        lines = [
+            "[에이전트 답 마무리]",
+            f"사람의 말: {message}",
+            f"답한 에이전트: {agent_name} (사람에게 직접 답했어요. 그 답은 개인 기록이 있어 전하지 "
+            "않아요)",
+        ]
+        if asked:
+            lines.append(f"{agent_name}이(가) 너에게 요청한 기기 변경과 결과:")
+            lines += [
+                f"- {device_words(c)}: "
+                + ("처리됨" if c["accepted"] else f"거절됨 ({c['reason_code'] or '이유 없음'})")
+                for c in asked
+            ]
+        else:
+            lines.append(f"{agent_name}은(는) 기기 변경을 요청하지 않았어요.")
+        return "\n".join(lines)
 
     def needs_setup(
         home: AgentRow,

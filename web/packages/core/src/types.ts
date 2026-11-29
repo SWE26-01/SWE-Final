@@ -180,6 +180,8 @@ export type ChatReply = {
   connected?: { id: string; name: string; permissions: string[] }[]
   /** the A2A path the answer took: Hub catalog, connect, SendMessage, the agent's own queries */
   trace?: TraceStep[]
+  /** the agent the Hub asked: its answer came first, then LG Home Agent closed the turn (`reply`) */
+  consulted?: { agent_id: string; agent_name: string; reply: string; state?: string | null } | null
 }
 
 /** One step of a routed chat (labels only, never a value). */

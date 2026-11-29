@@ -131,6 +131,7 @@ class Agents(httpx.BaseTransport):
         self.keys: dict[str, str] = {}  # agent -> hub_key it was handed
         self.chats: list[tuple[str, str, str]] = []  # (agent, authorization, text)
         self.handoff_status = 200
+        self.home: list = []  # health: the device changes it says it asked LG Home Agent for
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         agent = request.url.host.removesuffix(".test")
@@ -160,11 +161,14 @@ class Agents(httpx.BaseTransport):
                 return httpx.Response(
                     200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"task": task}}
                 )
+            parts: list[dict] = [{"text": f"{agent}의 답"}]
+            if agent == "health" and self.home:
+                parts.append({"data": {"accepted": True, "reason_code": "OK", "home": self.home}})
             message = {
                 "messageId": "m",
                 "contextId": f"ctx-{agent}",
                 "role": "ROLE_AGENT",
-                "parts": [{"text": f"{agent}의 답"}],
+                "parts": parts,
             }
             return httpx.Response(
                 200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"message": message}}
@@ -254,6 +258,29 @@ def say(hub: TestClient, message: str, who: dict = USER) -> httpx.Response:
     return hub.post("/agents/root/chat", json={"message": message}, headers=who)
 
 
+def answered(r) -> str:
+    """Who answered the person first: the agent the Hub consulted, else LG Home Agent itself
+    (a consulted agent's turn is closed by LG Home Agent: `agent_id` is then root)."""
+    body = r if isinstance(r, dict) else r.json()
+    return (body.get("consulted") or {}).get("agent_id") or body["agent_id"]
+
+
+CLOSING = [
+    {
+        "from": "hub",
+        "to": "root",
+        "kind": "chat",
+        "label": "마무리 요청: 요청 문장만 전달 (답 내용 제외)",
+    },
+    {
+        "from": "root",
+        "to": "user",
+        "kind": "chat",
+        "label": "LG Home Agent가 집 상태를 확인하고 마지막 답",
+    },
+]
+
+
 def key(connection_id: str) -> str:
     return hmac.new(SECRET.encode(), connection_id.encode(), hashlib.sha256).hexdigest()
 
@@ -270,10 +297,10 @@ def test_routed_to_the_diet_agent_which_is_connected_for_the_person():
     assert (
         r.json()
         == {
-            "reply": "diet의 답",
-            "state": "TASK_STATE_COMPLETED",
-            "agent_id": "diet",
-            "agent_name": "diet",
+            "reply": "네",  # LG Home Agent closes the turn (the home runner's answer)
+            "state": None,
+            "agent_id": "root",
+            "agent_name": "LG Home Agent",
             "routed": True,
             "reason": REASON,
             "connected": [
@@ -302,13 +329,24 @@ def test_routed_to_the_diet_agent_which_is_connected_for_the_person():
                 ANSWER,  # without its extra field
                 {"from": "diet", "to": "diet", "kind": "rule", "label": long_label[:80]},
                 {"from": "diet", "to": "root", "kind": "a2a", "label": "답 (TASK_STATE_COMPLETED)"},
+                *CLOSING,
             ],
+            "consulted": {
+                "agent_id": "diet",
+                "agent_name": "diet",
+                "reply": "diet의 답",
+                "state": "TASK_STATE_COMPLETED",
+            },
         }
     )
     # The diet agent got the token handed over and the person's words, signed with its hub_key.
     assert agents.keys["diet"] == key(conn["id"])
     assert agents.chats == [("diet", f"Bearer {key(conn['id'])}", HUNGRY)]
-    assert home.calls == []  # LG Home Agent was not asked
+    # LG Home Agent closed the turn: it got the person's words, never the diet agent's answer.
+    assert len(home.calls) == 1
+    brief = home.calls[0][2]["message"]
+    assert brief.startswith("[에이전트 답 마무리]") and HUNGRY in brief
+    assert "diet의 답" not in brief and "기기 변경을 요청하지 않았어요" in brief
     connect = next(a for a in audit if a["action"] == "connect" and a["agent_id"] == "diet")
     assert connect["detail"] == "auto: chat" and connect["actor"] == "home_user"
 
@@ -327,7 +365,7 @@ def test_an_auto_connect_grants_context_fields_only_never_devices():
     with hub_with(agents, Llm(answer("health"))) as hub:
         discover(hub, "diet", "workout", "health")
         r = say(hub, "요즘 혈당 어때")
-        assert r.json()["agent_id"] == "health"
+        assert answered(r) == "health"
         conn = hub.get("/connections?agent_id=health&active=true", headers=USER).json()[0]
         assert conn["permissions"] == ["context:diet.meal_balance"]
         assert r.json()["connected"][0]["permissions"] == conn["permissions"]
@@ -356,7 +394,7 @@ def test_keywords_decide_when_the_llm_fails():
             discover(hub, "diet", "workout", "health")
             r = say(hub, HUNGRY)
         assert r.status_code == 200, r.text
-        assert r.json()["agent_id"] == "diet" and r.json()["routed"] is True
+        assert answered(r) == "diet" and r.json()["routed"] is True
         assert len(llm.requests) == 1 and agents.chats[0][0] == "diet"
 
 
@@ -366,18 +404,18 @@ def test_an_llm_answer_that_is_not_a_candidate_falls_back_to_keywords():
         with hub_with(agents, Llm(lambda prompt, c=content: c)) as hub:
             discover(hub, "diet", "workout", "health")
             r = say(hub, "오늘 운동 뭐 할까")
-        assert r.json()["agent_id"] == "workout", content
+        assert answered(r) == "workout", content
 
 
 def test_without_a_key_or_with_hub_router_off_only_keywords_decide():
     llm = Llm(answer("health"))
     with hub_with(Agents(), llm, router=False) as hub:
         discover(hub, "diet", "workout", "health")
-        assert say(hub, HUNGRY).json()["agent_id"] == "diet"
+        assert answered(say(hub, HUNGRY)) == "diet"
     assert llm.requests == []
     with hub_with(Agents()) as hub:  # no OPENROUTER_API_KEY
         discover(hub, "diet", "workout", "health")
-        assert say(hub, "오늘 운동 뭐 할까").json()["agent_id"] == "workout"
+        assert answered(say(hub, "오늘 운동 뭐 할까")) == "workout"
 
 
 def test_an_agent_that_needs_settings_is_not_connected():
@@ -430,6 +468,7 @@ def test_a_device_request_still_goes_to_lg_home_agent_as_before():
                 "label": "집 기기와 일상 대화는 LG Home Agent가 직접 답해요",
             }
         ],
+        "consulted": None,  # LG Home Agent answered itself
     }
     assert home.calls == [
         (
@@ -448,9 +487,9 @@ def test_a_follow_up_stays_with_the_same_agent():
     agents = Agents()
     with hub_with(agents) as hub:  # keywords
         discover(hub, "diet", "workout", "health")
-        assert say(hub, HUNGRY).json()["agent_id"] == "diet"
+        assert answered(say(hub, HUNGRY)) == "diet"
         follow = say(hub, "다른 건 없어?").json()
-        assert follow["agent_id"] == "diet" and follow["reason"] == "앞의 대화를 이어 가요"
+        assert answered(follow) == "diet" and follow["reason"] == "앞의 대화를 이어 가요"
         assert say(hub, "거실 조명 꺼 줘").json()["agent_id"] == "root"  # clearly for the home
         assert say(hub, "다른 건 없어?").json()["agent_id"] == "root"  # the last was LG Home
         r = hub.post("/auth/signup", json={"username": "alice", "name": "앨", "password": "pw1234"})
@@ -544,7 +583,7 @@ def test_route_says_who_will_answer_before_the_chat_and_the_chat_follows_it():
 
         body = {"message": HUNGRY, "agent_id": "diet"}  # what the screen got from /route
         r = hub.post("/agents/root/chat", json=body, headers=USER)
-        assert r.status_code == 200 and r.json()["agent_id"] == "diet"
+        assert r.status_code == 200 and answered(r) == "diet"
         assert r.json()["trace"][0]["kind"] == "catalog" and r.json()["connected"]
         assert len(llm.requests) == 1  # the chat did not route again
         assert route(hub, HUNGRY)["will_connect"] is False  # connected now
@@ -659,3 +698,63 @@ def test_keywords_send_a_body_question_to_health_even_after_diet():
     ]
     assert keywords("요즘 내 몸 상태 어때?", agents, hint="diet").agent == "health"
     assert keywords("그럼 내일은?", agents, hint="diet").agent == "diet"
+
+
+def test_lg_home_agent_closes_with_the_changes_the_agent_asked_for_never_its_answer():
+    agents, home = Agents(), Runner("home")
+    agents.home = [
+        {
+            "device": "input_number.bedroom_ac_temperature",
+            "command": "SET",
+            "value": 26,
+            "accepted": True,
+            "reason_code": "OK",
+        },
+        {
+            "device": "input_boolean.bedroom_sleep_mode",
+            "command": "TURN_ON",
+            "accepted": True,
+            "reason_code": "OK",
+        },
+        {
+            "device": "input_select.living_music",
+            "command": "SET",
+            "value": "upbeat",
+            "accepted": False,
+            "reason_code": "SAFETY_POLICY",
+        },
+        {"device": "climate.bedroom", "command": "SET", "value": 20, "accepted": True},  # dropped
+        {"device": "input_boolean.bedroom_light", "command": "TURN_OFF", "value": "a b"},  # dropped
+    ]
+    home.chat.append(httpx.Response(200, json={"reply": "침실을 26도, 수면 모드로 맞췄어요."}))
+    with hub_with(agents, Llm(answer("health")), home) as hub:
+        discover(hub, "diet", "workout", "health")
+        r = say(hub, "수면 환경 설정해 줘")
+    body = r.json()
+    assert body["reply"] == "침실을 26도, 수면 모드로 맞췄어요." and body["agent_id"] == "root"
+    assert body["consulted"] == {
+        "agent_id": "health",
+        "agent_name": "health",
+        "reply": "health의 답",
+        "state": None,
+    }
+    brief = home.calls[-1][2]["message"]
+    assert "사람의 말: 수면 환경 설정해 줘" in brief
+    assert "- 침실 에어컨 온도 26: 처리됨" in brief and "- 침실 수면 모드 켜기: 처리됨" in brief
+    assert "- 거실 음악 upbeat: 거절됨 (SAFETY_POLICY)" in brief
+    assert "climate" not in brief and "health의 답" not in brief  # never the agent's answer
+    assert (
+        body["trace"][-2]["label"]
+        == "마무리 요청: 요청 문장과 기기 결과 2/3건만 전달 (답 내용 제외)"
+    )
+
+
+def test_when_lg_home_agent_cannot_close_the_agents_answer_stands():
+    agents, home = Agents(), Runner("home")
+    home.chat.append(httpx.Response(500))
+    with hub_with(agents, Llm(answer("health")), home) as hub:
+        discover(hub, "diet", "workout", "health")
+        r = say(hub, "요즘 혈당 어때")
+    body = r.json()
+    assert body["reply"] == "health의 답" and body["agent_id"] == "health"
+    assert body["consulted"] is None

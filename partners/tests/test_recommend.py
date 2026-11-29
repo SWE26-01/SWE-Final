@@ -453,3 +453,89 @@ async def test_a_photo_with_the_words_goes_to_the_llm_on_the_vision_model(
     ]
     lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
     assert not any(photo[:12] in line for line in lines)
+
+
+async def test_the_health_agent_asks_lg_home_agent_to_set_up_the_bedroom() -> None:
+    """'수면 환경 설정해 줘': the LLM calls ask_home, the agent sends one device.control per device
+    to LG Home Agent over A2A (same request id), and the result DataPart tells the Hub what was
+    asked and how it ended, with no record in it."""
+    changes = [
+        {"device": "bedroom_light", "command": "TURN_OFF"},
+        {"device": "bedroom_ac", "command": "TURN_ON"},
+        {"device": "bedroom_ac_temperature", "command": "SET", "value": 26},
+        {"device": "bedroom_sleep_mode", "command": "TURN_ON"},
+    ]
+    outputs: list[str] = []
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):
+            return httpx.Response(500)
+        assert "ask_home" in [t["function"]["name"] for t in body["tools"]]
+        done = [m for m in body["messages"] if m["role"] == "tool"]
+        if not done:
+            call = {
+                "id": "h1",
+                "type": "function",
+                "function": {"name": "ask_home", "arguments": json.dumps({"changes": changes})},
+            }
+            message = {"role": "assistant", "content": None, "tool_calls": [call]}
+        else:
+            outputs.append(done[0]["content"])
+            message = {"role": "assistant", "content": "침실을 잘 준비로 맞춰 달라고 했어요."}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        stack.root.requests.clear()
+        text, data = reply_of(await stack.chat("health", "수면 환경 설정해 줘"))
+        await stack.settle()
+        asked = list(stack.root.requests)
+        state = dict(stack.root.state)
+    finally:
+        await stack.close()
+    assert text.startswith("침실을 잘 준비로 맞춰 달라고 했어요.")
+    assert [r["action"]["device"] for r in asked] == [
+        "input_boolean.bedroom_light",
+        "input_boolean.bedroom_ac",
+        "input_number.bedroom_ac_temperature",
+        "input_boolean.bedroom_sleep_mode",
+    ]
+    assert len({r["request_id"] for r in asked}) == 1 and asked[0]["request_id"].startswith("chat-")
+    assert state["input_boolean.bedroom_sleep_mode"] == "on"
+    assert state["input_number.bedroom_ac_temperature"] == 26
+    assert data and [c["accepted"] for c in data["home"]] == [True] * 4
+    assert data["home"][2] == {
+        "device": "input_number.bedroom_ac_temperature",
+        "command": "SET",
+        "value": 26,
+        "accepted": True,
+        "reason_code": "OK",
+    }
+    labels = [s["label"] for s in data["trace"]]
+    assert "LG Home Agent에게 기기 4개 변경 요청" in labels and "기기 4/4개 처리" in labels
+    assert '"name": "침실 에어컨 온도"' in outputs[0]  # the LLM reads the results in plain words
+
+
+def test_a_change_outside_the_grants_or_the_values_is_refused_before_anything_is_sent() -> None:
+    from partners.assistant import home_change
+    from partners.config import Settings
+
+    class Fake:
+        settings = Settings.from_env("health", {})
+        conf = settings.config.agents["health"]
+
+    p = Fake()
+    assert home_change(p, {"device": "living_tv", "command": "TURN_ON"}).startswith("'living_tv'")
+    assert "18 to 28" in home_change(
+        p, {"device": "bedroom_ac_temperature", "command": "SET", "value": 40}
+    )
+    assert "steps of 0.5" in home_change(
+        p, {"device": "bedroom_ac_temperature", "command": "SET", "value": 26.3}
+    )
+    assert "SET one of" in home_change(
+        p, {"device": "living_music", "command": "SET", "value": "x"}
+    )
+    ok = home_change(p, {"device": "bedroom_ac_temperature", "command": "SET", "value": 25.5})
+    assert not isinstance(ok, str) and ok.value == 25.5

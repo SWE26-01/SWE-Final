@@ -125,6 +125,67 @@ def _raw_steps(parts: Any) -> list[Any]:
     return found
 
 
+def _raw_home(parts: Any) -> list[Any]:
+    """The `home` lists of the DataParts among `parts`: the device changes an agent asked LG Home
+    Agent for while answering (not checked yet)."""
+    found: list[Any] = []
+    for p in parts or []:
+        data = p.get("data") if isinstance(p, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("home"), list):
+            found += data["home"]
+    return found
+
+
+def task_home(task: dict[str, Any]) -> list[Any]:
+    status = task.get("status") if isinstance(task.get("status"), dict) else {}
+    found = _raw_home((status.get("message") or {}).get("parts"))
+    for a in task.get("artifacts") or []:
+        if isinstance(a, dict):
+            found += _raw_home(a.get("parts"))
+    return found
+
+
+HOME_MAX = 6
+_DEVICE = re.compile(r"^input_(boolean|select|number)\.[a-z0-9_]{1,64}$")
+_OPTION = re.compile(r"^[a-z0-9_.-]{1,32}$")
+_REASON = re.compile(r"^[A-Z][A-Z_]{0,39}$")
+
+
+def home_changes(raw: list[Any]) -> list[dict[str, Any]]:
+    """What an agent says it asked LG Home Agent to change, as the Hub passes it on: device ids,
+    commands, values (an option name or a number) and the results; nothing else, at most
+    HOME_MAX."""
+    out: list[dict[str, Any]] = []
+    for c in raw:
+        if len(out) == HOME_MAX:
+            break
+        if not isinstance(c, dict):
+            continue
+        device, command, value = c.get("device"), c.get("command"), c.get("value")
+        if not (isinstance(device, str) and _DEVICE.match(device)):
+            continue
+        if command not in ("TURN_ON", "TURN_OFF", "SET"):
+            continue
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if (
+            value is not None
+            and not number
+            and not (isinstance(value, str) and _OPTION.match(value))
+        ):
+            continue
+        code = c.get("reason_code")
+        out.append(
+            {
+                "device": device,
+                "command": command,
+                **({"value": value} if value is not None else {}),
+                "accepted": c.get("accepted") is True,
+                "reason_code": code if isinstance(code, str) and _REASON.match(code) else None,
+            }
+        )
+    return out
+
+
 def task_steps(task: dict[str, Any]) -> list[Any]:
     status = task.get("status") if isinstance(task.get("status"), dict) else {}
     found = _raw_steps((status.get("message") or {}).get("parts"))
@@ -210,9 +271,11 @@ class Chats:
         user: str,
         message: str,
         images: list[str] | None = None,
-    ) -> tuple[str, str | None, list[Any]]:
+        timeout: float = 180,
+    ) -> tuple[str, str | None, list[Any], list[dict[str, Any]]]:
         """(reply, A2A task state for external agents, the agent's own trace steps unchecked:
-        `agent_steps` filters them)."""
+        `agent_steps` filters them, the device changes it asked LG Home Agent for: `home_changes`
+        checked them). `timeout`: how long a runner may take (the home's or the Studio runtime)."""
         if row.origin == "external":
             return self._external(db, row, conn, user, message, images or [])
         runner = self.home_runner if row.origin == "platform" else self.runtime
@@ -228,7 +291,7 @@ class Chats:
             body["images"] = list(images)
         for again in (True, False):
             try:
-                return runner.chat(body), None, []
+                return runner.chat(body, timeout=timeout), None, [], []
             except httpx.TimeoutException as e:
                 raise problem(504, "AGENT_TIMEOUT", f"{row.id} did not answer in time") from e
             except httpx.HTTPStatusError as e:
@@ -256,7 +319,7 @@ class Chats:
         user: str,
         message: str,
         images: list[str],
-    ) -> tuple[str, str | None, list[Any]]:
+    ) -> tuple[str, str | None, list[Any], list[dict[str, Any]]]:
         url = row.a2a_url or a2a_endpoint(row.card)
         if not url:
             raise problem(
@@ -281,7 +344,7 @@ class Chats:
             ctx = ChatContextRow(connection_id=conn.id, user_id=user)
             db.add(ctx)
         try:
-            reply, state, context_id, task_id, steps = self._send(
+            reply, state, context_id, task_id, steps, home = self._send(
                 row.id, url, message, headers, params, ctx, images
             )
         except RpcError as e:
@@ -289,7 +352,7 @@ class Chats:
                 raise problem(502, "AGENT_ERROR", f"{row.id} answered A2A error {e.code}") from e
             ctx.context_id = ctx.task_id = None  # its context is gone (a restart?): start afresh
             try:
-                reply, state, context_id, task_id, steps = self._send(
+                reply, state, context_id, task_id, steps, home = self._send(
                     row.id, url, message, headers, params, ctx, images
                 )
             except RpcError as again:
@@ -300,7 +363,7 @@ class Chats:
         ctx.task_id = task_id
         ctx.updated_at = now()
         db.commit()
-        return reply[:REPLY_MAX], state, steps
+        return reply[:REPLY_MAX], state, steps, home_changes(home)
 
     def _google(self, conn: ConnectionRow, values: dict[str, Any]) -> str:
         login = next(
@@ -322,8 +385,9 @@ class Chats:
         params: dict[str, str],
         ctx: ChatContextRow,
         images: list[str] | None = None,
-    ) -> tuple[str, str | None, str | None, str | None, list[Any]]:
-        """(reply, state, contextId, taskId to continue next time, the agent's trace steps)."""
+    ) -> tuple[str, str | None, str | None, str | None, list[Any], list[Any]]:
+        """(reply, state, contextId, taskId to continue next time, the agent's trace steps, the
+        device changes it asked LG Home Agent for)."""
         deadline = self.clock() + self.budget
         message: dict[str, Any] = {
             "messageId": uuid.uuid4().hex,
@@ -340,7 +404,8 @@ class Chats:
         if isinstance(result.get("message"), dict):
             answer = result["message"]
             reply = "\n".join(_texts(answer.get("parts"))) or NO_REPLY
-            return reply, None, answer.get("contextId"), None, _raw_steps(answer.get("parts"))
+            parts = answer.get("parts")
+            return reply, None, answer.get("contextId"), None, _raw_steps(parts), _raw_home(parts)
         task = result.get("task")
         if not isinstance(task, dict):
             raise problem(
@@ -363,6 +428,7 @@ class Chats:
             task.get("contextId"),
             task.get("id") if state in ASKING else None,
             task_steps(task),
+            task_home(task),
         )
 
     def _rpc(

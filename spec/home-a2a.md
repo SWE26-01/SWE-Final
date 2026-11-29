@@ -133,8 +133,13 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
   나오면 받아들인다. 이때 사람의 화면에는 토큰이 나타나지 않는다(그 밖의 외부 에이전트는 지금처럼 토큰을 한 번만 보여 준다).
 - `hub_key`는 `HMAC-SHA256(HUB_SECRET, connection_id)`다. Hub가 사람 대신 그 에이전트를 부를 때(`user.decision`, `records.*`,
   사람의 대화 = TextPart 하나의 `SendMessage`, 사람마다 같은 `contextId`) 이 값을 Bearer로 보내고,
-  에이전트는 받은 값과 비교한다. 대화의 답은 TextPart와 결과 DataPart이고, DataPart에 `trace`
-  (`[{"from", "to", "kind", "label"}]`, 에이전트 id와 한국어 라벨만, 값 없음)를 담으면 Hub가 LG Home Agent 대화에 그 과정을 보여 준다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
+  에이전트는 받은 값과 비교한다. 사람이 사진을 붙이면 TextPart 뒤에 파일 Part(`raw` 바이트와 `mediaType`, 최대 3개)가
+  따라오고, 에이전트는 그 사진을 답을 만드는 데만 쓴다(저장·기록·전달 금지). 대화의 답은 TextPart와 결과 DataPart이고,
+  DataPart에 `trace` (`[{"from", "to", "kind", "label"}]`, 에이전트 id와 한국어 라벨만, 값 없음)를 담으면 Hub가 LG Home
+  Agent 대화에 그 과정을 보여 준다. 답하는 동안 LG Home Agent에게 `device.control`을 보냈다면 같은 DataPart의 `home`
+  (`[{"device", "command", "value", "accepted", "reason_code"}]`, 기기 id와 값과 결과만)에 담는다. Hub는 그 답을 사람에게
+  보여 주고, 대화의 마지막은 LG Home Agent가 맡는다: Hub가 사람의 말, 답한 에이전트, `home`만 LG Home Agent에게 넘기고
+  (에이전트의 답 내용은 사람의 기록이 있어 넘기지 않는다) LG Home Agent가 집에서 바뀐 것을 확인해 마지막으로 답한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
 - Hub가 발급한 토큰은 에이전트 호출자로 인정된다: `POST /tokens/verify`, `GET /runtime/peers`, `GET /runtime/acl/<자기 id>`,
   `POST /inbox`, Collector `POST /events`.
 

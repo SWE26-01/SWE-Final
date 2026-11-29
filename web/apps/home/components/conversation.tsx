@@ -32,6 +32,8 @@ type Line = {
   routed?: boolean
   connected?: ChatReply["connected"]
   trace?: TraceStep[]
+  /** the agent LG Home Agent asked: its answer, shown before LG Home Agent's closing words (`text`) */
+  consulted?: { id: string; name: string; text: string }
 }
 type Entry = { key: string; ts: number; line?: Line; item?: InboxItem }
 
@@ -105,11 +107,30 @@ function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; 
 function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[]; onOpenAgent: (id: string) => void }) {
   const id = line.agent || "root"
   const name = nameFor(id, line.agentName, agents)
+  const asked = line.consulted
+  return (
+    <>
+      {asked && (
+        // The agent LG Home Agent asked answers first; LG Home Agent closes the turn below.
+        <li className="grid grid-cols-[32px_1fr] gap-x-3">
+          <Tile id={asked.id} />
+          <div className="grid min-w-0 gap-1.5">
+            <Speaker id={asked.id} name={nameFor(asked.id, asked.name, agents)} ts={line.ts} via />
+            <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={asked.text} /></div>
+          </div>
+        </li>
+      )}
+      <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={!asked && Boolean(line.routed && id !== "root")} />
+    </>
+  )
+}
+
+function AgentReply({ id, name, line, agents, onOpenAgent, via }: { id: string; name: string; line: Line; agents: Agent[]; onOpenAgent: (id: string) => void; via: boolean }) {
   return (
     <li className="grid grid-cols-[32px_1fr] gap-x-3">
       <Tile id={id} />
       <div className="grid min-w-0 gap-1.5">
-        <Speaker id={id} name={name} ts={line.ts} via={Boolean(line.routed && id !== "root")} />
+        <Speaker id={id} name={name} ts={line.ts} via={via} />
         <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={line.text} /></div>
         {line.trace && line.trace.length > 0 && <Trace steps={line.trace} agents={agents} />}
         {line.connected?.map((c) => (
@@ -286,6 +307,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
           text: r.reply || "답이 비어 있어요. 다시 보내 주세요",
           agent: r.agent_id ?? "root",
           agentName: r.agent_name ?? null,
+          ...(r.consulted ? { consulted: { id: r.consulted.agent_id, name: r.consulted.agent_name, text: r.consulted.reply } } : {}),
           routed: r.routed ?? false,
           connected: r.connected ?? [],
           trace: r.trace ?? [],

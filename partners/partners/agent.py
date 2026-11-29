@@ -361,8 +361,11 @@ class Partner:
         chat.py's rules do (from the words only)."""
         answered = await self.assistant.answer(text, photos or [])
         if answered is not None:
-            reply, trace = answered
-            return result(True, "OK", "chat", trace=trace), reply
+            reply, trace, home = answered
+            # The device changes it asked LG Home Agent for (ids, values, results; no record):
+            # the Hub tells LG Home Agent when it closes the conversation.
+            extra = {"home": home} if home else {}
+            return result(True, "OK", "chat", trace=trace, **extra), reply
         intent = chat.understand(self.id, text, self.now_at, self.book.foods)
         label = chat.KINDS[self.id].get(intent.kind or "")
         if intent.action == "read" and label is not None:
