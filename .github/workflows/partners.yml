@@ -1,0 +1,24 @@
+name: partners
+on:
+  pull_request:
+    paths: ["partners/**", ".github/workflows/partners.yml"]
+  push:
+    branches: [main]
+    paths: ["partners/**", ".github/workflows/partners.yml"]
+defaults:
+  run:
+    working-directory: partners
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PARTNER_LLM: "off"  # the tests stub the LLM; never call OpenRouter from CI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
