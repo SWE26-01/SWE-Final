@@ -398,7 +398,9 @@ def test_connecting_a_studio_agent_starts_it_and_disconnecting_stops_it():
         conn = hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER)
         token = conn.json()["token"]
         assert conn.json()["launch"] == "started"
-        assert launcher.calls == [("POST", "/launch", {"id": BEDROOM_AGENT, "token": token})]
+        launched = {"id": BEDROOM_AGENT, "token": token, "settings": {}}
+        launched["connection_id"] = conn.json()["id"]  # the runner asks Google tokens with it
+        assert launcher.calls == [("POST", "/launch", launched)]
         off = hub.delete(f"/connections/{conn.json()['id']}", headers=USER)
         assert off.json()["launch"] == "stopped"
         assert launcher.calls[-1] == ("DELETE", f"/launch/{BEDROOM_AGENT}", None)
@@ -407,8 +409,8 @@ def test_connecting_a_studio_agent_starts_it_and_disconnecting_stops_it():
         again = hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER)
         assert again.status_code == 201 and again.json()["launch"] == "failed: ConnectError"
         launcher.down = False
-        hub.delete(f"/agents/{BEDROOM_AGENT}", headers=USER)
-        assert launcher.calls[-1] == ("DELETE", f"/launch/{BEDROOM_AGENT}", None)
+        hub.delete(f"/agents/{BEDROOM_AGENT}", headers=USER)  # stops it and removes its card
+        assert launcher.calls[-1] == ("DELETE", f"/deploy/{BEDROOM_AGENT}", None)
 
 
 class ChatLauncher(FakeLauncher):
@@ -436,7 +438,7 @@ def test_chat_goes_to_a_connected_agent_through_the_launcher():
         connected = hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER)
         assert connected.status_code == 201
         r = hub.post(f"/agents/{BEDROOM_AGENT}/chat", json={"message": "안녕"}, headers=USER)
-        assert r.status_code == 200 and r.json() == {"reply": "안녕하세요"}
+        assert r.status_code == 200 and r.json() == {"reply": "안녕하세요", "state": None}
         _, path, body = launcher.calls[-1]
         assert path == "/chat"
         assert body == {

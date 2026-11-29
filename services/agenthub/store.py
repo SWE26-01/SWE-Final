@@ -8,7 +8,18 @@ import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, false, select
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    delete,
+    false,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -22,7 +33,7 @@ def token_hash(token: str) -> str:
 
 
 class Base(DeclarativeBase):
-    type_annotation_map = {dict[str, Any]: JSON, list[str]: JSON}
+    type_annotation_map = {dict[str, Any]: JSON, list[str]: JSON, list[dict[str, Any]]: JSON}
 
 
 class AgentRow(Base):
@@ -52,6 +63,32 @@ class AgentRow(Base):
     shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # What the person who connects it fills in (agenthub/settings.py): from Studio, or from the
+    # external agent's card (securitySchemes). None: nothing.
+    settings_schema: Mapped[list[dict[str, Any]] | None] = mapped_column(default=None)
+    # Where the agent answers, when that is not `url` + the standard paths (external agents: the
+    # card's address and the JSON-RPC interface it advertises, e.g. POST <host>/a2a).
+    card_url: Mapped[str | None] = mapped_column(String(300), default=None)
+    a2a_url: Mapped[str | None] = mapped_column(String(300), default=None)
+
+
+def renew_agent(db: Session, row: AgentRow, fields: dict[str, Any]) -> None:
+    """Give a removed agent's id to a new registration in place: every column takes the new value
+    or its default. Its old (revoked) connections keep pointing at a valid row (PostgreSQL checks
+    that foreign key; deleting the row would break it). Old stars were not for the new agent."""
+    for column in AgentRow.__table__.columns:
+        if column.key == "id":
+            continue
+        if column.key in fields:
+            value = fields[column.key]
+        elif column.default is None:
+            value = None
+        elif column.default.is_callable:
+            value = column.default.arg(None)  # type: ignore[attr-defined]
+        else:
+            value = column.default.arg  # type: ignore[attr-defined]
+        setattr(row, column.key, value)
+    db.execute(delete(StarRow).where(StarRow.agent_id == row.id))
 
 
 class UserRow(Base):
@@ -97,6 +134,8 @@ class ConnectionRow(Base):
     created_by: Mapped[str] = mapped_column(String(64))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_by: Mapped[str | None] = mapped_column(String(64))
+    # The person's settings for this install, sealed (agenthub/settings.py): never a plain value.
+    settings_blob: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class AuditRow(Base):
