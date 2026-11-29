@@ -34,6 +34,7 @@
             "HUB_AGENTS_HOST": "home.swe.internal",
             "HUB_COLLECTOR_URL": "http://127.0.0.1:8200",
             "HUB_LAUNCHER_URL": "http://runtime.swe.internal:18700",
+            "HUB_STUDIO_URL": "http://127.0.0.1:8500",
             "HUB_HOME_RUNNER_URL": "http://home.swe.internal:18700",
             "HUB_PARTNER_HOSTS": "partners.swe.internal",
             "HUB_DISCOVER_HOSTS": "partners.swe.internal,ecosystem.swe.internal,runtime.swe.internal"
@@ -49,7 +50,8 @@
           "environment": {
             "POSTGRES_HOST": "${DB_HOST}",
             "STUDIO_HUB_URL": "http://127.0.0.1:8400",
-            "STUDIO_GENERATED_DIR": "/tmp/generated"
+            "STUDIO_GENERATED_DIR": "/tmp/generated",
+            "RUNTIME_PUBLIC_BASE_URL": "${CLOUD_URL}"
           },
           "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8500/health', timeout=4)\""
         },
