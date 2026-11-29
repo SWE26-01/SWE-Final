@@ -4,7 +4,7 @@
 // checks the capability lock -> the person reads the summary and approves -> registered in the Hub
 // with its own public link and Agent Card, private to them until they share it, installed with one
 // click. /studio?draft=<id> shows a draft; /studio?prompt=... fills the box.
-import { ArrowRight, Check, Copy, FileLock2, Loader2, Plus, Share2, Wand2 } from "lucide-react"
+import { ArrowRight, Check, Copy, FileLock2, KeyRound, Loader2, Plus, Share2, Wand2 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -44,6 +44,10 @@ type Draft = {
   /** where the registered agent answers, when Studio says so (else from the Hub's agent url) */
   card_url?: string | null
   a2a_url?: string | null
+  /** clarify: the choices Studio offers */
+  options?: string[] | null
+  /** what the agent needs before it can work, e.g. a Google login with a read-only scope */
+  needs?: { kind: string; provider: string; service: string; scopes?: string[]; why: string }[]
 }
 
 const STATUS: Record<string, [string, "default" | "secondary" | "destructive" | "outline"]> = {
@@ -179,6 +183,13 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
           <Alert>
             <AlertTitle>{draft.question}</AlertTitle>
             <AlertDescription>
+              {draft.options && draft.options.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {draft.options.map((o) => (
+                    <Button key={o} variant="outline" size="sm" disabled={busy} onClick={() => void act(`studio/drafts/${draft.id}/answer`, { answer: o })}>{o}</Button>
+                  ))}
+                </div>
+              )}
               <form className="mt-2 flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); void act(`studio/drafts/${draft.id}/answer`, { answer }) }}>
                 <Input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="예: 침실" maxLength={200} required />
                 <Button type="submit" disabled={busy || !answer.trim()}>{busy ? "다시 만드는 중…" : "답하기"}</Button>
@@ -196,6 +207,14 @@ function DraftView({ draft, onDraft, onNew }: { draft: Draft; onDraft: (d: Draft
             </AlertDescription>
           </Alert>
         )}
+
+        {(draft.status === "ready" || draft.status === "registered") && draft.needs?.map((n) => (
+          <Alert key={n.service}>
+            <KeyRound />
+            <AlertTitle>{n.service} 로그인이 필요해요</AlertTitle>
+            <AlertDescription>{n.why}. 로그인은 우리 집에 추가할 때 하고, 읽기 전용 권한만 받아요.</AlertDescription>
+          </Alert>
+        ))}
 
         {(draft.status === "ready" || draft.status === "registered") && (
           <>
