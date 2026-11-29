@@ -199,7 +199,8 @@ class Google:
             "scope": " ".join([*BASE_SCOPES, *scopes]),
             "access_type": "offline",
             "prompt": "consent",
-            "include_granted_scopes": "true",
+            # No include_granted_scopes: one client serves every agent, and a login must carry only
+            # this agent's scopes, not what the person granted another agent before.
             "state": f"{body}.{self._mac(body)}",
         }
         return f"{AUTH_URL}?{urlencode(query)}"
