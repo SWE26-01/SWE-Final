@@ -30,6 +30,7 @@ from a2a.helpers.proto_helpers import new_text_part
 from a2a.types.a2a_pb2 import Message, Role, Task, TaskState, TaskStatus
 
 from . import chat, rules
+from .assistant import Assistant
 from .client import A2AClient, event_fields
 from .codec import data_part
 from .config import Action, Settings
@@ -123,6 +124,7 @@ class Partner:
         self.proposals: dict[str, Proposal] = {}
         self.day1 = settings.config.scenario_date
         self.book = RecordBook(self.id, settings.data_dir, settings.records_dir)
+        self.assistant = Assistant(self)  # the person's chat, answered by the LLM with tools
         self.start = min(sim_time(s.at, s.day) for s in self.scenes.values())
         self.run: str | None = None
         self.now = self.start
@@ -349,7 +351,12 @@ class Partner:
             return result(False, "BAD_REQUEST", str(e))
 
     async def chat(self, text: str) -> tuple[dict[str, Any], str]:
-        """The person's words (TextPart through the Hub): show or add records, or say what we do."""
+        """The person's words (TextPart through the Hub). The LLM answers with its tools (its own
+        records, the other agents' conclusions over A2A); without it, chat.py's rules do."""
+        answered = await self.assistant.answer(text)
+        if answered is not None:
+            reply, trace = answered
+            return result(True, "OK", "chat", trace=trace), reply
         intent = chat.understand(self.id, text, self.now_at, self.book.foods)
         label = chat.KINDS[self.id].get(intent.kind or "")
         if intent.action == "read" and label is not None:

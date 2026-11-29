@@ -11,13 +11,16 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
   startup and on `/sim/reset`, so the repo files never change). `records.py` reads and writes them,
   `rules.py` turns them into labels, `chat.py` answers the person's Korean chat from them. Only the
   person sees or adds raw records: `records.read`/`records.write` or a TextPart from the Hub with
-  this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. Nothing may send them to
-  another agent, the Hub inbox, the Collector or an LLM prompt, or log them. Shared fields are
+  this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. The person's chat is answered
+  by an LLM with tools (`assistant.py`, since 2026-11-29 at the user's request): their own records
+  may go into that one LLM call answering that same person, nothing else. Nothing may send them to
+  another agent, the Hub inbox, the Collector, a scene's LLM sentence (`llm.py`), or log them. Shared fields are
   conclusion labels or small integers from `config.yaml`. `tests/test_privacy.py` and
   `tests/test_records.py` must keep passing.
 - Partner-side device ids live only in `config.yaml`; agents ask the LG Home Agent (`root`) with one
   `device.control` per device, all of a step with the same `request_id` (`<run>-<HHMM>[/<step>]`).
-- Decisions are deterministic rules. Text shown to people comes from `messages.py` templates, which
+- The evening scenario's decisions are deterministic rules (the same demo every time); the
+  person's chat is the LLM's (`assistant.py`), with chat.py's rules only when it is off or fails. Text shown to people comes from `messages.py` templates, which
   take only labels; `llm.py` may reword them (Haiku via OpenRouter) and must keep the guard, the
   cache, the 4 s timeout and the fallback. Never log a chat text; never put a value in a log line.
 - Authentication stays at the HTTP layer (`server.BearerAuth`), before the SDK, so GetTask and

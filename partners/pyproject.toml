@@ -33,3 +33,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# The LLM's Korean instructions and tool descriptions read best as whole lines.
+"partners/assistant.py" = ["E501"]

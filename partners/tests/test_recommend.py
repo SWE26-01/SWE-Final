@@ -262,7 +262,9 @@ async def test_card_offers_the_advice_skill(stack: Stack) -> None:
     assert "뭘 먹으면 될까" in diet["examples"] and diet["name"] == "메뉴 추천"
 
 
-async def test_advice_never_reaches_the_llm_or_a_log(caplog: pytest.LogCaptureFixture) -> None:
+async def test_when_the_llm_fails_the_rules_answer_and_no_text_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     caplog.set_level(logging.DEBUG)
     asked: list[str] = []
 
@@ -284,7 +286,8 @@ async def test_advice_never_reaches_the_llm_or_a_log(caplog: pytest.LogCaptureFi
         await stack.settle()
     finally:
         await stack.close()
-    assert asked == []  # deterministic, from records: never worded by the LLM
+    assert HUNGRY in asked  # the LLM was asked first (assistant.py) and failed: the rules answered
+    assert "내일 아침" in texts[0] and "걷기 20분" in texts[1] and texts[2].endswith(DISCLAIMER)
     lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
     for text in texts:
         for piece in [p for p in text.splitlines() if len(p) > 6]:
@@ -341,3 +344,73 @@ async def test_may_i_eat_asks_the_health_agent_through_the_hub(stack: Stack) -> 
     assert no_values(data["trace"])
     text, data = reply_of(await stack.chat("diet", "오늘 나 뭐먹었어"))
     assert data and data["kind"] == "meals" and text.startswith("오늘 식사 기록이에요")
+
+
+async def test_the_llm_answers_with_its_tools(caplog: pytest.LogCaptureFixture) -> None:
+    """With the LLM on, it reads the records and asks the health agent over A2A itself; the trace
+    shows those steps, the person's records go only into this agent's own LLM call."""
+    caplog.set_level(logging.DEBUG)
+    requests: list[dict[str, Any]] = []
+    final = (
+        "오늘은 탄수화물이 많았어요. 닭가슴살 샐러드를 권해요. "
+        "건강 에이전트에게 혈당 추세를 A2A로 물어보고 정리했어요."
+    )
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):  # a scene's sentence (llm.py): the fixed sentence is fine
+            return httpx.Response(500)
+        requests.append(body)
+        done = [m for m in body["messages"] if m["role"] == "tool"]
+        if not done:
+            calls = [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "ask_agent",
+                        "arguments": json.dumps({"agent": "health", "field": "glucose_trend"}),
+                    },
+                },
+                {
+                    "id": "c2",
+                    "type": "function",
+                    "function": {
+                        "name": "read_records",
+                        "arguments": json.dumps({"kind": "meals", "since": "2026-11-30"}),
+                    },
+                },
+            ]
+            message = {"role": "assistant", "content": None, "tool_calls": calls}
+        else:
+            message = {"role": "assistant", "content": final}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        text, data = reply_of(await stack.chat("diet", "배고프다 엽기떡볶이 먹어도 될까?"))
+        health_text, _ = reply_of(await stack.chat("health", "요즘 어때"))
+        await stack.settle()
+    finally:
+        await stack.close()
+    assert text == final
+    assert data and data["message"] == "chat"
+    steps = [(s["from"], s["to"], s["kind"]) for s in data["trace"]]
+    assert steps[:3] == [
+        ("diet", "health", "a2a"),
+        ("health", "diet", "a2a"),
+        ("diet", "diet", "records"),
+    ]
+    assert steps[-1] == ("diet", "diet", "llm") and no_values(data["trace"])
+    # The system prompt names the clock and the peers; the tool results carry the records.
+    first, second = requests[0], requests[1]
+    assert (
+        "2026-11-30" in first["messages"][0]["content"]
+        and "glucose_trend" in first["messages"][0]["content"]
+    )
+    tool_out = [m["content"] for m in second["messages"] if m["role"] == "tool"]
+    assert any("rising_fast" in out for out in tool_out) and any("라면" in out for out in tool_out)
+    assert health_text.endswith(DISCLAIMER)  # health always ends with it, whatever the LLM says
+    lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
+    assert not any(final[:20] in line or "엽기떡볶이" in line for line in lines)

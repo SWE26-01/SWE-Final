@@ -378,10 +378,31 @@ FIELD_NAMES = {
     "glucose_trend": "혈당 추세",
     "body_state": "몸 상태",
     "minutes_since_meal": "식사 후 지난 시간",
+    "heart_rate_zone": "심박 구간",
+    "meal_balance": "식사 균형",
+    "session_state": "운동 진행",
+    "stress": "스트레스",
 }
 LABEL_NAMES = {
     "glucose_trend": TRENDS,
     "body_state": {"ok": "괜찮음", "caution": "무리하지 않기", "rest": "쉬기"},
+    "heart_rate_zone": {
+        "below": "목표보다 낮음",
+        "in_target": "목표 범위",
+        "above_target": "목표보다 높음",
+    },
+    "meal_balance": {
+        "carb_heavy": "탄수화물 위주",
+        "balanced": "균형",
+        "protein_rich": "단백질 위주",
+    },
+    "session_state": {
+        "idle": "쉬는 중",
+        "walking": "걷는 중",
+        "stretching": "스트레칭 중",
+        "done": "마침",
+    },
+    "stress": STRESS,
 }
 
 
