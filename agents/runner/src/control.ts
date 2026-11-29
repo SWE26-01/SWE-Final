@@ -58,6 +58,8 @@ export type RunnerOptions = {
   calendarUrl?: string; // Google Calendar API (tests point it elsewhere)
   gmailUrl?: string; // Gmail API (tests point it elsewhere)
   chat: Chat;
+  // SCHEDULED_CHECKS=on: watchers run their scheduled checks (an LLM call each). Off (the default): none runs.
+  scheduledChecks?: boolean;
   controlPort?: number; // no agent may take this port
   logger?: Logger;
   agentLogger?: (id: string) => Logger;
@@ -118,7 +120,7 @@ export function createRunner(o: RunnerOptions) {
       mode, rootUrl: o.rootUrl, collectorUrl: o.collectorUrl ?? "", publicUrl: o.publicUrl, model: modelId(undefined, o.env),
       logger: agentLogger(id), hubUrl: o.hubUrl, calendarUrl: o.calendarUrl, gmailUrl: o.gmailUrl, connectionOf: async (t) => hub?.connection(t),
       // A watcher's scheduled check: one turn without a session (each check starts fresh, with its note).
-      runCheck: async (agent, prompt) => (await o.chat.turn(agent, { messages: [{ role: "user", content: prompt }] }))[0],
+      runCheck: o.scheduledChecks ? async (agent, prompt) => (await o.chat.turn(agent, { messages: [{ role: "user", content: prompt }] }))[0] : undefined,
     });
     agents.set(id, { kind: "light", light });
     if (wasActive && existsSync(tokenFile(id))) light.activate(readToken(id), { settings: loadSettings(settingsFile(id)) });
@@ -279,6 +281,7 @@ export function createRunner(o: RunnerOptions) {
     const e = agents.get(id);
     if (e?.kind !== "light" || !(e.light.spec.routine || e.light.spec.watch)) throw new HttpError(404, "no routine or schedule");
     if (!e.light.active) throw new HttpError(409, "connect it first");
+    if (!e.light.spec.routine && !o.scheduledChecks) throw new HttpError(409, "scheduled checks are off (SCHEDULED_CHECKS)");
     return e.light.spec.routine ? e.light.run() : e.light.check();
   }
 

@@ -78,7 +78,7 @@ def built(slots: Slots, *sources: str) -> tuple[dict, dict, list[str]]:
     """The agent from slots whose data sources the LLM picked (`sources`)."""
     if sources:
         slots = slots.model_copy(update={"sources": list(sources)})
-    spec, errors = compile_spec(slots, CONFIG, "ab12")
+    spec, errors = compile_spec(slots, CONFIG, "ab12", schedules=True)
     assert errors == [] and spec is not None
     agent, files = render(spec, "d1")
     asked = [p.removeprefix("request:") for p in spec.permissions if p.startswith("request:")]
@@ -379,7 +379,9 @@ def test_a_schedule_is_never_more_often_than_ten_minutes():
 
 
 def test_web_search_needs_nothing_and_the_summary_names_the_schedule():
-    spec, _ = compile_spec(SHOPPER.model_copy(update={"sources": ["web.search"]}), CONFIG, "ab12")
+    spec, _ = compile_spec(
+        SHOPPER.model_copy(update={"sources": ["web.search"]}), CONFIG, "ab12", schedules=True
+    )
     assert spec is not None
     assert needs_of(spec.model_dump()) == []  # no login, no key
     lines = summarize(spec)
@@ -417,3 +419,18 @@ def test_the_offline_filler_makes_a_price_watcher():
     slots = filler.fill("쿠팡 식료품 최저가를 10분마다 확인하고 좋은 상품이 나오면 추천해 줘", [])
     assert slots.outcome == "draft" and slots.sources == ["web.search"]
     assert slots.every == 10
+
+
+def test_with_scheduled_checks_off_a_schedule_is_not_built_and_the_summary_says_so():
+    """SCHEDULED_CHECKS is off by default (each check is an LLM call): the agent answers when
+    asked, without notify_user and save_note, and says its schedule is off."""
+    spec, errors = compile_spec(
+        SHOPPER.model_copy(update={"sources": ["web.search"]}), CONFIG, "ab12"
+    )
+    assert errors == [] and spec is not None
+    assert spec.watch is None and spec.watch_off == {"every_minutes": 10}
+    assert spec.tools == [WEB_SEARCH_TOOL]
+    assert any("스스로 확인하는 기능은 지금 꺼져 있어요" in line for line in summarize(spec))
+    agent, files = render(spec, "d1")
+    assert "watch" not in agent
+    assert check_agent(agent, "assistant-ab12", [], files["AGENTS.md"]) == []

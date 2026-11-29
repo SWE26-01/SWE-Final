@@ -46,6 +46,7 @@ const runner = createRunner({
   calendarUrl: trim(env.GOOGLE_CALENDAR_URL) || undefined,
   gmailUrl: trim(env.GMAIL_API_URL) || undefined,
   controlPort: PORT,
+  scheduledChecks: trim(env.SCHEDULED_CHECKS).toLowerCase() === "on", // an LLM call per check: off unless asked
   chat: createChat({
     apiKey: env.OPENROUTER_API_KEY ?? "",
     llmUrl: trim(env.LLM_BASE_URL) || "https://openrouter.ai/api/v1",
@@ -61,6 +62,7 @@ if (MODE === "home")
   }
 await runner.listen(PORT, HOST);
 say.info(`${MODE} mode, control API on ${HOST}:${PORT}; agents: ${runner.running().join(", ") || "none"}`);
+say.info(`scheduled checks ${trim(env.SCHEDULED_CHECKS).toLowerCase() === "on" ? "on" : "off (SCHEDULED_CHECKS=on runs them)"}`);
 if (!env.RUNTIME_TOKEN) say.warn("RUNTIME_TOKEN is not set: every control call is refused");
 if (!env.OPENROUTER_API_KEY) say.warn("OPENROUTER_API_KEY is not set: A2A works, chats answer 503");
 void runner.recover(); // the Studio agents deployed or connected before a restart

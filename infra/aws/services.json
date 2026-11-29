@@ -300,7 +300,8 @@
           "secret_map_optional": {
             "AGENT_MODEL": "AGENT_MODEL",
             "GOOGLE_OAUTH_CLIENT_ID": "GOOGLE_OAUTH_CLIENT_ID",
-            "GOOGLE_OAUTH_CLIENT_SECRET": "GOOGLE_OAUTH_CLIENT_SECRET"
+            "GOOGLE_OAUTH_CLIENT_SECRET": "GOOGLE_OAUTH_CLIENT_SECRET",
+            "SCHEDULED_CHECKS": "SCHEDULED_CHECKS"
           },
           "health": "node -e \"fetch('http://127.0.0.1:18700/health').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\""
         }

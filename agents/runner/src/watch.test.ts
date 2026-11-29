@@ -14,6 +14,15 @@ import { NOTE_TOOL, NOTIFY_TOOL, checkWatch, due, hubPost } from "./watch.ts";
 const TOKEN = "hub-token-shopper-0000000001";
 const quiet = { info() {}, warn() {}, error() {} } as any;
 
+/** Wait until `ok()` (the checks run on timers and call a fake Hub over HTTP), at most `ms`. */
+async function until(ok: () => boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 let hub: Awaited<ReturnType<typeof fakeService>>;
 before(async () => {
   hub = await fakeService(({ method, path, auth, body }) => {
@@ -58,7 +67,7 @@ describe("a watcher", () => {
     assert.deepEqual(light.chatAgent("user").serverTools?.map((t) => t.type), ["openrouter:web_search"]);
     assert.deepEqual(light.chatAgent("agent").serverTools, []);
     light.activate(TOKEN);
-    await new Promise((r) => setTimeout(r, 60));
+    await until(() => light.chatAgent("user").extra!() !== ""); // the first check ran and kept its note
     assert.equal(turns.length, 1); // the first check right away, then every 10 minutes
     assert.match(turns[0].prompt, /^\[정기 확인\]/);
     assert.deepEqual(turns[0].agent.tools.map((t) => t.name), [NOTIFY_TOOL, NOTE_TOOL]);
@@ -66,8 +75,7 @@ describe("a watcher", () => {
     assert.deepEqual(hub.calls.find((c) => c.path === "/inbox")?.body, { text: "계란 30구 최저가가 8,900원(쿠팡)이에요" });
     assert.match(light.chatAgent("user").extra!(), /지난 확인 메모[\s\S]*계란 30구 8900 쿠팡/);
     now = new Date(now.getTime() + 10 * 60_000);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(turns.length, 2);
+    await until(() => turns.length === 2);
     light.deactivate();
     assert.equal(light.chatAgent("user").extra!(), ""); // the note goes with the connection
   });

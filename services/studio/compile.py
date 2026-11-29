@@ -64,6 +64,9 @@ class AgentSpec(BaseModel):
     sources: list[str] = []  # an assistant's sources without a Google login (web search, pages)
     # an assistant that checks by itself: {"every_minutes": N} or {"at": "HH:MM"} (Asia/Seoul)
     watch: dict | None = None
+    # the schedule the request asked for while scheduled checks are off (SCHEDULED_CHECKS): it
+    # only answers when asked, and its summary says so
+    watch_off: dict | None = None
 
 
 def data_sources(slots: Slots) -> list[Source]:
@@ -189,7 +192,9 @@ def compile_routine(
     ), []
 
 
-def compile_assistant(slots: Slots, suffix: str) -> tuple[AgentSpec | None, list[str]]:
+def compile_assistant(
+    slots: Slots, suffix: str, schedules: bool = False
+) -> tuple[AgentSpec | None, list[str]]:
     errors: list[str] = []
     if not slots.display_name:
         errors.append("display_name: give the agent a short name")
@@ -206,10 +211,12 @@ def compile_assistant(slots: Slots, suffix: str) -> tuple[AgentSpec | None, list
     google = [s for s in sources if s.provider == "google"]
     settings = [google_setting(google)] if google else []
     settings += [dict(TEXT_SETTINGS[s]) for s in dict.fromkeys(slots.settings)]
-    # Its own schedule: every N minutes, else a daily time (the LLM sets one of them).
-    watch = (
+    # Its own schedule: every N minutes, else a daily time (the LLM sets one of them). Scheduled
+    # checks cost an LLM call each time: they run only when the platform turned them on.
+    asked = (
         {"every_minutes": slots.every} if slots.every else {"at": slots.at} if slots.at else None
     )
+    watch = asked if schedules else None
     template = TEMPLATES[ASSISTANT]
     return AgentSpec(
         agent_id=f"assistant-{suffix}",
@@ -222,15 +229,17 @@ def compile_assistant(slots: Slots, suffix: str) -> tuple[AgentSpec | None, list
         tools=source_tools(sources, watch),
         sources=[s.id for s in sources if s.provider != "google"],
         watch=watch,
+        watch_off=None if schedules else asked,
     ), []
 
 
 def compile_spec(
-    slots: Slots, config: HomeConfig, suffix: str
+    slots: Slots, config: HomeConfig, suffix: str, schedules: bool = False
 ) -> tuple[AgentSpec | None, list[str]]:
-    """The spec, or the problems to send back to the LLM (and to show the user)."""
+    """The spec, or the problems to send back to the LLM (and to show the user). `schedules`:
+    an assistant may check by itself on a schedule (SCHEDULED_CHECKS=on)."""
     if slots.template == ASSISTANT:
-        return compile_assistant(slots, suffix)
+        return compile_assistant(slots, suffix, schedules)
     if slots.template == ROUTINE:
         return compile_routine(slots, config, suffix)
     return None, [f"template: choose one of {', '.join(TEMPLATES)}"]
@@ -259,6 +268,11 @@ def summarize(spec: AgentSpec) -> list[str]:
         lines.append(
             f"{watch_words(spec.watch)} 스스로 확인하고, 알려 줄 만한 게 있으면 스마트홈 앱 "
             "채팅으로 알려 줘요. 지난번에 본 것은 메모로 남겨 다음 확인 때 비교해요"
+        )
+    elif spec.watch_off:
+        lines.append(
+            f"{watch_words(spec.watch_off)} 스스로 확인하는 기능은 지금 꺼져 있어요. 물어볼 때 "
+            "찾아서 알려 줘요"
         )
     if google:
         lines.append(f"추가할 때 Google 계정으로 로그인해요 ({rights(google)} 권한)")

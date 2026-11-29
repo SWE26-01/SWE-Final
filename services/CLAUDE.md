@@ -63,7 +63,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   decides its data sources, only as ids from the fixed list (`templates.SOURCES`: `calendar.read`,
   `calendar.write`, `gmail.read`, `web.search`, `web.read`; any other id is
   dropped by `slots.py`), its own schedule (`every` minutes, at least 10, or a daily `at`; code
-  writes agent.json `watch` and adds `notify_user` and `save_note`), whether to ask first
+  writes agent.json `watch` and adds `notify_user` and `save_note`, only with
+  `SCHEDULED_CHECKS=on`: each check is an LLM call, so by default Studio drops the schedule and
+  says so, and the runner runs no check), whether to ask first
   (`clarify` with its `question` and `options`, e.g. which mail service) and what the request
   needs that cannot be connected (`unsupported` with `outside` names and a `reason`; a draft that
   names one is never built). An answer is decided again by the LLM with the question it answers.

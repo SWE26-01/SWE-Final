@@ -196,8 +196,11 @@ def create_app(
     db_url: URL | str = "sqlite://",
     generated_dir: Path | None = None,
     runtime: Runtime | None = None,
+    schedules: bool = False,
 ) -> FastAPI:
-    """`generated_dir`: also write approved agents' files there (a runner sharing the folder)."""
+    """`generated_dir`: also write approved agents' files there (a runner sharing the folder).
+    `schedules`: assistants may check by themselves on a schedule (SCHEDULED_CHECKS=on); off, a
+    request for one makes an assistant that answers when asked, and says so."""
     runtime = runtime or RunnerRuntime()
     engine = make_engine(db_url)
     sessions = sessionmaker(engine, expire_on_commit=False)
@@ -325,7 +328,7 @@ def create_app(
                 )
                 return
             spec, problems = (
-                (None, problems) if problems else compile_spec(slots, config, row.suffix)
+                (None, problems) if problems else compile_spec(slots, config, row.suffix, schedules)
             )
             if spec is not None:
                 files, problems = runtime.build(spec, row.id)
@@ -512,4 +515,5 @@ def build() -> FastAPI:
         db_url,
         Path(folder) if folder else None,
         choose_runtime(),
+        schedules=os.environ.get("SCHEDULED_CHECKS", "off").strip().lower() == "on",
     )

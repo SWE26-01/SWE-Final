@@ -6,7 +6,7 @@
 // own lines and the replies stay only in this browser; the inbox comes from the Hub. Photos go with the
 // words to the agent that answers (shrunk here first, @workspace/core/photos); this browser keeps only a
 // small thumbnail of each in its history.
-import { ArrowRight, ArrowUp, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
+import { ArrowRight, ArrowUp, ChevronDown, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { type ApiError, api } from "@workspace/core/api"
@@ -124,11 +124,23 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
   )
 }
 
-/** The A2A path an answer took, step by step (labels only, never a value). */
+/** The A2A path an answer took, step by step (labels only, never a value): folded until the person opens it. */
 function Trace({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="grid gap-1.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
+        이 답이 나온 통신 과정 · {steps.length}단계
+        <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} strokeWidth={1.75} />
+      </button>
+      {open && <TraceSteps steps={steps} agents={agents} />}
+    </div>
+  )
+}
+
+function TraceSteps({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
   return (
     <ol aria-label="통신 과정" className="grid gap-1.5 rounded-lg border px-3 py-2.5 text-xs text-muted-foreground">
-      <li className="text-foreground/80">이 답이 나온 통신 과정</li>
       {steps.map((t, i) => (
         <li key={i} className="grid grid-cols-[14px_1fr] gap-2">
           <span className="tabular-nums">{i + 1}</span>
