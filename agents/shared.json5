@@ -1,21 +1,14 @@
 // Shared plugin settings merged into every agent's plugin config.
 {
+  // The home's one agent, LG Home Agent (root). The cloud agents (workout, diet, health) and the
+  // agents made in Studio are connected in the Agent Hub; their addresses and tokens come from it.
   peers: {
-    desktop: "http://127.0.0.1:18800/plugins/a2a",
-    smartphone: "http://127.0.0.1:18920/plugins/a2a",
     root: "http://127.0.0.1:19040/plugins/a2a",
-    room1: "http://127.0.0.1:19160/plugins/a2a",
-    room2: "http://127.0.0.1:19280/plugins/a2a",
-    kitchen: "http://127.0.0.1:18680/plugins/a2a",
   },
   // ponytail: one bearer token per agent; switch to per-pair tokens/mTLS for mutually untrusted agents.
+  // probe: scripts/a2a_probe.py, an outsider without any permission (its requests must be refused).
   tokens: {
-    desktop: "${AGENT_TOKEN_DESKTOP}",
-    smartphone: "${AGENT_TOKEN_SMARTPHONE}",
     root: "${AGENT_TOKEN_ROOT}",
-    room1: "${AGENT_TOKEN_ROOM1}",
-    room2: "${AGENT_TOKEN_ROOM2}",
-    kitchen: "${AGENT_TOKEN_KITCHEN}",
     probe: "${AGENT_TOKEN_PROBE}",
   },
   // services/: the Device Gateway keeps the virtual home's devices (each agent calls it with its own

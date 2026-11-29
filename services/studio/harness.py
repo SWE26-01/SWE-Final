@@ -168,7 +168,7 @@ def check_light(
 ) -> list[str]:
     """Capability lock for an agent the launcher runs itself: it has no tools at all (an LLM call
     for chats, and for a routine one device.control request per device the user approved as
-    `request:<entity>`, sent to the Root Agent at the given time)."""
+    `request:<entity>`, sent to LG Home Agent (root) at the given time)."""
     problems: list[str] = []
     if set(light) - LIGHT_KEYS:
         problems.append(f"agent.json may only have {sorted(LIGHT_KEYS)}")
@@ -183,7 +183,7 @@ def check_light(
         else:
             requests = routine.get("requests") or []
             if set(routine) != {"at", "via", "requests"} or routine.get("via") != "root":
-                problems.append("a routine asks the Root Agent only")
+                problems.append("a routine asks LG Home Agent (root) only")
             devices = [r.get("device") for r in requests]
             if not requests or sorted(devices) != sorted(asked):
                 problems.append("a routine may only ask for the devices it requests permission for")

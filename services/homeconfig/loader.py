@@ -98,6 +98,33 @@ def _read(path: Path, model: type[M], problems: list[str]) -> M | None:
         return None
 
 
+_NUMBER_FIELDS = ("min", "max", "step", "initial", "unit")
+
+
+def _number_problems(d: Device) -> list[str]:
+    """An input_number needs min < max and a step > 0, and starts on one of its values; no other
+    device has these fields."""
+    if d.domain != "input_number":
+        found = ", ".join(f for f in _NUMBER_FIELDS if getattr(d, f) is not None)
+        if not found:
+            return []
+        return [f"min, max, step, initial and unit are for input_number only (it has {found})"]
+    low, high, step = d.min, d.max, d.step
+    if low is None or high is None or step is None:
+        missing = [f for f in ("min", "max", "step") if getattr(d, f) is None]
+        return [f"input_number needs {', '.join(missing)}"]
+    problems = []
+    if low >= high:
+        problems.append(f"min {low:g} must be less than max {high:g}")
+    if step <= 0:
+        problems.append(f"step {step:g} must be greater than 0")
+    if not problems and d.initial is not None:
+        problem = d.value_problem(d.initial)
+        if problem:
+            problems.append(f"initial {problem}")
+    return problems
+
+
 _ARTICLE = {
     Role.AGENT: "an agent",
     Role.OPERATOR: "an operator",
@@ -165,6 +192,9 @@ def load_config(
             problems.append(f"device {d.entity!r}: the Gateway keeps only {', '.join(DOMAINS)}")
         if (d.domain == "input_select") != bool(d.options):
             problems.append(f"device {d.entity!r}: options are for (and required by) input_select")
+        elif d.options and len(set(d.options)) != len(d.options):
+            problems.append(f"device {d.entity!r}: options must be unique")
+        problems += [f"device {d.entity!r}: {p}" for p in _number_problems(d)]
         devices[d.entity] = d
 
     skills: dict[str, Skill] = {}

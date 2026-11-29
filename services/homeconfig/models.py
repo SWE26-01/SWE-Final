@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-# Device id in Home Assistant's entity id format, e.g. input_boolean.room1_light
+# Device id in Home Assistant's entity id format, e.g. input_boolean.living_light
 EntityId = Annotated[str, Field(pattern=r"^[a-z_]+\.[a-z0-9_]+$")]
 CallerId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=64)]
-# What a device is, independent of the room: light, light_mode, ac, tv, sleep_mode ...
+# What a device is, independent of the room: light, light_scene, ac, tv, sleep_mode ...
 DeviceKind = Annotated[str, Field(pattern=r"^[a-z][a-z_]*$", max_length=32)]
-# Context field shared by an external agent, e.g. meeting_app_active
+# Context field shared by an agent, e.g. glucose_trend
 FieldName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)]
+# An input_select option, e.g. bright. It is also the SET value agents send (spec/home-a2a.md 3).
+OptionName = Annotated[str, Field(pattern=r"^[a-z0-9_.-]{1,32}$")]
+# YAML reads these as booleans, so they are never option names (docs/evening-scenario.md 2).
+NOT_OPTION_NAMES = frozenset({"on", "off", "yes", "no", "true", "false"})
+# An input_number limit or value: a finite number, never a boolean or a string.
+Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+
+
+def on_step(value: float, start: float, step: float) -> bool:
+    """`value` is `start` plus a whole number of `step`s (allowing for float rounding)."""
+    steps = (value - start) / step
+    return math.isclose(steps, round(steps), abs_tol=1e-9)
 
 
 class _Cfg(BaseModel):
@@ -62,18 +75,56 @@ class Device(_Cfg):
     space: str
     owner: str
     kind: DeviceKind | None = None  # what skills (skills.yaml) refer to
-    name: str = ""  # shown on screens, e.g. "내 방 조명"
-    options: list[str] | None = None  # input_select only; the first one is the initial state
+    name: str = ""  # shown on screens, e.g. "침실 조명"
+    options: list[OptionName] | None = None  # input_select only; the first one is the initial state
+    # input_number only, where min, max and step are required: the range, the step between the
+    # values it takes, the value it starts at (default: min) and the unit screens show ("°C").
+    min: Number | None = None
+    max: Number | None = None
+    step: Number | None = None
+    initial: Number | None = None
+    unit: Annotated[str, Field(min_length=1, max_length=16)] | None = None
+
+    @field_validator("options", mode="before")
+    @classmethod
+    def _no_yaml_booleans(cls, value: Any) -> Any:
+        if isinstance(value, list) and any(
+            isinstance(o, bool) or (isinstance(o, str) and o in NOT_OPTION_NAMES) for o in value
+        ):
+            raise ValueError(
+                "on, off, yes, no, true and false are booleans in YAML: name the option otherwise"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _initial_defaults_to_min(self) -> Device:
+        if self.domain == "input_number" and self.initial is None:
+            self.initial = self.min
+        return self
 
     @property
-    def initial(self) -> str:
+    def initial_state(self) -> str:
+        """The state the Gateway starts the device in, written as Home Assistant does: "off", the
+        first option, or the number ("24.0")."""
+        if self.domain == "input_number":
+            return str(float(self.initial or 0))
         if self.options:
             return self.options[0]
-        return "0" if self.domain == "input_number" else "off"
+        return "off"
 
     @property
     def domain(self) -> str:
         return self.entity.split(".", 1)[0]
+
+    def value_problem(self, value: float) -> str | None:
+        """Why this input_number cannot take `value` (a finite number), or None if it can."""
+        if self.min is None or self.max is None or self.step is None or self.step <= 0:
+            return f"{self.entity} has no range"
+        if not self.min <= value <= self.max:
+            return f"{value:g} is outside {self.min:g}..{self.max:g}"
+        if not on_step(value, self.min, self.step):
+            return f"{value:g} is not a step of {self.step:g} from {self.min:g}"
+        return None
 
 
 class DevicesFile(_Cfg):
