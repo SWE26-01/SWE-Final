@@ -4,7 +4,7 @@
 // to it, the catalog to find more, and Studio to make one) and 채팅 (one conversation with LG Home
 // Agent, which hands questions on to the agent that fits, plus what the agents tell and propose).
 // Devices are read only here: only a device's owning agent commands it (the Gateway checks).
-import { Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Search, Sun, Trash2, User } from "lucide-react"
+import { Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Sun, Trash2, User } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -14,9 +14,8 @@ import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-shee
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
-import { SPACE_ICONS, agentIcon, kindIcon } from "@workspace/core/icons"
+import { SPACE_ICONS, kindIcon } from "@workspace/core/icons"
 import { actionLine, agentNote, codeText, countText, displayName, nameOf, spaceName, stateOf, timeAgo, valuesText } from "@workspace/core/labels"
-import { toneOf } from "@workspace/core/tones"
 import type { Agent, AgentStatus, Device, Flow, InboxItem, Me, Space } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@workspace/ui/components/drawer"
@@ -201,45 +200,6 @@ function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
   )
 }
 
-/** A connected agent as a tile in its own colour: what it is and whether it is running. */
-function AgentTile({ agent, online, onClick, idle }: { agent: Agent; online?: boolean; onClick: () => void; idle?: boolean }) {
-  const tone = toneOf(agent.id)
-  const Icon = agentIcon(agent)
-  return (
-    <button type="button" onClick={onClick} className={cn("grid min-h-32 content-between gap-3 rounded-2xl border p-3.5 text-left transition-transform active:scale-[0.98]", idle ? "border-dashed bg-card" : tone.tile)}>
-      <span className="flex items-start justify-between">
-        <span className={cn("grid size-10 place-items-center rounded-xl", tone.icon)}><Icon className="size-5" strokeWidth={1.75} /></span>
-        {idle ? <span className="text-xs text-primary">추가</span> : online !== undefined && <i className={cn("mt-1 size-2 rounded-full", online ? tone.dot : "bg-muted-foreground/40")} aria-label={online ? "동작 중" : "꺼짐"} />}
-      </span>
-      <span className="grid gap-0.5">
-        <span className="text-[15px] leading-snug font-medium">{displayName(agent)}</span>
-        <span className="line-clamp-2 text-xs text-muted-foreground">{agent.description || agentNote(agent)}</span>
-      </span>
-    </button>
-  )
-}
-
-function MyAgents({ home, open, onHome, onFind }: { home: Home; open: Open; onHome: () => void; onFind: () => void }) {
-  const connected = home.agents.filter((a) => a.connected && a.id !== "root").sort((a, b) => displayName(a).localeCompare(displayName(b), "ko"))
-  const madeIdle = home.agents.filter((a) => a.mine && !a.connected && !a.removed)
-  return (
-    <div className="grid gap-6">
-      <HomeCard home={home} onOpen={onHome} />
-      <Section title="연결된 에이전트" aside={<span className="text-xs tabular-nums">{connected.length}</span>}>
-        <div className="grid grid-cols-2 gap-3">
-          {connected.map((a) => <AgentTile key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}
-          {madeIdle.map((a) => <AgentTile key={a.id} agent={a} idle onClick={() => open({ agent: a.id, tab: "connect" })} />)}
-          <button type="button" onClick={onFind} className="grid min-h-32 place-content-center justify-items-center gap-2 rounded-2xl border border-dashed text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary">
-            <Search className="size-5" strokeWidth={1.75} />
-            에이전트 찾기
-          </button>
-        </div>
-        {connected.length === 0 && <p className="px-1 text-xs text-muted-foreground">채팅에서 물어보면 LG Home Agent가 알맞은 에이전트를 찾아 연결해요</p>}
-      </Section>
-    </div>
-  )
-}
-
 function SpaceView({ home, spaceId, open }: { home: Home; spaceId: string; open: Open }) {
   const space = home.spaces.find((s) => s.id === spaceId)
   if (!space) return null
@@ -387,7 +347,6 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
   const inbox = useInbox()
 
   const [screen, setScreen] = useState<Screen>(initialScreen)
-  const [hubTab, setHubTab] = useState<"mine" | "find">("mine")
   const [query, setQuery] = useState("")
   const [spaceId, setSpaceId] = useState<string | null>(null)
   const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(null)
@@ -500,17 +459,9 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
             <Button className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
             {meMenu}
           </Header>
-          <div className="shrink-0 px-4 pb-3">
-            <div role="tablist" aria-label="허브 보기" className="grid grid-cols-2 rounded-lg bg-muted p-1">
-              {([["mine", "내 에이전트"], ["find", "찾기"]] as const).map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={hubTab === id} onClick={() => setHubTab(id)} className={cn("h-8 rounded-md text-sm transition-colors", hubTab === id ? "bg-card font-medium text-primary shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted-foreground hover:text-foreground")}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-            {hubTab === "find" ? (
+            <div className="grid gap-6">
+              {loading ? <Skeleton className="h-40 rounded-2xl" /> : <HomeCard home={home} onOpen={() => go("home")} />}
               <AgentCatalog
                 agents={agents.data}
                 error={agents.error}
@@ -519,11 +470,7 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
                 onQuery={setQuery}
                 onSelect={(a) => open({ agent: a.id, tab: a.connected ? "overview" : "connect" })}
               />
-            ) : loading ? (
-              <div className="grid gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20 rounded-xl" />)}</div>
-            ) : (
-              <MyAgents home={home} open={open} onHome={() => go("home")} onFind={() => setHubTab("find")} />
-            )}
+            </div>
           </main>
         </>
       )}
