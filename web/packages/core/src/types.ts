@@ -29,8 +29,19 @@ export type Device = {
   entity: string
   space: string
   owner: string
+  /** devices.yaml `kind` (light, light_scene, ac_temperature ...), when the Gateway gives it. */
+  kind?: string | null
   state: string
-  attributes: { friendly_name?: string }
+  attributes: {
+    friendly_name?: string
+    /** input_select: the option names */
+    options?: string[]
+    /** input_number: the range, step and unit */
+    min?: number
+    max?: number
+    step?: number
+    unit_of_measurement?: string
+  }
   last_changed?: string
 }
 
@@ -44,11 +55,15 @@ export type FlowEvent = {
   ts: string
   agent: string
   dir: "in" | "out" | "out-result" | "out-error" | "exec" | "rule"
+  /** the peer; "user" is the person (proposals and their answers) */
   to?: string
   from?: string
   type?: string
   request_id?: string
+  on_behalf_of?: string
   action?: { device?: string | null; command?: string | null; value?: unknown; macro?: string | null }
+  /** names of the context fields it carried (never their values) */
+  fields?: string[]
   accepted?: boolean
   reason_code?: string
   message?: string
@@ -63,4 +78,61 @@ export type Flow = {
   reason_code: string | null
   ended_at: string
   agents: string[]
+}
+
+// The evening scenario and the person's conversation with the agents (docs/evening-scenario.md §5.1).
+
+/** Hub GET /scenarios/evening, and the answer to POST /scenarios/evening/(next|play|reset). */
+export type ScenarioState = {
+  id: "evening"
+  run: string | null
+  status: "idle" | "running" | "waiting" | "done" | "failed"
+  /** the scenario's clock, "19:35" */
+  clock: string
+  day: 1 | 2
+  speed: number
+  updated_at: string
+  /** scene id */
+  current: string | null
+  waiting: { inbox_id: string; agent: string; title: string } | null
+  /** workout, diet, health */
+  agents: { id: string; connected: boolean; ready: boolean }[]
+  scenes: Scene[]
+}
+
+export type Scene = {
+  id: string
+  at: string
+  day: 1 | 2
+  title: string
+  summary: string
+  status: "pending" | "running" | "waiting" | "done" | "failed"
+  /** Collector flow ids */
+  flows: string[]
+  agents: string[]
+  /** entity ids */
+  devices: string[]
+}
+
+/** Hub GET /inbox (oldest first), and the answer to POST /inbox/{id}/(accept|decline). */
+export type InboxItem = {
+  id: string
+  ts: string
+  run: string | null
+  clock: string | null
+  /** agent id */
+  from: string
+  text: string
+  request_id: string | null
+  proposal?: Proposal
+}
+
+export type Proposal = {
+  proposal_id: string
+  title: string
+  steps: string[]
+  status: "pending" | "accepted" | "declined" | "expired"
+  decided_by: string | null
+  decided_at: string | null
+  result: { accepted: boolean; reason_code: string; message: string } | null
 }

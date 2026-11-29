@@ -2,6 +2,8 @@
 // it authenticates. A person's login session goes to the Agent Hub and Studio as their Bearer
 // token (they check it); the Collector and the Gateway are read with the read-only dashboard
 // token, only for a logged-in person (the Hub is asked first). Everything else is refused.
+// People read their conversation with the agents and answer proposals (inbox) and step through the
+// evening scenario; agents post to the inbox with their own token, never through here.
 
 type Service = { url: () => string; session?: boolean; token?: () => string | undefined }
 
@@ -15,8 +17,14 @@ export const SERVICES: Record<string, Service> = {
 const ID = "[a-z0-9][a-z0-9_-]{0,63}"
 export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
   hub: {
-    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/],
-    POST: [/^connections$/, /^agents\/discover$/, new RegExp(`^agents/${ID}/(refresh|share|star|chat|run)$`)],
+    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/],
+    POST: [
+      /^connections$/,
+      /^agents\/discover$/,
+      new RegExp(`^agents/${ID}/(refresh|share|star|chat|run)$`),
+      /^scenarios\/evening\/(next|play|reset)$/,
+      /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
+    ],
     DELETE: [/^connections\/[a-f0-9]{1,64}$/, new RegExp(`^agents/${ID}$`)],
   },
   studio: {

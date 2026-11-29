@@ -14,6 +14,13 @@ test("the calls the screens make pass", () => {
     ["hub", "POST", "agents/root/star"],
     ["hub", "POST", "agents/assistant-ab12/chat"],
     ["hub", "POST", "agents/routine-ab12/run"],
+    ["hub", "GET", "scenarios/evening"],
+    ["hub", "POST", "scenarios/evening/next"],
+    ["hub", "POST", "scenarios/evening/play"],
+    ["hub", "POST", "scenarios/evening/reset"],
+    ["hub", "GET", "inbox"], // ?run=&limit= ride along
+    ["hub", "POST", "inbox/9f3a0c1d2e4b5a6f/accept"],
+    ["hub", "POST", "inbox/9f3a0c1d2e4b5a6f/decline"],
     ["studio", "POST", "drafts"],
     ["studio", "POST", "drafts/a1b2c3d4/approve"],
     ["collector", "GET", "agents"],
@@ -31,6 +38,22 @@ test("service-only, device and unknown calls are refused", () => {
     ["hub", "POST", "auth/login"], // only through app/api/auth, which keeps the token in a cookie
     ["hub", "GET", "agents/../tokens"],
     ["gateway", "POST", "api/services/input_boolean/turn_on"], // the screens command no device
+    ["gateway", "POST", "api/services/input_select/select_option"],
+    ["gateway", "POST", "api/services/input_number/set_value"],
+    ["hub", "POST", "inbox"], // agents post messages with their own token
+    ["hub", "GET", "inbox/9f3a0c1d"],
+    ["hub", "DELETE", "inbox/9f3a0c1d"],
+    ["hub", "POST", "inbox/9f3a0c1d/accept/again"],
+    ["hub", "POST", "inbox/not-hex/accept"],
+    ["hub", "POST", "inbox/../agents/root/accept"],
+    ["hub", "POST", "inbox/9f3a0c1d/approve"],
+    ["hub", "GET", "inbox/9f3a0c1d/accept"],
+    ["hub", "POST", "scenarios/evening"],
+    ["hub", "POST", "scenarios/evening/stop"],
+    ["hub", "POST", "scenarios/morning/next"],
+    ["hub", "GET", "scenarios/evening/next"],
+    ["hub", "GET", "scenarios"],
+    ["hub", "POST", "sim/reset"], // the scenario runner's own call to the agents
     ["collector", "POST", "events"],
     ["studio", "DELETE", "drafts/a1b2"],
     ["openclaw", "GET", "agents"],
