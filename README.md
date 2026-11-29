@@ -161,7 +161,7 @@ SWE-Final/
 │   ├── agenthub/           Agent Hub: 계정, 등록·검색·공유·연결, 기기 주인 (PostgreSQL)
 │   ├── studio/             Agent Studio: 말 → 에이전트 (LangChain + OpenRouter), 안전 검사
 │   └── config/             devices.yaml(가상 기기), agents.yaml(호출자), skills.yaml(기본 스킬)
-├── web/                    화면 (Next.js + shadcn/ui): apps/cloud = Agent Cloud, apps/home = 스마트홈 앱
+├── web/                    화면 (Next.js + shadcn/ui): apps/cloud = Agent Cloud, apps/home = 스마트홈 앱, apps/showcase = 발표용 데모 화면(작업 중)
 ├── spec/home-a2a.md        에이전트끼리 주고받는 메시지 형식
 ├── scripts/                설치·실행·검증 스크립트
 ├── training/               EXAONE 학습 실험 (기록)

@@ -1,0 +1,150 @@
+# 저녁 협업 시나리오: 구현 기준
+
+최종 기획(2026-11-29)의 대표 시나리오 "운동·식단·건강 에이전트의 저녁 협업"을 이 레포에서 어떻게 돌리는지 정한 문서다.
+에이전트 메시지 규칙은 [spec/home-a2a.md](../spec/home-a2a.md), 이 문서는 그 위의 이름·값·HTTP API를 정한다.
+값을 바꿀 때는 이 문서를 먼저 고친다.
+
+시나리오는 가상의 예시다. 제2형 당뇨로 식단과 운동을 관리하는 직장인이 19:10에 라면과 김밥으로 늦은 저녁을 먹는다.
+오늘 운동 계획은 하체 근력 40분이다. 어느 에이전트도 전체 상황을 혼자 알지 못한다.
+
+## 1. 에이전트
+
+| id | 이름(화면) | 어디서 | 포트 | 가진 데이터(원본은 밖으로 안 나감) |
+|---|---|---|---|---|
+| `root` | LG Home Agent | 집(runner) | 19040 | 집 기기 11개의 주인 |
+| `workout` | 운동 에이전트 | 클라우드(partners) | 9101 | 인바디, 운동 기록, 오늘 계획 |
+| `diet` | 식단 에이전트 | 클라우드(partners) | 9102 | 식사 기록 |
+| `health` | 건강 에이전트 | 클라우드(partners) | 9103 | 심박, 수면, 스트레스, 혈당 |
+
+클라우드 에이전트 3개는 Python `a2a-sdk` 1.2.2로 만든다(집의 TypeScript 에이전트와 다른 프레임워크). 카드 `name`은 id와 같다.
+
+## 2. 집 기기 (모두 `root` 소유, `services/config/devices.yaml`)
+
+| entity | 공간 | kind | 값 |
+|---|---|---|---|
+| `input_boolean.living_light` | living_room | light | on/off |
+| `input_select.living_light_scene` | living_room | light_scene | `normal`, `bright`, `soft`, `indirect` |
+| `input_boolean.living_tv` | living_room | tv | on/off |
+| `input_select.living_tv_content` | living_room | tv_content | `none`, `walking`, `stretching`, `breathing` |
+| `input_select.living_tv_speed` | living_room | playback_speed | `normal`, `slow`, `slower` |
+| `input_select.living_music` | living_room | music | `silent`, `upbeat`, `moderate`, `calm` |
+| `input_select.living_announcement` | living_room | announcement | `none`, `meal_warning`, `workout_start`, `bedtime`, `morning_tip` |
+| `input_boolean.bedroom_light` | bedroom | light | on/off |
+| `input_boolean.bedroom_ac` | bedroom | ac | on/off |
+| `input_number.bedroom_ac_temperature` | bedroom | ac_temperature | 18~28, step 0.5, 처음 24 (°C) |
+| `input_boolean.bedroom_sleep_mode` | bedroom | sleep_mode | on/off |
+
+옵션 이름에는 `on`, `off`, `yes`, `no`를 쓰지 않는다(YAML이 불리언으로 읽는다).
+
+**LG Home Agent 정책:** `input_boolean.bedroom_sleep_mode`가 켜져 있으면 `input_select.living_announcement`를 `none` 이외의 값으로,
+`input_select.living_music`을 `silent` 이외의 값으로 바꾸는 SET을 `SAFETY_POLICY`로 거절한다
+("침실이 수면 모드라 거실 안내 방송과 음악은 바꿀 수 없어요").
+
+## 3. 공개 필드와 권한
+
+필드 값은 결론 라벨이나 작은 정수만이다.
+
+| 에이전트 | 공개 필드(`field:`) | 읽는 필드(`context:`) | 요청할 기기(`request:`) |
+|---|---|---|---|
+| `diet` | `meal_balance`(`carb_heavy`\|`balanced`\|`protein_rich`), `minutes_since_meal`(정수) | `health.glucose_trend` | `living_announcement` |
+| `health` | `glucose_trend`(`rising_fast`\|`stable`\|`falling`), `heart_rate_zone`(`below`\|`in_target`\|`above_target`), `body_state`(`ok`\|`caution`\|`rest`), `stress`(`normal`\|`high`) | `diet.meal_balance`, `workout.session_state` | `living_tv_content`, `living_light_scene`, `living_music`, `bedroom_light`, `bedroom_ac`, `bedroom_ac_temperature`, `bedroom_sleep_mode` |
+| `workout` | `plan_today`(`strength_40`\|`walk20_stretch10`), `session_state`(`idle`\|`walking`\|`stretching`\|`done`) | `health.body_state`, `health.heart_rate_zone`, `diet.minutes_since_meal` | `living_tv`, `living_tv_content`, `living_tv_speed`, `living_light`, `living_light_scene`, `living_music` |
+
+(`request:` 값은 entity id 전체를 쓴다. 예: `request:input_select.living_announcement`.)
+
+## 4. 타임라인
+
+| 장면 id | 시각 | 이끄는 에이전트 | 무엇이 일어나나 | `root`에게 보내는 요청 | 폰 대화 |
+|---|---|---|---|---|---|
+| `meal` | 19:30 | diet | 식사 기록을 보고 `meal_balance=carb_heavy`, 건강·운동에 `context.update`. 건강이 `glucose_trend=rising_fast`로 답함 | announcement=`meal_warning` | 식단 알림 |
+| `plan` | 19:35 | workout | 건강에 `body_state`(`caution`), 식단에 `minutes_since_meal`(25)을 묻고 계획을 `walk20_stretch10`으로 바꿈. 근력은 내일 07:00로 | — | 운동 **제안**(수락/거절), 수락을 기다림 |
+| (수락) | 19:50 | workout | 제안 Task가 이어짐 | living_tv ON, tv_content=`walking`, living_light ON, light_scene=`bright`, music=`upbeat` | 결과 |
+| `pace` | 20:00 | health | 심박이 목표보다 높음 → workout에 `heart_rate_zone=above_target` | (workout이) tv_speed=`slow`, music=`moderate` | 알림 |
+| `stretch` | 20:10 | workout | 걷기 20분 끝, `session_state=stretching` | tv_content=`stretching`, light_scene=`soft` | — |
+| `relax` | 21:30 | health | `stress=high` → 호흡 가이드 **제안** | (수락 후) light_scene=`indirect`, music=`calm`, tv_content=`breathing` | 건강 제안, 수락을 기다림 |
+| `bedtime` | 22:30 | health | 취침 준비 | bedroom_light OFF, bedroom_ac ON, ac_temperature=26, bedroom_sleep_mode ON | 알림 |
+| `morning` | 다음 날 07:00 | diet, workout | 식단: 단백질 위주 아침을 안내 방송으로 시도 → 수면 모드라 **`SAFETY_POLICY` 거절** → 대화 메시지로 보냄. 운동: 07:00 하체 근력 30분 | announcement=`morning_tip`(거절됨) | 메시지 2개 |
+
+**reset:** 새 실행 id `ev<6자리 hex>`를 만든다. 각 에이전트가 자기가 바꾼 기기를 처음 값으로 되돌린다(workout: TV·조명 off,
+`none`/`normal`/`silent`; diet: announcement `none`; health: 침실 조명 off, 에어컨 off, 24°C, 수면 모드 off, light_scene `normal`).
+
+**협업 규칙:** 각자 자기 분야를 책임지고 모르는 건 가진 쪽에 묻는다. 몸 상태 경고가 운동 계획보다 우선한다. 추천을 받을지는
+사람이 고른다. 원본 기록 대신 결론만 오간다. 치료 결정은 의료진이 한다. 판단은 정해진 규칙(매번 같은 결과)이고, 사람에게 보일
+문장만 Claude Haiku(OpenRouter)가 결론 라벨로부터 만든다(실패하면 고정 문장).
+
+## 5. HTTP API
+
+### 5.1 Hub (사람과 화면) — 화면은 각 앱의 서버 프록시(`web/packages/core/src/proxy.ts`)로만 부른다
+
+| 메서드 | 경로 | 누가 | 설명 |
+|---|---|---|---|
+| GET | `/scenarios/evening` | 사람 | `ScenarioState` |
+| POST | `/scenarios/evening/next` \| `play` \| `reset` | 사람 | 바로 `ScenarioState`를 돌려주고 일은 백그라운드에서 한다. 409 `SCENARIO_BUSY`, 409 `WAITING_FOR_USER` |
+| GET | `/inbox?run=&limit=50` | 사람 | `InboxItem[]`, 오래된 것부터 |
+| POST | `/inbox/{id}/accept` \| `decline` | 사람 | `InboxItem`. 409 `ALREADY_DECIDED`, 410 `PROPOSAL_EXPIRED`, 502 `AGENT_UNREACHABLE`(대기 상태 유지) |
+| POST | `/inbox` | 에이전트(Hub 토큰) | spec 5절의 메시지·제안 올리기 → 201 `InboxItem` |
+
+```ts
+type ScenarioState = {
+  id: "evening"; run: string | null; status: "idle" | "running" | "waiting" | "done" | "failed";
+  clock: string /* "19:35" */; day: 1 | 2; speed: number; updated_at: string; current: string | null /* 장면 id */;
+  waiting: { inbox_id: string; agent: string; title: string } | null;
+  agents: { id: string; connected: boolean; ready: boolean }[];   // workout, diet, health
+  scenes: { id: string; at: string; day: 1 | 2; title: string; summary: string;
+            status: "pending" | "running" | "waiting" | "done" | "failed";
+            flows: string[] /* Collector flow id */; agents: string[]; devices: string[] /* entity id */ }[];
+}
+type InboxItem = {
+  id: string; ts: string; run: string | null; clock: string | null; from: string /* agent id */; text: string;
+  request_id: string | null;
+  proposal?: { proposal_id: string; title: string; steps: string[];
+               status: "pending" | "accepted" | "declined" | "expired";
+               decided_by: string | null; decided_at: string | null;
+               result: { accepted: boolean; reason_code: string; message: string } | null };
+}
+```
+
+### 5.2 Hub (에이전트 연결)
+
+- `POST /agents/discover {card_url, id?}`: 카드의 `request:`·`context:` 태그가 권한 목록이 된다(모르는 기기는 422 `INVALID_CARD`).
+- `POST /connections {agent_id, permissions?}`: 카드 호스트가 `HUB_PARTNER_HOSTS`에 있으면 토큰을 에이전트에 전달하고
+  (`POST <base>/hub/connection`), 응답은 `token: null, launch: "handed_over"`(실패하면 연결은 유지하고 `launch: "handover_failed: …"`).
+- `DELETE /connections/{id}`: 위 에이전트에는 `DELETE <base>/hub/connection`(Bearer `hub_key`)도 보낸다.
+- LG Home Agent에서 기기 일부만 넘기기: Studio 에이전트를 연결할 때 `device:` 권한이 `root`의 기기와 겹치면, `root`의 연결을
+  끊지 않고 그 기기만 옮긴다(감사 기록 `handover`).
+
+### 5.3 클라우드 에이전트 (partners, 각자의 `<base>`)
+
+| 메서드 | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| GET | `/.well-known/agent-card.json` | 없음 | 카드 |
+| POST | `/a2a/v1` | Bearer(에이전트 토큰 또는 `hub_key`) | A2A JSON-RPC |
+| POST / DELETE | `/hub/connection` | 본문의 토큰을 Hub로 확인 / Bearer `hub_key` | 토큰 전달·회수 |
+| POST | `/sim/reset {run}` | Bearer `SCENARIO_TOKEN` | 시나리오 처음으로 |
+| POST | `/sim/scene {run, scene, clock}` | Bearer `SCENARIO_TOKEN` | 그 장면을 이끄는 에이전트만 일을 시작하고, 자기 A2A 흐름이 끝나면 `{ok, request_id}`를 돌려준다 |
+| GET | `/health` | 없음 | `{ok, ready}` (`ready` = Hub 토큰을 받았는가) |
+
+### 5.4 집 runner (:18700, Bearer `RUNTIME_TOKEN`)
+
+지금 launcher와 같은 계약에 두 가지를 더한다.
+- `POST /launch {id, token, files?}`: `files`(`{"openclaw.json5": "...", "AGENTS.md": "...", "agent.json": "..."}`)가 있으면
+  `agents/generated/<id>/`에 쓰고 띄운다. 클라우드 Studio와 집이 디스크를 공유하지 않기 때문이다. Hub는 Studio의
+  `GET /drafts/{id}/files`(runtime 토큰)로 파일을 받아 함께 보낸다.
+- `GET /health` → `{ok, agents: [id...]}`.
+
+### 5.5 Collector
+
+- `GET /flows?prefix=<run>-`: 한 실행의 흐름 목록.
+- 에이전트가 사람과 주고받은 일은 `to`/`from`이 `"user"`인 이벤트로 남긴다(필드 이름만, 문장은 남기지 않는다).
+
+## 6. 설정 값 (.env)
+
+| 이름 | 쓰는 곳 | 뜻 |
+|---|---|---|
+| `HUB_SECRET` | Hub | `hub_key` 계산용 비밀 |
+| `HUB_PARTNER_HOSTS` | Hub | 토큰을 직접 전달할 에이전트 호스트(쉼표 목록). 로컬 `partners`, AWS `partners.swe.internal` |
+| `SCENARIO_TOKEN` | Hub, partners | 시나리오 실행기 → 에이전트 `/sim/*` |
+| `PARTNER_LLM` | partners | `on`(기본) / `off`(고정 문장만, 테스트·리허설) |
+| `HUB_SIGNUP_CODE` | Hub | 비어 있지 않으면 회원가입에 이 코드가 필요 |
+| `CLOUD_URL` | 집(하이브리드) | CloudFront 주소 |
+| `HOME_LINK_TOKEN` | 집 bridge, 클라우드 relay | homelink 인증 |
