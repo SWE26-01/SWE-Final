@@ -5,6 +5,12 @@ HUB_PARTNER_HOSTS   agent hosts the Hub hands tokens to and plays the scenario w
 SCENARIO_TOKEN      the scenario runner -> those agents' POST /sim/*
 HUB_SIGNUP_CODE     not empty: POST /auth/signup needs this `code`
 HUB_DISCOVER_HOSTS  not empty: POST /agents/discover reads cards from these hosts only
+
+The routed chat of LG Home Agent (POST /agents/root/chat, agenthub/router.py):
+HUB_ROUTER          `off`: keywords only (default: Claude Haiku, keywords when it fails)
+OPENROUTER_API_KEY  the router's LLM key (none: keywords only)
+HUB_ROUTER_MODEL    default anthropic/claude-haiku-5.5
+OPENROUTER_BASE_URL default https://openrouter.ai/api/v1
 """
 
 from __future__ import annotations
@@ -13,7 +19,7 @@ import hashlib
 import hmac
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -44,6 +50,13 @@ class HubOptions:
     # Tests: an httpx transport (sync and async) for the Hub's calls to agents (token handoff,
     # decisions, /sim/*, /health).
     agent_transport: Any = None
+    # The routed chat (agenthub/router.py): the LLM that picks who answers, or keywords only.
+    router: bool = True
+    router_key: str = field(default="", repr=False)
+    router_model: str = "anthropic/claude-haiku-5.5"
+    router_base_url: str = "https://openrouter.ai/api/v1"
+    router_timeout: float = 8.0
+    router_transport: Any = None  # tests: an httpx transport standing in for OpenRouter
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> HubOptions:
@@ -54,6 +67,10 @@ class HubOptions:
             scenario_token=env.get("SCENARIO_TOKEN", ""),
             signup_code=env.get("HUB_SIGNUP_CODE", ""),
             discover_hosts=_hosts(env.get("HUB_DISCOVER_HOSTS")),
+            router=(env.get("HUB_ROUTER") or "on").strip().lower() not in ("off", "0", "false"),
+            router_key=env.get("OPENROUTER_API_KEY", ""),
+            router_model=env.get("HUB_ROUTER_MODEL") or "anthropic/claude-haiku-5.5",
+            router_base_url=(env.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1"),
         )
 
     def hub_key(self, connection_id: str) -> str:

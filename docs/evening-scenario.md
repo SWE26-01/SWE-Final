@@ -92,6 +92,7 @@
 | GET | `/inbox?run=&limit=50` | 사람 | `InboxItem[]`, 오래된 것부터 |
 | POST | `/inbox/{id}/accept` \| `decline` | 사람 | `InboxItem`. 409 `ALREADY_DECIDED`, 410 `PROPOSAL_EXPIRED`, 502 `AGENT_UNREACHABLE`(대기 상태 유지) |
 | POST | `/inbox` | 에이전트(Hub 토큰) | spec 5절의 메시지·제안 올리기 → 201 `InboxItem` |
+| POST | `/agents/{id}/chat {message}` | 사람 | 연결된 에이전트와 대화 한 턴 → `ChatReply`. `id`가 `root`이면 Hub가 메시지마다 답할 에이전트를 고른다(아래) |
 
 ```ts
 type ScenarioState = {
@@ -111,7 +112,28 @@ type InboxItem = {
                decided_by: string | null; decided_at: string | null;
                result: { accepted: boolean; reason_code: string; message: string } | null };
 }
+type ChatReply = {
+  reply: string; state: string | null /* 외부 에이전트: A2A Task 상태 TASK_STATE_... */;
+  agent_id: string | null; agent_name: string | null;  // 누가 답했나
+  routed: boolean;          // root에게 말했는데 Hub가 다른 에이전트에게 넘겼나
+  reason: string | null;    // 라우터가 그 에이전트를 고른 짧은 이유(한국어), 없으면 null
+  connected: { id: string; name: string; permissions: string[] }[];  // 이번 턴에 Hub가 연결한 에이전트
+}
 ```
+
+**LG Home Agent와의 대화는 Hub가 이어 준다(`POST /agents/root/chat`).** 폰 앱의 대화는 LG Home Agent에게 하지만, Hub가
+메시지마다 답할 에이전트를 고른다: `root`(집 기기·장면·집 전반·인사와 잡담) 또는 그 사람이 Hub에서 볼 수 있는 다른 에이전트
+하나다. 고르는 근거는 Agent Card(이름, 설명, 스킬의 이름·설명·예시·태그. `request:`·`context:`·`field:` 태그는 빼고)이고,
+Claude Haiku(OpenRouter `HUB_ROUTER_MODEL`, temperature 0, 8초)가 `{"agent": "<id>|root", "reason": "<짧은 한국어>"}`로 답한다.
+키가 없거나 `HUB_ROUTER=off`이거나 LLM이 실패·엉뚱한 id를 내면 키워드로 정한다(카드 단어와 주제 표: 먹·밥·메뉴 → 식단,
+운동·걷기 → 운동, 혈당·수면 → 건강, 일정·약속 → 캘린더류; 조명·TV·에어컨 같은 집 말과 인사만 있는 말은 `root`). 사람마다
+마지막으로 답한 에이전트를 15분 기억해서, 다른 쪽이 분명하지 않은 다음 질문("다른 건?")은 같은 에이전트에게 간다.
+고른 에이전트가 연결되어 있지 않으면 Hub가 그 사람 이름으로 연결한다(`POST /connections`와 같은 과정, 감사 기록 `connect`의
+detail `auto: chat`, 클라우드 에이전트에는 토큰 전달, Studio 에이전트는 실행). 이때는 카드의 `context:` 권한만 주고 기기 권한
+(`request:`, `device:`)은 주지 않는다: 기기는 사람이 Hub에서 직접 승인해야 한다. 설정이 필요한 에이전트(필수 설정 칸)나
+연결이 실패한 에이전트는 연결하지 않고, LG Home Agent 이름으로 "이 질문은 ○○ 에이전트가 답할 수 있는데, Agent Cloud(Hub)에서
+먼저 설정해야 해요"라고 답한다. 그 밖의 `/agents/{id}/chat`은 지금처럼 그 에이전트와 바로 대화한다(`routed: false`).
+대화 문장과 라우터의 이유는 Hub가 저장하지도 로그에 남기지도 않는다(로그에는 에이전트 id와 판단 방식 `llm`·`keywords`·`hint`만).
 
 ### 5.2 Hub (에이전트 연결)
 
@@ -222,3 +244,5 @@ type InboxItem = {
 | `HUB_HOME_RUNNER_URL` | Hub | LG Home Agent와의 대화를 받는 집 실행기(AWS `http://home.swe.internal:18700`, 비면 `HUB_LAUNCHER_URL`) |
 | `HUB_STUDIO_URL` | Hub | 실행기가 잃은 에이전트의 파일을 Studio에서 다시 받을 때(로컬 `http://studio:8500`) |
 | `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |
+| `HUB_ROUTER` | Hub | `off`면 LG Home Agent 대화의 라우팅을 키워드로만 한다(기본: `OPENROUTER_API_KEY`가 있으면 Claude Haiku, 실패하면 키워드) |
+| `HUB_ROUTER_MODEL` | Hub | 라우팅 모델(기본 `anthropic/claude-haiku-5.5`). 주소는 `OPENROUTER_BASE_URL`(기본 `https://openrouter.ai/api/v1`) |

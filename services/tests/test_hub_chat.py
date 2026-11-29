@@ -117,6 +117,19 @@ def discover_and_connect(hub: TestClient, url: str, settings: dict | None = None
     return conn.json()
 
 
+def direct(reply: str, state: str | None, agent: str = "notes") -> dict:
+    """The reply of a chat with one agent (not routed)."""
+    return {
+        "reply": reply,
+        "state": state,
+        "agent_id": agent,
+        "agent_name": agent,
+        "routed": False,
+        "reason": None,
+        "connected": [],
+    }
+
+
 def say(hub: TestClient, agent_id: str, message: str = "안녕", who: dict = USER) -> httpx.Response:
     return hub.post(f"/agents/{agent_id}/chat", json={"message": message}, headers=who)
 
@@ -126,7 +139,15 @@ def test_lg_home_agent_answers_through_the_home_runner():
     home.chat.append(httpx.Response(200, json={"reply": "거실 조명을 켰어요"}))
     with hub_for(runner=runtime, home=home) as hub:
         r = say(hub, "root", "거실 조명 켜 줘")
-        assert r.status_code == 200 and r.json() == {"reply": "거실 조명을 켰어요", "state": None}
+        assert r.status_code == 200 and r.json() == {
+            "reply": "거실 조명을 켰어요",
+            "state": None,
+            "agent_id": "root",
+            "agent_name": "LG Home Agent",
+            "routed": False,  # nobody else to ask: LG Home Agent answers as before
+            "reason": None,
+            "connected": [],
+        }
     assert home.calls == [
         (
             "POST",
@@ -210,7 +231,7 @@ def test_an_external_agent_continues_the_conversation_with_its_context():
     with hub_for(agent) as hub:
         discover_and_connect(hub, "http://notes.test")
         first = say(hub, "notes")
-        assert first.status_code == 200 and first.json() == {"reply": TABLE, "state": None}
+        assert first.status_code == 200 and first.json() == direct(TABLE, None)
         second = say(hub, "notes")
         alice = hub.post(
             "/auth/signup", json={"username": "alice", "name": "앨", "password": "secret1"}
@@ -259,7 +280,7 @@ def test_a_working_task_is_polled_until_it_is_done():
     with hub_for(agent, sleep=waits.append) as hub:
         discover_and_connect(hub, "http://notes.test")
         r = say(hub, "notes")
-    assert r.json() == {"reply": "정리했어요", "state": "TASK_STATE_COMPLETED"}
+    assert r.json() == direct("정리했어요", "TASK_STATE_COMPLETED")
     assert asked == ["SendMessage", "GetTask", "GetTask", "GetTask"]
     assert waits == [1.0, 2.0, 4.0]
 
@@ -305,7 +326,7 @@ def test_a_question_from_the_agent_is_answered_in_the_same_task():
         question = say(hub, "notes", "약속 잡아 줘").json()
         answer = say(hub, "notes", "12월 1일").json()
         after = say(hub, "notes", "고마워").json()
-    assert question == {"reply": "어느 날짜요?", "state": "TASK_STATE_INPUT_REQUIRED"}
+    assert question == direct("어느 날짜요?", "TASK_STATE_INPUT_REQUIRED")
     assert answer["reply"] == "12월 1일로 잡았어요"
     assert (sent[1]["taskId"], sent[1]["contextId"]) == ("t9", "c9")
     assert "taskId" not in sent[2] and sent[2]["contextId"] == "c9"  # that task is over

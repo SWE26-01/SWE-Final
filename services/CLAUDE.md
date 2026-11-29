@@ -45,7 +45,10 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Hub and agents borrow access tokens with their own Hub token. People talk to connected agents
   only through `POST /agents/{id}/chat` (`agenthub/chat.py`: root via `HUB_HOME_RUNNER_URL`,
   Studio agents via their runtime, external agents over A2A v1.0); chat text is never stored or
-  logged by the Hub.
+  logged by the Hub. `POST /agents/root/chat` is routed (`agenthub/router.py`): the Hub picks who
+  answers from the cards the person may see (Haiku, else keywords) and connects a picked agent
+  for them with its `context:` grants only, never `request:`/`device:` (logs: ids and the
+  decision kind only, never the text or the router's reason).
 - Studio (`studio/`): the LLM only fills the slot form (`studio/slots.py`, enums from the catalogs).
   It never writes device ids, permissions, settings, tools or paths: `studio/compile.py` does.
   Studio never makes an agent that owns devices (LG Home Agent owns them all; such a request is

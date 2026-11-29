@@ -1,0 +1,479 @@
+"""The routed chat of LG Home Agent (POST /agents/root/chat, agenthub/router.py): the Hub picks who
+answers each message from the Agent Cards the person can see (Claude Haiku, or keywords), connects
+that agent with its context: grants only if it is not connected yet, and passes the message on."""
+
+import hashlib
+import hmac
+import json
+import logging
+from collections.abc import Callable
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from support import ENV, USER, bearer
+from test_hub_chat import Runner
+
+from agenthub.context import Options
+from agenthub.main import create_app
+from agenthub.options import HubOptions
+from agenthub.router import Candidate, Hints, Skill, candidate, keywords
+from homeconfig import load_config
+
+CONFIG = load_config(env=ENV)
+SECRET = "router-secret"
+PARTNER_HOSTS = frozenset({"workout", "diet", "health"})
+PORTS = {"workout": 9101, "diet": 9102, "health": 9103}
+HUNGRY = "안녕 나 밥먹으려고 하는데 뭘 먹으면 될까"
+REASON = "식단 추천 질문이에요"
+
+
+def base(agent: str) -> str:
+    return f"http://{agent}:{PORTS[agent]}" if agent in PORTS else f"http://{agent}.test"
+
+
+SKILLS = {
+    "diet": [
+        {
+            "id": "diet.meal",
+            "name": "Meal balance",
+            "description": "Reads the meal log and shares only the meal balance",
+            "tags": [
+                "external",
+                "field:meal_balance",
+                "context:health.glucose_trend",
+                "request:input_select.living_announcement",
+            ],
+        },
+        {
+            "id": "diet.recommend",
+            "name": "메뉴 추천",
+            "description": "오늘 먹은 식사와 혈당 흐름을 보고 다음 식사 메뉴를 추천합니다",
+            "tags": ["recommend", "meals"],
+            "examples": ["뭘 먹으면 될까", "저녁 뭐 먹으면 좋을까"],
+        },
+    ],
+    "workout": [
+        {
+            "id": "workout.plan",
+            "name": "Workout plan",
+            "description": "Adjusts today's workout from health and meal context",
+            "tags": [
+                "external",
+                "field:session_state",
+                "context:health.body_state",
+                "request:input_boolean.living_tv",
+            ],
+        },
+        {
+            "id": "workout.recommend",
+            "name": "운동 추천",
+            "description": "오늘 계획과 몸 상태를 보고 할 운동을 추천합니다",
+            "tags": ["recommend", "workouts"],
+            "examples": ["오늘 운동 뭐 할까", "운동 추천해 줘"],
+        },
+    ],
+    "health": [
+        {
+            "id": "health.monitor",
+            "name": "Health monitor",
+            "description": "Watches heart rate, sleep, stress and glucose",
+            "tags": [
+                "external",
+                "field:glucose_trend",
+                "field:body_state",
+                "context:diet.meal_balance",
+                "request:input_boolean.bedroom_light",
+            ],
+        },
+        {
+            "id": "health.summary",
+            "name": "건강 상태 요약",
+            "description": "최근 기록으로 혈당과 몸 상태를 요약합니다",
+            "tags": ["recommend", "glucose"],
+            "examples": ["요즘 혈당 어때", "내 건강 상태 어때"],
+        },
+    ],
+    "notes": [
+        {
+            "id": "notes",
+            "name": "메모",
+            "description": "메모를 남기고 찾아 줍니다",
+            "tags": [],
+            "examples": ["메모 남겨 줘"],
+        }
+    ],
+}
+
+
+def card(agent: str) -> dict:
+    """A partner card (partners/partners/card.py), or a plain agent that asks for an API key."""
+    out = {
+        "name": agent,
+        "description": f"{agent} agent",
+        "supportedInterfaces": [
+            {"url": f"{base(agent)}/a2a/v1", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
+        ],
+        "skills": SKILLS[agent],
+    }
+    if agent == "notes":
+        out["securitySchemes"] = {
+            "ApiKey": {"apiKeySecurityScheme": {"location": "header", "name": "X-API-Key"}}
+        }
+        out["securityRequirements"] = [{"schemes": {"ApiKey": {"list": []}}}]
+    return out
+
+
+class Agents(httpx.BaseTransport):
+    """The cloud agents as the Hub sees them: cards, the token handoff and chats (TextPart)."""
+
+    def __init__(self) -> None:
+        self.keys: dict[str, str] = {}  # agent -> hub_key it was handed
+        self.chats: list[tuple[str, str, str]] = []  # (agent, authorization, text)
+        self.handoff_status = 200
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        agent = request.url.host.removesuffix(".test")
+        if request.method == "GET" and request.url.path == "/.well-known/agent-card.json":
+            return httpx.Response(200, json=card(agent))
+        body = json.loads(request.content) if request.content else {}
+        if request.url.path == "/hub/connection":
+            if request.method == "POST" and self.handoff_status == 200:
+                self.keys[agent] = body["hub_key"]
+            return httpx.Response(self.handoff_status if request.method == "POST" else 200)
+        if request.url.path == "/a2a/v1":
+            text = body["params"]["message"]["parts"][0]["text"]
+            self.chats.append((agent, request.headers.get("authorization", ""), text))
+            message = {
+                "messageId": "m",
+                "contextId": f"ctx-{agent}",
+                "role": "ROLE_AGENT",
+                "parts": [{"text": f"{agent}의 답"}],
+            }
+            return httpx.Response(
+                200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"message": message}}
+            )
+        return httpx.Response(404)
+
+
+class Llm:
+    """OpenRouter's chat completions: answers from `pick` (the request's prompt -> content)."""
+
+    def __init__(self, pick: Callable[[str], str] | None = None) -> None:
+        self.pick = pick or (lambda prompt: json.dumps({"agent": "root", "reason": "집 일"}))
+        self.requests: list[dict] = []
+        self.fail: Exception | int | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.requests.append(body | {"authorization": request.headers.get("authorization")})
+        if isinstance(self.fail, Exception):
+            raise self.fail
+        if isinstance(self.fail, int):
+            return httpx.Response(self.fail)
+        content = self.pick(body["messages"][1]["content"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    @property
+    def prompt(self) -> str:
+        return self.requests[-1]["messages"][1]["content"]
+
+
+def answer(agent: str, reason: str = REASON) -> Callable[[str], str]:
+    return lambda prompt: json.dumps({"agent": agent, "reason": reason}, ensure_ascii=False)
+
+
+def hub_with(
+    agents: Agents, llm: Llm | None = None, home: Runner | None = None, **router
+) -> TestClient:
+    transport = httpx.MockTransport(agents.handle_request)
+    options = Options(
+        hub_secret=SECRET,
+        partner_hosts=PARTNER_HOSTS,
+        a2a_transport=transport,
+        home_runner_url="http://home:18700",
+        home_runner_transport=httpx.MockTransport(home or Runner("home")),
+    )
+    hub_options = HubOptions(
+        secret=SECRET,
+        partner_hosts=PARTNER_HOSTS,
+        agent_transport=transport,
+        router_key="or-key" if llm is not None else "",
+        router_transport=httpx.MockTransport(llm) if llm is not None else None,
+        **router,
+    )
+    app = create_app(
+        CONFIG,
+        "sqlite://",
+        sync_cards=False,
+        card_transport=transport,
+        options=options,
+        hub_options=hub_options,
+    )
+    return TestClient(app)
+
+
+def discover(hub: TestClient, *agents: str, who: dict = USER) -> None:
+    for agent in agents:
+        r = hub.post("/agents/discover", json={"card_url": base(agent)}, headers=who)
+        assert r.status_code == 201, r.text
+
+
+def say(hub: TestClient, message: str, who: dict = USER) -> httpx.Response:
+    return hub.post("/agents/root/chat", json={"message": message}, headers=who)
+
+
+def key(connection_id: str) -> str:
+    return hmac.new(SECRET.encode(), connection_id.encode(), hashlib.sha256).hexdigest()
+
+
+def test_routed_to_the_diet_agent_which_is_connected_for_the_person():
+    agents, llm, home = Agents(), Llm(answer("diet")), Runner("home")
+    with hub_with(agents, llm, home) as hub:
+        discover(hub, "diet", "workout", "health")
+        r = say(hub, HUNGRY)
+        assert r.status_code == 200, r.text
+        conn = hub.get("/connections?agent_id=diet&active=true", headers=USER).json()[0]
+        audit = hub.get("/audit", headers=USER).json()
+    assert r.json() == {
+        "reply": "diet의 답",
+        "state": None,
+        "agent_id": "diet",
+        "agent_name": "diet",
+        "routed": True,
+        "reason": REASON,
+        "connected": [
+            {"id": "diet", "name": "diet", "permissions": ["context:health.glucose_trend"]}
+        ],
+    }
+    # The diet agent got the token handed over and the person's words, signed with its hub_key.
+    assert agents.keys["diet"] == key(conn["id"])
+    assert agents.chats == [("diet", f"Bearer {key(conn['id'])}", HUNGRY)]
+    assert home.calls == []  # LG Home Agent was not asked
+    connect = next(a for a in audit if a["action"] == "connect" and a["agent_id"] == "diet")
+    assert connect["detail"] == "auto: chat" and connect["actor"] == "home_user"
+
+    # What the LLM saw: every card's skills and examples, not the machine tags.
+    sent = llm.requests[0]
+    assert sent["model"] == "anthropic/claude-haiku-5.5" and sent["temperature"] == 0
+    assert sent["authorization"] == "Bearer or-key"
+    assert "뭘 먹으면 될까" in llm.prompt and "운동 추천" in llm.prompt and HUNGRY in llm.prompt
+    assert '"id": "root"' in llm.prompt
+    for machine in ("request:", "context:", "field:", '"external"'):
+        assert machine not in llm.prompt, machine
+
+
+def test_an_auto_connect_grants_context_fields_only_never_devices():
+    agents = Agents()
+    with hub_with(agents, Llm(answer("health"))) as hub:
+        discover(hub, "diet", "workout", "health")
+        r = say(hub, "요즘 혈당 어때")
+        assert r.json()["agent_id"] == "health"
+        conn = hub.get("/connections?agent_id=health&active=true", headers=USER).json()[0]
+        assert conn["permissions"] == ["context:diet.meal_balance"]
+        assert r.json()["connected"][0]["permissions"] == conn["permissions"]
+        assert not [p for p in conn["permissions"] if not p.startswith("context:")]
+        owners = hub.get("/ownership", headers=bearer("t-runtime")).json()
+        assert set(owners.values()) == {"root"}  # no device changed hands
+        # Asked again: already connected, nothing more is added.
+        again = say(hub, "내 건강 상태 어때")
+        assert again.json()["routed"] and again.json()["connected"] == []
+        conns = hub.get("/connections?agent_id=health", headers=USER).json()
+        assert len(conns) == 1
+
+
+def test_a_grant_on_an_agent_the_hub_does_not_know_is_left_out():
+    with hub_with(Agents(), Llm(answer("diet"))) as hub:
+        discover(hub, "diet")  # health is not registered
+        r = say(hub, HUNGRY)
+        assert r.status_code == 200 and r.json()["connected"][0]["permissions"] == []
+
+
+def test_keywords_decide_when_the_llm_fails():
+    for failure in (httpx.ConnectTimeout("slow"), 500):
+        agents, llm = Agents(), Llm(answer("diet"))
+        llm.fail = failure
+        with hub_with(agents, llm) as hub:
+            discover(hub, "diet", "workout", "health")
+            r = say(hub, HUNGRY)
+        assert r.status_code == 200, r.text
+        assert r.json()["agent_id"] == "diet" and r.json()["routed"] is True
+        assert len(llm.requests) == 1 and agents.chats[0][0] == "diet"
+
+
+def test_an_llm_answer_that_is_not_a_candidate_falls_back_to_keywords():
+    for content in ("diet 에이전트요", '{"agent": "ghost"}', '{"agent": 3}', "{oops}"):
+        agents = Agents()
+        with hub_with(agents, Llm(lambda prompt, c=content: c)) as hub:
+            discover(hub, "diet", "workout", "health")
+            r = say(hub, "오늘 운동 뭐 할까")
+        assert r.json()["agent_id"] == "workout", content
+
+
+def test_without_a_key_or_with_hub_router_off_only_keywords_decide():
+    llm = Llm(answer("health"))
+    with hub_with(Agents(), llm, router=False) as hub:
+        discover(hub, "diet", "workout", "health")
+        assert say(hub, HUNGRY).json()["agent_id"] == "diet"
+    assert llm.requests == []
+    with hub_with(Agents()) as hub:  # no OPENROUTER_API_KEY
+        discover(hub, "diet", "workout", "health")
+        assert say(hub, "오늘 운동 뭐 할까").json()["agent_id"] == "workout"
+
+
+def test_an_agent_that_needs_settings_is_not_connected():
+    agents, home = Agents(), Runner("home")
+    with hub_with(agents, Llm(answer("notes", "메모 요청이에요")), home) as hub:
+        discover(hub, "notes")
+        r = say(hub, "메모 남겨 줘")
+        assert r.status_code == 200, r.text
+        assert hub.get("/connections?agent_id=notes", headers=USER).json() == []
+    assert r.json()["agent_id"] == "root" and r.json()["routed"] is False
+    assert r.json()["connected"] == [] and r.json()["reason"] == "메모 요청이에요"
+    assert "notes 에이전트" in r.json()["reply"] and "설정" in r.json()["reply"]
+    assert agents.chats == [] and home.calls == []
+
+
+def test_a_failed_handoff_leaves_nothing_connected():
+    agents = Agents()
+    agents.handoff_status = 503
+    with hub_with(agents, Llm(answer("diet"))) as hub:
+        discover(hub, "diet")
+        r = say(hub, HUNGRY)
+        conns = hub.get("/connections?agent_id=diet", headers=USER).json()
+    assert r.json()["agent_id"] == "root" and "설정" in r.json()["reply"]
+    assert [c["active"] for c in conns] == [False] and agents.chats == []
+
+
+def test_a_device_request_still_goes_to_lg_home_agent_as_before():
+    home = Runner("home")
+    home.chat.append(httpx.Response(200, json={"reply": "거실 조명을 켰어요"}))
+    llm = Llm()  # answers root
+    with hub_with(Agents(), llm, home) as hub:
+        discover(hub, "diet", "workout", "health")
+        r = say(hub, "거실 조명 켜 줘")
+        assert hub.get("/connections?agent_id=diet", headers=USER).json() == []
+    assert r.json() == {
+        "reply": "거실 조명을 켰어요",
+        "state": None,
+        "agent_id": "root",
+        "agent_name": "LG Home Agent",
+        "routed": False,
+        "reason": None,
+        "connected": [],
+    }
+    assert home.calls == [
+        (
+            "POST",
+            "/chat",
+            {"id": "root", "port": 19040, "session": "hub-home_user", "message": "거실 조명 켜 줘"},
+        )
+    ]
+    with hub_with(Agents(), None, Runner("home")) as hub:  # keywords: the same
+        discover(hub, "diet", "workout", "health")
+        assert say(hub, "거실 조명 켜 줘").json()["agent_id"] == "root"
+        assert say(hub, "안녕").json()["agent_id"] == "root"
+
+
+def test_a_follow_up_stays_with_the_same_agent():
+    agents = Agents()
+    with hub_with(agents) as hub:  # keywords
+        discover(hub, "diet", "workout", "health")
+        assert say(hub, HUNGRY).json()["agent_id"] == "diet"
+        follow = say(hub, "다른 건 없어?").json()
+        assert follow["agent_id"] == "diet" and follow["reason"] == "앞의 대화를 이어 가요"
+        assert say(hub, "거실 조명 꺼 줘").json()["agent_id"] == "root"  # clearly for the home
+        assert say(hub, "다른 건 없어?").json()["agent_id"] == "root"  # the last was LG Home
+        r = hub.post("/auth/signup", json={"username": "alice", "name": "앨", "password": "pw1234"})
+        alice = bearer(r.json()["token"])
+        assert say(hub, "다른 건 없어?", alice).json()["agent_id"] == "root"  # her own hint
+
+    llm = Llm(answer("diet"))
+    with hub_with(Agents(), llm) as hub:
+        discover(hub, "diet", "workout", "health")
+        say(hub, HUNGRY)
+        assert "Conversation:" not in llm.prompt
+        say(hub, "다른 건 없어?")
+        assert "just talking with diet" in llm.prompt and "clearly for someone else" in llm.prompt
+
+
+def test_the_hint_lasts_fifteen_minutes():
+    now = [1000.0]
+    hints = Hints(clock=lambda: now[0])
+    hints.set("u", "diet")
+    now[0] += 14 * 60
+    assert hints.get("u") == "diet"
+    now[0] += 2 * 60
+    assert hints.get("u") is None
+
+
+def test_agents_the_person_may_not_see_are_never_picked():
+    agents, llm, home = Agents(), Llm(answer("notes")), Runner("home")
+    with hub_with(agents, llm, home) as hub:
+        r = hub.post("/auth/signup", json={"username": "alice", "name": "앨", "password": "pw1234"})
+        alice = bearer(r.json()["token"])
+        r = hub.post("/auth/signup", json={"username": "bob", "name": "밥", "password": "pw1234"})
+        bob = bearer(r.json()["token"])
+        discover(hub, "notes", who=alice)  # alice's own, not shared
+        r = say(hub, "메모 남겨 줘", bob)
+        assert r.status_code == 200 and r.json()["agent_id"] == "root"
+        assert llm.requests == []  # bob sees no agent but LG Home Agent: nothing to choose
+        discover(hub, "diet")
+        conn = {"agent_id": "diet", "permissions": []}
+        assert hub.post("/connections", json=conn, headers=USER).status_code == 201
+        r = say(hub, "메모 남겨 줘", bob)  # the LLM names notes: not his to pick
+        assert r.status_code == 200 and r.json()["agent_id"] == "root"
+        assert '"id": "diet"' in llm.prompt and '"notes"' not in llm.prompt
+        assert hub.get("/connections?agent_id=notes", headers=USER).json() == []
+        assert say(hub, "메모 남겨 줘", alice).json()["reply"].startswith("이 질문은 notes")
+
+
+def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)
+    agents = Agents()
+    with hub_with(agents, Llm(answer("diet"))) as hub:
+        discover(hub, "diet", "workout", "health")
+        assert say(hub, HUNGRY).json()["reason"] == REASON
+    with hub_with(Agents()) as hub:  # keywords, and a follow-up on the hint
+        discover(hub, "diet", "workout", "health")
+        say(hub, HUNGRY)
+        say(hub, "다른 건 없어?")
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("diet answers (llm)" in line for line in lines)
+    assert any("diet answers (keywords)" in line for line in lines)
+    assert any("diet answers (hint)" in line for line in lines)
+    for line in lines:
+        for secret in (HUNGRY, "밥먹으려고", REASON, "diet의 답", "다른 건 없어"):
+            assert secret not in line, line
+
+
+def test_keywords_read_cards_the_korean_way():
+    diet = candidate("diet", "diet", "Diet agent", card("diet"))
+    workout = candidate("workout", "workout", "Workout agent", card("workout"))
+    health = candidate("health", "health", "Health agent", card("health"))
+    every = [diet, workout, health]
+    assert keywords(HUNGRY, every).agent == "diet"
+    assert keywords("저녁 뭐 먹지?", every).agent == "diet"
+    assert keywords("운동 추천해 줘", every).agent == "workout"
+    assert keywords("요즘 혈당 어때", every).agent == "health"
+    assert keywords("수면 모드 켜 줘", every).agent == "root"  # a device of the home
+    assert keywords("좋은 아침이야", every).agent == "root"  # small talk
+    assert keywords("고마워", every, hint="diet").agent == "root"
+    assert keywords("날씨 어때", every).agent == "root"
+    # A Studio agent without a card: its built-in skills' names.
+    calendar = candidate("planner", "내 비서", "", None, [("Calendar", "일정 요약")])
+    assert keywords("내일 일정 알려줘", [*every, calendar]).agent == "planner"
+    # A plain card word (a particle after it does not matter).
+    notes = Candidate("notes", "notes", "", (Skill("메모", examples=("메모 남겨 줘",)),))
+    assert keywords("메모를 남기고 싶어", [*every, notes]).agent == "notes"
+
+
+def test_router_settings_come_from_the_environment():
+    options = HubOptions.from_env(
+        {"OPENROUTER_API_KEY": "or-1", "HUB_ROUTER_MODEL": "x/y", "HUB_ROUTER": "off"}
+    )
+    assert options.router is False and options.router_key == "or-1"
+    assert options.router_model == "x/y" and "or-1" not in repr(options)
+    default = HubOptions.from_env({})
+    assert default.router is True and default.router_model == "anthropic/claude-haiku-5.5"
+    assert default.router_base_url == "https://openrouter.ai/api/v1"
