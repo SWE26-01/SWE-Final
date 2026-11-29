@@ -12,11 +12,14 @@ import { Input } from "@workspace/ui/components/input"
 import { Label } from "@workspace/ui/components/label"
 import { Tabs, TabsList, TabsTrigger } from "@workspace/ui/components/tabs"
 
+import { BASE_PATH } from "../api.ts"
 import { reasonText } from "../labels.ts"
 
+/** Where to go after logging in: a path on this host (it carries the app's base path), else this app's start page. */
 function safeNext() {
-  const next = new URLSearchParams(window.location.search).get("next") || "/"
-  return next.startsWith("/") && !next.startsWith("//") ? next : "/"
+  const home = BASE_PATH || "/"
+  const next = new URLSearchParams(window.location.search).get("next") || home
+  return next.startsWith("/") && !next.startsWith("//") ? next : home
 }
 
 export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
@@ -28,7 +31,7 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
   const mismatch = signup && form.confirm !== "" && form.password !== form.confirm
 
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" }).then((r) => r.ok && window.location.replace(safeNext())).catch(() => null)
+    fetch(`${BASE_PATH}/api/auth/me`, { cache: "no-store" }).then((r) => r.ok && window.location.replace(safeNext())).catch(() => null)
   }, [])
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
@@ -43,7 +46,7 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
       ? { username: form.username.trim(), name: form.name.trim(), password: form.password }
       : { username: form.username.trim(), password: form.password }
     try {
-      const res = await fetch(`/api/auth/${mode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      const res = await fetch(`${BASE_PATH}/api/auth/${mode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       if (res.ok) return window.location.replace(safeNext())
       const data = await res.json().catch(() => ({}))
       setError(Array.isArray(data.detail) ? "아이디는 영문 소문자·숫자·_ 3~20자, 비밀번호는 6자 이상이에요" : reasonText(data.detail))

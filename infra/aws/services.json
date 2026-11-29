@@ -1,0 +1,308 @@
+{
+  "_comment": [
+    "The ECS services; render_taskdefs.py turns this into task definitions and create/update-service",
+    "requests (deploy.sh). Each service is one Fargate task (ARM64) whose containers share a network",
+    "namespace (127.0.0.1); the tasks find each other as <discovery>.swe.internal (Cloud Map).",
+    "image: ecr:<repo> is swe/<repo> in this account's ECR at the deployed tag; anything else as is.",
+    "secrets: all = every SSM /swe/env/* parameter except those named in environment and in",
+    "secrets_exclude; secret_map / secret_map_optional = env name -> /swe/env/<name> (optional ones only",
+    "if the parameter exists). ${DB_HOST} and ${CLOUD_URL} are filled in by deploy.sh. A container",
+    "with extra: <name> is deployed only with deploy.sh --extra <name>; extra_size is the task size then."
+  ],
+  "services": {
+    "core": {
+      "family": "swe-core",
+      "cpu": 512,
+      "memory": 2048,
+      "security_groups": ["swe-svc"],
+      "discovery": "core",
+      "grace": 120,
+      "load_balancers": [
+        {"target_group": "swe-hub", "container": "hub", "port": 8400},
+        {"target_group": "swe-studio", "container": "studio", "port": 8500},
+        {"target_group": "swe-collector", "container": "collector", "port": 8200}
+      ],
+      "containers": [
+        {
+          "name": "hub",
+          "image": "ecr:services",
+          "command": ["uvicorn", "agenthub.main:build", "--factory", "--host", "0.0.0.0", "--port", "8400"],
+          "ports": [8400],
+          "secrets": "all",
+          "environment": {
+            "POSTGRES_HOST": "${DB_HOST}",
+            "HUB_AGENTS_HOST": "home.swe.internal",
+            "HUB_COLLECTOR_URL": "http://127.0.0.1:8200",
+            "HUB_LAUNCHER_URL": "http://runtime.swe.internal:18700",
+            "HUB_HOME_RUNNER_URL": "http://home.swe.internal:18700",
+            "HUB_PARTNER_HOSTS": "partners.swe.internal",
+            "HUB_DISCOVER_HOSTS": "partners.swe.internal,ecosystem.swe.internal,runtime.swe.internal"
+          },
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8400/health', timeout=4)\""
+        },
+        {
+          "name": "studio",
+          "image": "ecr:services",
+          "command": ["uvicorn", "studio.main:build", "--factory", "--host", "0.0.0.0", "--port", "8500"],
+          "ports": [8500],
+          "secrets": "all",
+          "environment": {
+            "POSTGRES_HOST": "${DB_HOST}",
+            "STUDIO_HUB_URL": "http://127.0.0.1:8400",
+            "STUDIO_GENERATED_DIR": "/tmp/generated"
+          },
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8500/health', timeout=4)\""
+        },
+        {
+          "name": "collector",
+          "image": "ecr:services",
+          "command": ["uvicorn", "collector.main:build", "--factory", "--host", "0.0.0.0", "--port", "8200"],
+          "ports": [8200],
+          "secrets": "all",
+          "environment": {
+            "POSTGRES_HOST": "${DB_HOST}",
+            "AGENTS_HOST": "home.swe.internal",
+            "COLLECTOR_HUB_URL": "http://127.0.0.1:8400",
+            "COLLECTOR_DB": "/tmp/collector.sqlite"
+          },
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/health', timeout=4)\""
+        }
+      ]
+    },
+    "home": {
+      "family": "swe-home",
+      "cpu": 256,
+      "memory": 1024,
+      "security_groups": ["swe-svc"],
+      "discovery": "home",
+      "grace": 120,
+      "_comment": [
+        "The home, in AWS too: the LG Home Agent (root, :19040) and the runner's control API (:18700,",
+        "people's chats with root through the Hub) in the agents image (RUNNER_MODE=home), and the Device",
+        "Gateway with the virtual devices (:8100; CloudFront /gateway/devices reaches it). The devices",
+        "start in their initial state whenever the task starts."
+      ],
+      "load_balancers": [{"target_group": "swe-gateway", "container": "gateway", "port": 8100}],
+      "containers": [
+        {
+          "name": "agents",
+          "image": "ecr:agents",
+          "ports": [19040, 18700],
+          "secrets": "all",
+          "secrets_exclude": ["POSTGRES_PASSWORD", "HUB_SECRET", "HOME_USER_TOKEN", "STUDIO_TOKEN", "DEMO_PASSWORD", "GOOGLE_OAUTH_CLIENT_SECRET"],
+          "environment": {
+            "RUNNER_MODE": "home",
+            "AGENT_HUB_URL": "http://core.swe.internal:8400",
+            "EVENT_COLLECTOR_URL": "http://core.swe.internal:8200",
+            "DEVICE_GATEWAY_URL": "http://127.0.0.1:8100",
+            "LAUNCHER_HOST": "0.0.0.0",
+            "OPENCLAW_BIND": "lan"
+          },
+          "health": "node -e \"fetch('http://127.0.0.1:19040/plugins/a2a/.well-known/agent-card.json').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))\""
+        },
+        {
+          "name": "gateway",
+          "image": "ecr:services",
+          "command": ["uvicorn", "gateway.main:build", "--factory", "--host", "0.0.0.0", "--port", "8100"],
+          "ports": [8100],
+          "secrets": "all",
+          "secrets_exclude": ["POSTGRES_PASSWORD", "HUB_SECRET", "DEMO_PASSWORD", "GOOGLE_OAUTH_CLIENT_SECRET", "OPENROUTER_API_KEY"],
+          "environment": {"GATEWAY_HUB_URL": "http://core.swe.internal:8400"},
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=4)\""
+        }
+      ]
+    },
+    "partners": {
+      "family": "swe-partners",
+      "cpu": 256,
+      "memory": 1024,
+      "security_groups": ["swe-svc"],
+      "discovery": "partners",
+      "grace": 60,
+      "containers": [
+        {
+          "name": "workout",
+          "image": "ecr:partners",
+          "command": ["python", "-m", "partners", "workout"],
+          "ports": [9101],
+          "environment": {
+            "PUBLIC_URL": "http://partners.swe.internal:9101",
+            "HUB_URL": "http://core.swe.internal:8400",
+            "COLLECTOR_URL": "http://core.swe.internal:8200",
+            "ROOT_URL": "http://home.swe.internal:19040/plugins/a2a",
+            "WORKOUT_URL": "http://partners.swe.internal:9101",
+            "DIET_URL": "http://partners.swe.internal:9102",
+            "HEALTH_URL": "http://partners.swe.internal:9103"
+          },
+          "secret_map": {"SCENARIO_TOKEN": "SCENARIO_TOKEN"},
+          "secret_map_optional": {"OPENROUTER_API_KEY": "OPENROUTER_API_KEY", "PARTNER_LLM": "PARTNER_LLM", "PARTNER_LLM_MODEL": "PARTNER_LLM_MODEL"},
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/health', timeout=4)\""
+        },
+        {
+          "name": "diet",
+          "image": "ecr:partners",
+          "command": ["python", "-m", "partners", "diet"],
+          "ports": [9102],
+          "environment": {
+            "PUBLIC_URL": "http://partners.swe.internal:9102",
+            "HUB_URL": "http://core.swe.internal:8400",
+            "COLLECTOR_URL": "http://core.swe.internal:8200",
+            "ROOT_URL": "http://home.swe.internal:19040/plugins/a2a",
+            "WORKOUT_URL": "http://partners.swe.internal:9101",
+            "DIET_URL": "http://partners.swe.internal:9102",
+            "HEALTH_URL": "http://partners.swe.internal:9103"
+          },
+          "secret_map": {"SCENARIO_TOKEN": "SCENARIO_TOKEN"},
+          "secret_map_optional": {"OPENROUTER_API_KEY": "OPENROUTER_API_KEY", "PARTNER_LLM": "PARTNER_LLM", "PARTNER_LLM_MODEL": "PARTNER_LLM_MODEL"},
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/health', timeout=4)\""
+        },
+        {
+          "name": "health",
+          "image": "ecr:partners",
+          "command": ["python", "-m", "partners", "health"],
+          "ports": [9103],
+          "environment": {
+            "PUBLIC_URL": "http://partners.swe.internal:9103",
+            "HUB_URL": "http://core.swe.internal:8400",
+            "COLLECTOR_URL": "http://core.swe.internal:8200",
+            "ROOT_URL": "http://home.swe.internal:19040/plugins/a2a",
+            "WORKOUT_URL": "http://partners.swe.internal:9101",
+            "DIET_URL": "http://partners.swe.internal:9102",
+            "HEALTH_URL": "http://partners.swe.internal:9103"
+          },
+          "secret_map": {"SCENARIO_TOKEN": "SCENARIO_TOKEN"},
+          "secret_map_optional": {"OPENROUTER_API_KEY": "OPENROUTER_API_KEY", "PARTNER_LLM": "PARTNER_LLM", "PARTNER_LLM_MODEL": "PARTNER_LLM_MODEL"},
+          "health": "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9103/health', timeout=4)\""
+        }
+      ]
+    },
+    "ecosystem": {
+      "family": "swe-ecosystem",
+      "cpu": 256,
+      "memory": 1024,
+      "extra_size": {"browser": {"cpu": 512, "memory": 2048}},
+      "security_groups": ["swe-eco"],
+      "discovery": "ecosystem",
+      "grace": 60,
+      "_comment": [
+        "Unmodified open-source A2A agents (github.com/inference-gateway, multi-arch images) for the Hub's",
+        "catalog. They get only the OpenRouter key. Their ADK drops the model name's first segment, hence",
+        "openai/anthropic/... . Telemetry off: its Prometheus port would clash between containers of one",
+        "task. No health check: their images are not ours to probe."
+      ],
+      "containers": [
+        {
+          "name": "google-calendar",
+          "image": "ghcr.io/inference-gateway/google-calendar-agent:0.5.23",
+          "ports": [8081],
+          "environment": {
+            "A2A_SERVER_PORT": "8081",
+            "A2A_AGENT_URL": "http://ecosystem.swe.internal:8081/a2a",
+            "A2A_AGENT_CLIENT_PROVIDER": "openai",
+            "A2A_AGENT_CLIENT_BASE_URL": "https://openrouter.ai/api/v1",
+            "A2A_AGENT_CLIENT_MODEL": "openai/anthropic/claude-haiku-5.5",
+            "A2A_TELEMETRY_ENABLED": "false",
+            "A2A_ARTIFACTS_ENABLED": "false",
+            "GOOGLE_CALENDAR_MOCK_MODE": "true",
+            "GOOGLE_CALENDAR_TIMEZONE": "Asia/Seoul"
+          },
+          "secret_map": {"A2A_AGENT_CLIENT_API_KEY": "OPENROUTER_API_KEY"}
+        },
+        {
+          "name": "n8n",
+          "image": "ghcr.io/inference-gateway/n8n-agent:0.3.21",
+          "ports": [8082],
+          "environment": {
+            "A2A_SERVER_PORT": "8082",
+            "A2A_AGENT_URL": "http://ecosystem.swe.internal:8082/a2a",
+            "A2A_AGENT_CLIENT_PROVIDER": "openai",
+            "A2A_AGENT_CLIENT_BASE_URL": "https://openrouter.ai/api/v1",
+            "A2A_AGENT_CLIENT_MODEL": "openai/anthropic/claude-haiku-5.5",
+            "A2A_TELEMETRY_ENABLED": "false",
+            "A2A_ARTIFACTS_ENABLED": "false"
+          },
+          "secret_map": {"A2A_AGENT_CLIENT_API_KEY": "OPENROUTER_API_KEY"}
+        },
+        {
+          "name": "documentation",
+          "image": "ghcr.io/inference-gateway/documentation-agent:0.3.21",
+          "ports": [8083],
+          "environment": {
+            "A2A_SERVER_PORT": "8083",
+            "A2A_AGENT_URL": "http://ecosystem.swe.internal:8083/a2a",
+            "A2A_AGENT_CLIENT_PROVIDER": "openai",
+            "A2A_AGENT_CLIENT_BASE_URL": "https://openrouter.ai/api/v1",
+            "A2A_AGENT_CLIENT_MODEL": "openai/anthropic/claude-haiku-5.5",
+            "A2A_TELEMETRY_ENABLED": "false",
+            "A2A_ARTIFACTS_ENABLED": "false"
+          },
+          "secret_map": {"A2A_AGENT_CLIENT_API_KEY": "OPENROUTER_API_KEY"}
+        },
+        {
+          "name": "mock",
+          "image": "ghcr.io/inference-gateway/mock-agent:0.5.3",
+          "ports": [8084],
+          "environment": {
+            "A2A_SERVER_PORT": "8084",
+            "A2A_AGENT_URL": "http://ecosystem.swe.internal:8084/a2a",
+            "A2A_AGENT_CLIENT_PROVIDER": "openai",
+            "A2A_AGENT_CLIENT_BASE_URL": "https://openrouter.ai/api/v1",
+            "A2A_AGENT_CLIENT_MODEL": "openai/anthropic/claude-haiku-5.5",
+            "A2A_TELEMETRY_ENABLED": "false",
+            "A2A_ARTIFACTS_ENABLED": "false"
+          },
+          "secret_map": {"A2A_AGENT_CLIENT_API_KEY": "OPENROUTER_API_KEY"}
+        },
+        {
+          "name": "browser",
+          "extra": "browser",
+          "essential": false,
+          "image": "ghcr.io/inference-gateway/browser-agent:lightpanda-0.8.20",
+          "ports": [8085],
+          "environment": {
+            "A2A_SERVER_PORT": "8085",
+            "A2A_AGENT_URL": "http://ecosystem.swe.internal:8085/a2a",
+            "A2A_AGENT_CLIENT_PROVIDER": "openai",
+            "A2A_AGENT_CLIENT_BASE_URL": "https://openrouter.ai/api/v1",
+            "A2A_AGENT_CLIENT_MODEL": "openai/anthropic/claude-haiku-5.5",
+            "A2A_TELEMETRY_ENABLED": "false",
+            "A2A_ARTIFACTS_ENABLED": "false"
+          },
+          "secret_map": {"A2A_AGENT_CLIENT_API_KEY": "OPENROUTER_API_KEY"}
+        }
+      ]
+    },
+    "runtime": {
+      "family": "swe-runtime",
+      "cpu": 256,
+      "memory": 1024,
+      "security_groups": ["swe-run"],
+      "discovery": "runtime",
+      "grace": 90,
+      "_comment": "Agents made in Studio (light agents): the agents image in RUNNER_MODE=cloud. CloudFront /agents/* serves their cards and A2A at PUBLIC_BASE_URL.",
+      "load_balancers": [{"target_group": "swe-runtime", "container": "runner", "port": 18700}],
+      "containers": [
+        {
+          "name": "runner",
+          "image": "ecr:agents",
+          "ports": [18700],
+          "environment": {
+            "RUNNER_MODE": "cloud",
+            "PUBLIC_BASE_URL": "${CLOUD_URL}",
+            "LAUNCHER_HOST": "0.0.0.0",
+            "AGENT_HUB_URL": "http://core.swe.internal:8400",
+            "EVENT_COLLECTOR_URL": "http://core.swe.internal:8200",
+            "ROOT_AGENT_URL": "http://home.swe.internal:19040/plugins/a2a"
+          },
+          "secret_map": {"RUNTIME_TOKEN": "RUNTIME_TOKEN", "OPENROUTER_API_KEY": "OPENROUTER_API_KEY"},
+          "secret_map_optional": {
+            "AGENT_MODEL": "AGENT_MODEL",
+            "GOOGLE_OAUTH_CLIENT_ID": "GOOGLE_OAUTH_CLIENT_ID",
+            "GOOGLE_OAUTH_CLIENT_SECRET": "GOOGLE_OAUTH_CLIENT_SECRET"
+          },
+          "health": "node -e \"fetch('http://127.0.0.1:18700/health').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\""
+        }
+      ]
+    }
+  }
+}

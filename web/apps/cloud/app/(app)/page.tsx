@@ -15,8 +15,9 @@ import { Input } from "@workspace/ui/components/input"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 
 import { useData } from "@/components/data"
+import { NewAgentButton } from "@/components/new-agent-button"
 
-const QUICK = ["회의", "수면", "커피", "외출", "절전"]
+const QUICK = ["운동", "식단", "건강", "수면", "거실"]
 
 export default function Home() {
   const { agents, popular, devices, online, openAgent, reload } = useData()
@@ -97,6 +98,7 @@ export default function Home() {
           ))}
         </div>
       </section>
+      <NewAgentButton />
     </div>
   )
 }

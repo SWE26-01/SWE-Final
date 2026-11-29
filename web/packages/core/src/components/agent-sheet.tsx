@@ -2,9 +2,9 @@
 
 // One agent, in a sheet over whatever the person was looking at (a bottom drawer on phones):
 // overview (devices, shared state, who made it, routine), chat, connection (approve permissions,
-// connect, hand devices over, disconnect) and activity (Hub record + Collector request flows).
-// Both apps use it: Agent Cloud and the smart home app.
-import { Clock, Lock, Share2, Trash2 } from "lucide-react"
+// give the settings it needs, connect, hand devices over, disconnect), settings and activity (Hub
+// record + Collector request flows). Both apps use it: Agent Cloud and the smart home app.
+import { Check, Clock, Loader2, Lock, LogIn, Share2, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -14,6 +14,8 @@ import { Button } from "@workspace/ui/components/button"
 import { Checkbox } from "@workspace/ui/components/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@workspace/ui/components/drawer"
+import { Input } from "@workspace/ui/components/input"
+import { Label } from "@workspace/ui/components/label"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@workspace/ui/components/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@workspace/ui/components/tabs"
 import { Textarea } from "@workspace/ui/components/textarea"
@@ -24,23 +26,121 @@ import { useIsMobile } from "../hooks/use-mobile.ts"
 import { kindIcon } from "../icons.tsx"
 import {
   FIELDS, ORIGINS, ROLES, SKILLS, actionLine, actionText, agentNote, codeText, countText, dateText, deviceName, displayName, isRoutine,
-  kindOf, makerText, nameOf, permission, spaceName, stateText, timeAgo,
+  kindOf, makerText, nameOf, permission, spaceName, stateOf, stateText, timeAgo,
 } from "../labels.ts"
-import type { Agent, Device, Flow } from "../types.ts"
+import { fieldStatus, isGoogleSignIn, missingSettings, typedSettings } from "../settings.ts"
+import type { Agent, Connection, Device, Flow, SettingField, SettingsStatus } from "../types.ts"
 import { AgentAvatar, Status, StarButton } from "./bits.tsx"
 import { useConfirm } from "./confirm.tsx"
 import { Markdown } from "./markdown.tsx"
 
+/** Off to Google's sign-in page (the Hub makes the address); Google comes back to Agent Cloud's callback route. */
+async function connectGoogle(body: { agent_id: string } | { connection_id: string }) {
+  const { url } = await api<{ url?: string }>("hub/oauth/google/start", { method: "POST", body })
+  if (!isGoogleSignIn(url)) throw new Error("Google 로그인 주소를 받지 못했어요")
+  window.location.assign(url)
+}
+
+/** The settings an agent asks for: text, secret (never shown back, only 저장됨) and a Google account. */
+function SettingsFields({ schema, values, status, disabled, onChange, onGoogle }: {
+  schema: SettingField[]
+  values: Record<string, string>
+  status?: SettingsStatus | null
+  disabled?: boolean
+  onChange: (name: string, value: string) => void
+  onGoogle: () => Promise<void>
+}) {
+  const [google, setGoogle] = useState(false)
+  const signIn = async () => {
+    setGoogle(true)
+    try {
+      await onGoogle() // leaves the page on success
+    } catch (err) {
+      toast.error((err as Error).message)
+      setGoogle(false)
+    }
+  }
+  return (
+    <div className="grid gap-3">
+      {schema.map((f) => {
+        const saved = fieldStatus(status, f.name)
+        if (f.type === "oauth") {
+          return (
+            <div key={f.name} className="grid gap-2 rounded-xl border bg-card p-3">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                {f.label}
+                {f.required && <Badge variant="outline">필수</Badge>}
+              </span>
+              {saved.saved && (
+                <p className="flex items-center gap-1.5 text-sm font-medium text-primary">
+                  <Check className="size-4" />Google 계정 연결됨{saved.email ? ` (${saved.email})` : ""}
+                </p>
+              )}
+              <Button type="button" variant={saved.saved ? "outline" : "default"} size="sm" className="w-fit" disabled={disabled || google} onClick={() => void signIn()}>
+                {google ? <Loader2 className="animate-spin" /> : <LogIn />}
+                {saved.saved ? "다른 Google 계정 연결" : "Google 계정 연결"}
+              </Button>
+              {f.help && <small className="text-xs text-muted-foreground">{f.help}</small>}
+            </div>
+          )
+        }
+        return (
+          <div key={f.name} className="grid gap-1.5">
+            <Label htmlFor={`setting-${f.name}`}>
+              {f.label}
+              {f.required && <span className="text-destructive" aria-hidden="true">*</span>}
+              {saved.saved && <Badge variant="secondary">저장됨</Badge>}
+            </Label>
+            <Input
+              id={`setting-${f.name}`}
+              type={f.type === "secret" ? "password" : "text"}
+              autoComplete={f.type === "secret" ? "new-password" : "off"}
+              required={f.required && !saved.saved}
+              value={values[f.name] ?? ""}
+              placeholder={saved.saved ? "바꾸려면 새로 입력하세요" : undefined}
+              onChange={(e) => onChange(f.name, e.target.value)}
+              disabled={disabled}
+            />
+            {f.help && <small className="text-xs text-muted-foreground">{f.help}</small>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function TokenDialog({ result, agent, onClose }: { result: any; agent: Agent; onClose: () => void }) {
+  // Agents on the Hub's partner hosts get their token from the Hub itself (spec 6): it never reaches the screen.
+  const launch = typeof result.launch === "string" ? result.launch : ""
+  const handedOver = !result.token && launch === "handed_over"
+  const handoverFailed = !result.token && launch.startsWith("handover_failed")
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{displayName(agent)} 연결됨</DialogTitle>
           <DialogDescription>
-            {result.token ? "이 에이전트의 토큰은 지금 한 번만 보여 드려요. Agent Cloud에는 해시만 남아요." : `기본 에이전트는 .env에 있는 자기 토큰(${result.token_env})을 그대로 써요.`}
+            {handedOver
+              ? "에이전트에게 전달했어요. Agent Cloud가 토큰을 에이전트에게 바로 넘겨서 화면에는 나타나지 않아요."
+              : handoverFailed
+                ? "에이전트에게 토큰을 전달하지 못했어요. 연결은 유지돼요."
+                : result.token
+                  ? "이 에이전트의 토큰은 지금 한 번만 보여 드려요. Agent Cloud에는 해시만 남아요."
+                  : `기본 에이전트는 .env에 있는 자기 토큰(${result.token_env})을 그대로 써요.`}
           </DialogDescription>
         </DialogHeader>
+        {handedOver && (
+          <p className="flex items-center gap-2.5 rounded-xl bg-primary/10 p-3 text-sm font-semibold text-primary">
+            <Check className="size-5 shrink-0" />에이전트에게 전달했어요
+          </p>
+        )}
+        {handoverFailed && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              {launch.replace(/^handover_failed:?\s*/, "") || "에이전트가 답하지 않았어요"}. 에이전트가 켜져 있는지 확인하고, 연결을 해제한 뒤 다시 연결하세요.
+            </AlertDescription>
+          </Alert>
+        )}
         {result.token && (
           <>
             <code className="block rounded-lg border border-dashed border-primary/40 bg-muted/50 p-3 font-mono text-xs break-all select-all">{result.token}</code>
@@ -61,17 +161,27 @@ function TokenDialog({ result, agent, onClose }: { result: any; agent: Agent; on
   )
 }
 
+const PERMISSION_GROUPS = [
+  { kind: "request", title: "LG Home Agent에게 부탁할 기기" },
+  { kind: "context", title: "읽을 다른 에이전트의 상태" },
+  { kind: "device", title: "맡을 기기" },
+]
+
 /** Approve permissions and connect (install), or disconnect. */
 export function ConnectPanel({ agent, devices, agents, onChanged }: { agent: Agent; devices?: Device[] | null; agents?: Agent[] | null; onChanged: () => void }) {
   const [picked, setPicked] = useState(() => new Set(agent.permissions))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Error | null>(null)
   const [result, setResult] = useState<any>(null)
+  const [values, setValues] = useState<Record<string, string>>({})
   const [dialog, ask] = useConfirm()
   const permsKey = agent.permissions.join("|")
   useEffect(() => {
     setPicked(new Set(agent.permissions))
   }, [agent.id, permsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const schema = agent.settings_schema ?? []
+  // Required settings block connecting until given (a Google account: until the Hub reports it).
+  const missing = agent.connected ? [] : missingSettings(schema, values, agent.settings_status)
 
   const step = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -85,7 +195,11 @@ export function ConnectPanel({ agent, devices, agents, onChanged }: { agent: Age
       onChanged()
     }
   }
-  const connectNow = () => api("hub/connections", { method: "POST", body: { agent_id: agent.id, permissions: [...picked] } })
+  const connectNow = () =>
+    api("hub/connections", {
+      method: "POST",
+      body: { agent_id: agent.id, permissions: [...picked], ...(schema.length ? { settings: typedSettings(values) } : {}) },
+    })
   const connected = (r: any) => {
     setResult(r)
     toast.success(`${displayName(agent)}을(를) 우리 집에 연결했어요`)
@@ -156,6 +270,7 @@ export function ConnectPanel({ agent, devices, agents, onChanged }: { agent: Age
       return n
     })
 
+  const perms = agent.permissions.map((p) => ({ p, ...permission(p, devices) }))
   return (
     <section className="grid gap-3" aria-label="Connection">
       <div className="flex items-center justify-between">
@@ -163,34 +278,61 @@ export function ConnectPanel({ agent, devices, agents, onChanged }: { agent: Age
         <Badge variant="secondary">{agent.permissions.length}개</Badge>
       </div>
       {agent.permissions.length === 0 && <p className="text-sm text-muted-foreground">요청한 권한이 없어요.</p>}
-      <ul className="grid gap-2">
-        {agent.permissions.map((p) => {
-          const perm = permission(p, devices)
-          const Icon = perm.kind === "context" ? Share2 : kindIcon(kindOf(perm.id))
-          return (
-            <li key={p}>
-              <label className="flex cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-disabled:cursor-default">
-                <Checkbox checked={agent.connected || picked.has(p)} disabled={agent.connected || busy} onCheckedChange={() => toggle(p)} />
-                <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></span>
-                <span className="grid">
-                  <strong className="text-sm">{perm.label}</strong>
-                  <small className="text-xs text-muted-foreground">{perm.detail}</small>
-                </span>
-              </label>
-            </li>
-          )
-        })}
-      </ul>
+      {PERMISSION_GROUPS.map(({ kind, title }) => {
+        const group = perms.filter((x) => x.kind === kind)
+        if (group.length === 0) return null
+        return (
+          <div key={kind} className="grid gap-2">
+            <h4 className="text-xs font-semibold text-muted-foreground">{title}</h4>
+            <ul className="grid gap-2">
+              {group.map((perm) => {
+                const Icon = perm.kind === "context" ? Share2 : kindIcon(kindOf(perm.id, devices))
+                return (
+                  <li key={perm.p}>
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-disabled:cursor-default">
+                      <Checkbox checked={agent.connected || picked.has(perm.p)} disabled={agent.connected || busy} onCheckedChange={() => toggle(perm.p)} />
+                      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></span>
+                      <span className="grid min-w-0">
+                        <strong className="text-sm">{perm.label}</strong>
+                        <small className="text-xs text-muted-foreground">{perm.detail}</small>
+                      </span>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )
+      })}
+      {!agent.connected && schema.length > 0 && (
+        <div className="grid gap-2">
+          <h4 className="text-xs font-semibold text-muted-foreground">연결할 때 필요한 설정</h4>
+          <SettingsFields
+            schema={schema}
+            values={values}
+            status={agent.settings_status}
+            disabled={busy}
+            onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))}
+            onGoogle={() => connectGoogle({ agent_id: agent.id })}
+          />
+        </div>
+      )}
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* stays in reach at the bottom of a phone's drawer, however long the list */}
+      <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-2 bg-background/95 px-1 py-2 backdrop-blur">
         {agent.connected ? (
           <Button variant="outline" disabled={busy} onClick={disconnect}>연결 해제</Button>
         ) : (
-          <Button disabled={busy} onClick={connect}>{busy ? "처리 중…" : "우리 집에 연결"}</Button>
+          <Button disabled={busy || missing.length > 0} onClick={connect}>{busy ? "처리 중…" : "우리 집에 연결"}</Button>
+        )}
+        {missing.length > 0 && (
+          <span className="w-full text-xs text-muted-foreground">
+            먼저 {missing.map((f) => f.label).join(", ")}{missing.some((f) => f.type === "oauth") ? "을(를) 연결하거나 입력해 주세요" : "을(를) 입력해 주세요"}
+          </span>
         )}
         {agent.url && <Button variant="ghost" disabled={busy} onClick={refresh}>카드 새로 읽기</Button>}
         {agent.origin !== "platform" && agent.mine && (
@@ -199,6 +341,51 @@ export function ConnectPanel({ agent, devices, agents, onChanged }: { agent: Age
       </div>
       {dialog}
       {result && <TokenDialog result={result} agent={agent} onClose={() => setResult(null)} />}
+    </section>
+  )
+}
+
+/** A connected agent's settings, changed later (PUT /connections/{id}/settings). Secrets show only as 저장됨. */
+function SettingsPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }) {
+  const id = agent.connection_id
+  const conns = useApi<Connection[]>(id ? `hub/connections?agent_id=${encodeURIComponent(agent.id)}&active=true` : null)
+  const status = conns.data?.find((c) => c.id === id)?.settings_status ?? null
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const schema = agent.settings_schema ?? []
+  const changed = typedSettings(values)
+  if (!agent.connected || !id) return <p className="text-sm text-muted-foreground">우리 집에 연결하면 설정을 바꿀 수 있어요.</p>
+  const save = async () => {
+    setBusy(true)
+    try {
+      await api(`hub/connections/${id}/settings`, { method: "PUT", body: { settings: changed } })
+      setValues({})
+      toast.success("설정을 저장했어요")
+      void conns.reload()
+      onChanged()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="grid gap-4" aria-label="설정">
+      <SettingsFields
+        schema={schema}
+        values={values}
+        status={status}
+        disabled={busy}
+        onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))}
+        onGoogle={() => connectGoogle({ connection_id: id })}
+      />
+      {schema.some((f) => f.type !== "oauth") && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button disabled={busy || Object.keys(changed).length === 0} onClick={() => void save()}>{busy ? "저장하는 중…" : "저장"}</Button>
+          <small className="text-xs text-muted-foreground">비밀 값은 다시 보여 주지 않아요. 바꿀 값만 새로 입력하세요.</small>
+        </div>
+      )}
+      {conns.error && <Alert variant="destructive"><AlertDescription>{conns.error.message}</AlertDescription></Alert>}
     </section>
   )
 }
@@ -230,7 +417,7 @@ export function ShareToggle({ agent, onChanged }: { agent: Agent; onChanged: (a?
   )
 }
 
-/** A routine agent (asks the Root Agent at a time of day): run it now. */
+/** A routine agent (asks the LG Home Agent at a time of day): run it now. */
 export function RoutineRun({ agent, onChanged }: { agent: Agent; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   if (!isRoutine(agent)) return null
@@ -252,7 +439,7 @@ export function RoutineRun({ agent, onChanged }: { agent: Agent; onChanged: () =
     <div className="flex flex-wrap items-center gap-3 rounded-xl border p-3">
       <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary"><Clock className="size-4" /></span>
       <p className="grid min-w-40 flex-1 text-sm">
-        <strong>정해진 시각에 Root Agent에게 부탁해요</strong>
+        <strong>정해진 시각에 LG Home Agent에게 부탁해요</strong>
         <small className="text-muted-foreground">{agent.connected ? agent.description : "연결해야 실행할 수 있어요."}</small>
       </p>
       <Button size="sm" disabled={busy || !agent.connected} onClick={run}>{busy ? "실행 중…" : "지금 실행"}</Button>
@@ -273,8 +460,9 @@ function Overview({ agent, devices, onChanged }: { agent: Agent; devices?: Devic
           <ul className="divide-y rounded-xl border bg-card">
             {agent.owned_devices.map((id) => {
               const dev = devices?.find((d) => d.entity === id)
-              const Icon = kindIcon(kindOf(id))
-              const on = dev?.state === "on"
+              const kind = kindOf(id, devices)
+              const Icon = kindIcon(kind)
+              const on = Boolean(dev && stateOf(kind, dev.state, dev.attributes).on)
               return (
                 <li key={id} className="flex items-center gap-3 p-3">
                   <span className={cn("grid size-9 place-items-center rounded-lg", on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}><Icon className="size-4" /></span>
@@ -282,7 +470,7 @@ function Overview({ agent, devices, onChanged }: { agent: Agent; devices?: Devic
                     <strong>{deviceName(id, devices)}</strong>
                     <small className="text-muted-foreground">{spaceName(dev?.space)}</small>
                   </span>
-                  <Badge variant={on ? "default" : "secondary"}>{stateText(dev ? { ...dev } : null) || "—"}</Badge>
+                  <Badge variant={on ? "default" : "secondary"}>{stateText(dev) || "—"}</Badge>
                 </li>
               )
             })}
@@ -460,7 +648,7 @@ function Activity({ agentId, agents, devices }: { agentId: string; agents?: Agen
   )
 }
 
-export type AgentTab = "overview" | "chat" | "connect" | "activity"
+export type AgentTab = "overview" | "chat" | "connect" | "settings" | "activity"
 
 /** Open with an agent id; close with onClose. */
 export function AgentSheet({
@@ -506,8 +694,10 @@ export function AgentSheet({
           <Tabs value={tab} onValueChange={(v) => setTab(v as AgentTab)}>
             <TabsList className="w-full">
               <TabsTrigger value="overview">개요</TabsTrigger>
-              {agent.origin !== "external" && <TabsTrigger value="chat">대화</TabsTrigger>}
+              {/* the Hub chats with home and Studio agents, and with external A2A agents once connected */}
+              {(agent.origin !== "external" || agent.connected) && <TabsTrigger value="chat">대화</TabsTrigger>}
               <TabsTrigger value="connect">연결</TabsTrigger>
+              {agent.connected && (agent.settings_schema?.length ?? 0) > 0 && <TabsTrigger value="settings">설정</TabsTrigger>}
               <TabsTrigger value="activity">활동</TabsTrigger>
             </TabsList>
             <TabsContent value="overview" className="pt-3"><Overview agent={agent} devices={devices} onChanged={changed} /></TabsContent>
@@ -515,6 +705,7 @@ export function AgentSheet({
             <TabsContent value="connect" className="pt-3">
               {agent.removed ? <p className="text-sm text-muted-foreground">삭제된 에이전트예요.</p> : <ConnectPanel agent={agent} devices={devices} agents={agents} onChanged={changed} />}
             </TabsContent>
+            <TabsContent value="settings" className="pt-3"><SettingsPanel agent={agent} onChanged={changed} /></TabsContent>
             <TabsContent value="activity" className="pt-3"><Activity agentId={agent.id} agents={agents} devices={devices} /></TabsContent>
           </Tabs>
         </>

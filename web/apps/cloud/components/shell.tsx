@@ -1,15 +1,17 @@
 "use client"
 
 // Agent Cloud's frame: the top bar (sections, the smart home app, theme, account) and the agent
-// sheet, opened over any page by ?agent=<id>&panel=<tab>.
+// sheet, opened over any page by ?agent=<id>&panel=<tab>. Coming back from Google (?oauth=) says how it went.
 import { LogOut, Monitor, Moon, Network, Smartphone, Sun, User } from "lucide-react"
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
+import { toast } from "sonner"
 
 import { logout } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
+import { useLinks } from "@workspace/core/components/links"
 import { Avatar, AvatarFallback } from "@workspace/ui/components/avatar"
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -29,10 +31,9 @@ const SECTIONS = [
   { href: "/scenario", label: "시나리오" },
 ]
 
-export const HOME_APP_URL = process.env.NEXT_PUBLIC_HOME_APP_URL || "http://127.0.0.1:3001"
-
 function UserMenu() {
   const { me } = useData()
+  const links = useLinks()
   const { theme, setTheme } = useTheme()
   const initial = (me?.name ?? "?").slice(0, 1)
   return (
@@ -49,7 +50,7 @@ function UserMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild><Link href="/my"><User />내 에이전트</Link></DropdownMenuItem>
-        <DropdownMenuItem asChild><a href={HOME_APP_URL}><Smartphone />스마트홈 앱</a></DropdownMenuItem>
+        <DropdownMenuItem asChild><a href={links.home}><Smartphone />스마트홈 앱</a></DropdownMenuItem>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger><Sun />테마</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
@@ -65,6 +66,25 @@ function UserMenu() {
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/** Back from Google (app/api/oauth/google/callback): say how it went, once. */
+function OauthNotice() {
+  const params = useSearchParams()
+  const router = useRouter()
+  const pathname = usePathname()
+  const result = params.get("oauth")
+  useEffect(() => {
+    if (!result) return
+    if (result === "google") toast.success("Google 계정을 연결했어요")
+    else if (result === "denied") toast("Google 계정 연결을 취소했어요")
+    else toast.error("Google 계정을 연결하지 못했어요. 다시 시도해 주세요")
+    const next = new URLSearchParams(params.toString())
+    next.delete("oauth")
+    const query = next.toString()
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+  }, [result]) // eslint-disable-line react-hooks/exhaustive-deps
+  return null
 }
 
 function SheetHost() {
@@ -88,6 +108,7 @@ function SheetHost() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
+  const links = useLinks()
   return (
     <div className="flex min-h-svh flex-col bg-[radial-gradient(70%_40%_at_10%_0%,color-mix(in_oklch,var(--primary)_9%,transparent),transparent)]">
       <header className="sticky top-0 z-30 border-b bg-background/75 backdrop-blur-xl">
@@ -115,7 +136,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </nav>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" asChild><a href={HOME_APP_URL} aria-label="스마트홈 앱"><Smartphone /></a></Button>
+              <Button variant="ghost" size="icon" asChild><a href={links.home} aria-label="스마트홈 앱"><Smartphone /></a></Button>
             </TooltipTrigger>
             <TooltipContent>스마트홈 앱</TooltipContent>
           </Tooltip>
@@ -124,6 +145,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-20">{children}</main>
       <SheetHost />
+      <OauthNotice />
     </div>
   )
 }

@@ -4,6 +4,9 @@
 에이전트 메시지 규칙은 [spec/home-a2a.md](../spec/home-a2a.md), 이 문서는 그 위의 이름·값·HTTP API를 정한다.
 값을 바꿀 때는 이 문서를 먼저 고친다.
 
+**실행 위치(2026-11-30):** 로컬 노트북에서는 아무것도 띄우지 않는다. 백엔드 전부(LG Home Agent와 가상 집(Device Gateway)을
+포함)는 AWS ECS, 화면 세 개는 Vercel이다. 로컬 `docker compose`는 개발용으로만 남는다.
+
 시나리오는 가상의 예시다. 제2형 당뇨로 식단과 운동을 관리하는 직장인이 19:10에 라면과 김밥으로 늦은 저녁을 먹는다.
 오늘 운동 계획은 하체 근력 40분이다. 어느 에이전트도 전체 상황을 혼자 알지 못한다.
 
@@ -11,7 +14,7 @@
 
 | id | 이름(화면) | 어디서 | 포트 | 가진 데이터(원본은 밖으로 안 나감) |
 |---|---|---|---|---|
-| `root` | LG Home Agent | 집(runner) | 19040 | 집 기기 11개의 주인 |
+| `root` | LG Home Agent | AWS `home` 서비스(runner, 가상 집과 함께) | 19040 | 집 기기 11개의 주인 |
 | `workout` | 운동 에이전트 | 클라우드(partners) | 9101 | 인바디, 운동 기록, 오늘 계획 |
 | `diet` | 식단 에이전트 | 클라우드(partners) | 9102 | 식사 기록 |
 | `health` | 건강 에이전트 | 클라우드(partners) | 9103 | 심박, 수면, 스트레스, 혈당 |
@@ -127,7 +130,7 @@ type InboxItem = {
 | POST | `/sim/scene {run, scene, clock}` | Bearer `SCENARIO_TOKEN` | 그 장면을 이끄는 에이전트만 일을 시작하고, 자기 A2A 흐름이 끝나면 `{ok, request_id}`를 돌려준다 |
 | GET | `/health` | 없음 | `{ok, ready}` (`ready` = Hub 토큰을 받았는가) |
 
-### 5.4 집 runner (:18700, Bearer `RUNTIME_TOKEN`)
+### 5.4 runner (:18700, Bearer `RUNTIME_TOKEN`)
 
 지금 launcher와 같은 계약에 두 가지를 더한다.
 - `POST /launch {id, token, files?}`: `files`(`{"openclaw.json5": "...", "AGENTS.md": "...", "agent.json": "..."}`)가 있으면
@@ -197,8 +200,7 @@ type InboxItem = {
 | `SCENARIO_TOKEN` | Hub, partners | 시나리오 실행기 → 에이전트 `/sim/*` |
 | `PARTNER_LLM` | partners | `on`(기본) / `off`(고정 문장만, 테스트·리허설) |
 | `HUB_SIGNUP_CODE` | Hub | 비어 있지 않으면 회원가입에 이 코드가 필요 |
-| `CLOUD_URL` | 집(하이브리드) | CloudFront 주소 |
-| `HOME_LINK_TOKEN` | 집 bridge, 클라우드 relay | homelink 인증 |
+| `CLOUD_URL` | 스크립트, 문서 | CloudFront 주소(백엔드 공개 주소, `infra/aws/60_edge.sh`가 알려 줌) |
 | `DEMO_PASSWORD` | `scripts/demo_seed.sh` | 체험용 계정 `lg01`~`lg10`의 비밀번호 |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Hub | Google 계정 연결용 OAuth 클라이언트(없으면 버튼이 "설정되지 않음") |
 | `GOOGLE_OAUTH_REDIRECT_URI` | Hub, Agent Cloud | Agent Cloud 주소 + `/api/oauth/google/callback` |

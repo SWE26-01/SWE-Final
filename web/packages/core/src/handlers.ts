@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest, { params }: Params<{ service: 
     if (!token) return problem(503, "NO_TOKEN", `the screen server has no token for ${service}`)
   }
   const url = `${target.url().replace(/\/+$/, "")}/${path}${new URL(request.url).search}`
-  const body = request.method === "POST" ? await request.text() : undefined
+  const body = request.method === "POST" || request.method === "PUT" ? await request.text() : undefined
   try {
     const res = await fetch(url, {
       method: request.method,
@@ -72,6 +72,42 @@ export async function authPost(request: NextRequest, { params }: Params<{ action
   const data = await res.json().catch(() => ({}))
   if (!res.ok) return Response.json(data, { status: res.status })
   return Response.json({ user: data.user }, { status: res.status, headers: { "set-cookie": cookieHeader(data.token) } })
+}
+
+/**
+ * Google sends the person back here (Agent Cloud's app/api/oauth/google/callback?code=&state=) after
+ * they allow access. The Hub trades the code for the account, server to server, so the code never
+ * passes through page script. Then back to the agent's sheet, with the outcome in `oauth`.
+ */
+export async function googleCallback(request: NextRequest) {
+  const query = new URL(request.url).searchParams
+  const code = query.get("code")
+  const state = query.get("state")
+  const back = (to: Record<string, string>) =>
+    new Response(null, {
+      status: 303,
+      headers: { location: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/?${new URLSearchParams(to)}`, "cache-control": "no-store" },
+    })
+  if (!code || !state) return back({ oauth: query.get("error") ? "denied" : "failed" })
+  const session = request.cookies.get(COOKIE)?.value
+  let data: any = {}
+  let ok = false
+  try {
+    const res = await fetch(`${hubUrl()}/oauth/google/callback`, {
+      method: "POST",
+      // the Hub knows the person from `state` too: they may come back to a browser without this app's session
+      headers: { "content-type": "application/json", ...(session ? { authorization: `Bearer ${session}` } : {}) },
+      body: JSON.stringify({ code, state }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    })
+    ok = res.ok
+    data = await res.json().catch(() => ({}))
+  } catch {
+    ok = false
+  }
+  const agent = typeof data?.agent_id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(data.agent_id) ? data.agent_id : null
+  return back({ ...(agent ? { agent, panel: data.connection_id ? "settings" : "connect" } : {}), oauth: ok ? "google" : "failed" })
 }
 
 export async function authGet(request: NextRequest, { params }: Params<{ action: string }>) {

@@ -1,12 +1,11 @@
-// Pages need a login: without the session cookie they go to /login first (the APIs answer 401
-// themselves, and a session that ended is sent to /login by the page's own calls).
-import { NextResponse, type NextRequest } from "next/server"
+// Pages need a login: without the session cookie they go to /home/login first (@workspace/core/gate).
+import type { NextRequest } from "next/server"
+
+import { loginGate } from "@workspace/core/gate"
 
 export function proxy(request: NextRequest) {
-  if (request.cookies.has("ah_session")) return NextResponse.next()
-  const url = new URL("/login", request.url)
-  url.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search)
-  return NextResponse.redirect(url)
+  return loginGate(request)
 }
 
-export const config = { matcher: ["/((?!login|api|_next|favicon.ico).*)"] }
+// Next puts the basePath (/home) in front of these; "/" is the app's start page.
+export const config = { matcher: ["/", "/((?!login|api|_next|favicon.ico).*)"] }

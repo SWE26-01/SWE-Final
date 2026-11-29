@@ -19,6 +19,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@workspace/ui/components/toggle-group"
 
 import { useData } from "@/components/data"
+import { NewAgentButton } from "@/components/new-agent-button"
 import { PageHead } from "@/components/page-head"
 
 const PAGE = 9
@@ -126,6 +127,7 @@ function Catalog() {
           </DialogContent>
         </Dialog>
       </p>
+      <NewAgentButton />
     </>
   )
 }
