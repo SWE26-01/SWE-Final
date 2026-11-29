@@ -4,11 +4,12 @@
 // a question with choices to tap, or the agent it will make (what it does, the login it needs),
 // then 만들기 and 우리 집에 추가. The thread lives in this screen only; Studio keeps the drafts
 // (the history menu opens them again).
-import { ArrowUp, Blocks, Check, History, KeyRound, Loader2, ShieldCheck, SquarePen, X } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { ArrowUp, Blocks, Bot, Check, ChevronDown, History, KeyRound, Loader2, ShieldCheck, SquarePen, X } from "lucide-react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@workspace/ui/components/button"
+import { Dialog, DialogContent, DialogTitle } from "@workspace/ui/components/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@workspace/ui/components/dropdown-menu"
 import { cn } from "@workspace/ui/lib/utils"
 
@@ -102,65 +103,81 @@ function Working() {
   )
 }
 
-function Needs({ needs }: { needs: Need[] }) {
+function Line({ children }: { children: ReactNode }) {
   return (
-    <div className="grid gap-3 rounded-xl bg-muted/60 p-3">
-      {needs.map((n) => (
-        <div key={n.service} className="grid gap-1.5">
-          <span className="flex items-center gap-2 text-sm font-medium"><KeyRound className="size-4 text-primary" strokeWidth={1.75} />{n.service} 로그인이 필요해요</span>
-          <span className="text-xs text-muted-foreground">{n.why}. 로그인은 우리 집에 추가할 때 해요</span>
-          {n.scopes?.map((s) => <span key={s} className="flex items-center gap-1.5 text-xs"><Check className="size-3.5 text-primary" strokeWidth={2} />{SCOPE_WORDS[s] ?? s}</span>)}
-        </div>
-      ))}
-    </div>
+    <li className="grid grid-cols-[16px_minmax(0,1fr)] gap-2 leading-relaxed">
+      <Check className="mt-1 size-3.5 text-muted-foreground" strokeWidth={2} />
+      <span className="wrap-anywhere">{children}</span>
+    </li>
   )
 }
 
-/** What Studio will make (or made): its name, what it does, what it needs. The summary's login and
- * tool lines show as the login box and the tool chips instead. */
+/** What the agent may use, as chips: its tools and the devices it asks LG Home Agent for. */
+function chipsOf(draft: Draft, devices: Device[] | null) {
+  const tools = (draft.spec?.tools ?? []).map((t) => ({ key: t, label: TOOL_WORDS[t] ?? t, title: t }))
+  const asks = draft.permissions.map((p) => {
+    const perm = permission(p, devices)
+    return { key: p, label: perm.kind === "context" ? `${perm.label} 읽기` : `${perm.label} 제어 요청`, title: perm.detail }
+  })
+  return [...tools, ...asks]
+}
+
+/** What Studio will make (or made): its name, one line of what it does and chips of what it uses.
+ * The rest of the summary (what it never does, the login's rights) opens under 자세히. */
 function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null }) {
-  const name = draft.spec?.display_name || "새 에이전트"
+  const [open, setOpen] = useState(false)
   const needs = draft.needs ?? []
   const tools = draft.spec?.tools ?? []
-  const lines = draft.summary.filter(
-    (l) =>
-      !l.startsWith("대화형 에이전트예요") &&
-      !(needs.length > 0 && l.startsWith("추가할 때 Google 계정으로 로그인해요")) &&
-      !(tools.length > 0 && l.startsWith("쓸 수 있는 도구는")),
-  )
+  const lines = draft.summary
+    .filter(
+      (l) =>
+        !l.startsWith("대화형 에이전트예요") &&
+        !(needs.length > 0 && l.startsWith("추가할 때 Google 계정으로 로그인해요")) &&
+        !(tools.length > 0 && l.startsWith("쓸 수 있는 도구는")),
+    )
+    .map((l) => l.replace(/^지침:\s*/, ""))
+  const about = draft.spec?.description || lines[0] || ""
+  const more = draft.spec?.description ? lines : lines.slice(1)
+  const rights = needs.flatMap((n) => (n.scopes ?? []).map((s) => `Google 로그인 권한: ${SCOPE_WORDS[s] ?? s}`))
+  const chips = chipsOf(draft, devices)
+  const details = more.length + rights.length + draft.warnings.length + (tools.length ? 1 : 0)
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-      <div className="grid gap-1">
-        <span className="text-[15px] font-medium">{name}</span>
-        {draft.spec?.description && <span className="text-sm text-muted-foreground">{draft.spec.description}</span>}
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">
+          <Bot className="size-5" strokeWidth={1.75} />
+        </span>
+        <div className="grid min-w-0 gap-0.5">
+          <span className="text-[15px] font-medium">{draft.spec?.display_name || "새 에이전트"}</span>
+          {about && <span className="text-sm text-muted-foreground wrap-anywhere">{about}</span>}
+        </div>
       </div>
-      <ul className="grid gap-2 text-sm">
-        {lines.map((line) => (
-          <li key={line} className="grid grid-cols-[16px_minmax(0,1fr)] gap-2 leading-relaxed">
-            <Check className="mt-1 size-3.5 text-muted-foreground" strokeWidth={2} />
-            <span className="wrap-anywhere">{line.replace(/^지침:\s*/, "")}</span>
-          </li>
-        ))}
-      </ul>
-      {tools.length > 0 && (
-        <div className="grid gap-2">
-          <span className="text-xs text-muted-foreground">쓸 수 있는 도구는 이것뿐이에요. 셸, 파일, 웹 도구는 없어요</span>
-          <div className="flex flex-wrap gap-1.5">
-            {tools.map((t) => <span key={t} title={t} className="rounded-full border px-2.5 py-1 text-xs">{TOOL_WORDS[t] ?? t}</span>)}
-          </div>
+      {(chips.length > 0 || needs.length > 0) && (
+        <div className="flex flex-wrap gap-1.5">
+          {chips.map((c) => <span key={c.key} title={c.title} className="rounded-full border px-2.5 py-1 text-xs">{c.label}</span>)}
+          {needs.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary">
+              <KeyRound className="size-3" strokeWidth={2} />Google 로그인 필요
+            </span>
+          )}
         </div>
       )}
-      {draft.permissions.length > 0 && (
-        <div className="grid gap-1.5">
-          <span className="text-xs text-muted-foreground">우리 집에 추가할 때 묻는 권한</span>
-          {draft.permissions.map((p) => {
-            const perm = permission(p, devices)
-            return <span key={p} className="text-sm">{perm.label} <span className="text-xs text-muted-foreground">{perm.detail}</span></span>
-          })}
-        </div>
+      {details > 0 && (
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
+            {open ? "접기" : "자세히"}
+            <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+          </button>
+          {open && (
+            <ul className="grid gap-2 border-t pt-3 text-sm">
+              {more.map((line) => <Line key={line}>{line}</Line>)}
+              {rights.map((line) => <Line key={line}>{line}</Line>)}
+              {tools.length > 0 && <Line>위의 도구만 써요. 셸, 파일, 웹 도구는 없어요</Line>}
+              {draft.warnings.map((w) => <Line key={w}>{w}</Line>)}
+            </ul>
+          )}
+        </>
       )}
-      {needs.length > 0 && <Needs needs={needs} />}
-      {draft.warnings.length > 0 && <p className="text-xs text-muted-foreground">{draft.warnings.join(" · ")}</p>}
     </div>
   )
 }
@@ -177,6 +194,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
   const google = live && draft.status === "ready" && Boolean(draft.needs?.some((n) => n.provider === "google"))
   const setup = useGoogleSetup(google)
   const needsSetup = google && setup.data && !setup.data.configured
+  const [setupOpen, setSetupOpen] = useState(false)
   return (
     <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
       <StudioMark className="mt-0.5" />
@@ -205,9 +223,18 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
             <p className="text-[15px] leading-relaxed">{draft.status === "registered" ? "만들었어요. 우리 집에 추가하면 바로 일을 시작해요" : "이렇게 만들 수 있어요. 확인하고 만들어 주세요"}</p>
             <AgentCard draft={draft} devices={devices} />
             {live && needsSetup && (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
-                <GoogleSetupForm setup={setup.data!} onDone={() => void setup.reload()} />
+              <div className="flex items-center gap-3 rounded-2xl border bg-card py-2.5 pr-2.5 pl-4">
+                <span className="min-w-0 flex-1 text-sm">Google 연결 정보가 아직 없어요. 한 번만 넣으면 만들 수 있어요</span>
+                <Button size="sm" className="h-8 shrink-0 rounded-full px-3.5" onClick={() => setSetupOpen(true)}>넣기</Button>
               </div>
+            )}
+            {google && setup.data && (
+              <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
+                <DialogContent className="max-h-[90svh] overflow-y-auto break-keep sm:max-w-md" aria-describedby={undefined}>
+                  <DialogTitle className="sr-only">Google 연결 정보</DialogTitle>
+                  <GoogleSetupForm setup={setup.data} onDone={() => { setSetupOpen(false); void setup.reload() }} />
+                </DialogContent>
+              </Dialog>
             )}
             {live && draft.status === "ready" && !needsSetup && (
               <div className="flex gap-2">
