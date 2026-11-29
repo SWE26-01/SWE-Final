@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from support import DASHBOARD, ENV, HOME, RUNTIME, STUDIO, USER, bearer
 
+from agenthub.context import GoogleClient, Options
 from agenthub.main import create_app as create_hub
 from common.db import add_missing_columns
 from homeconfig import load_config
@@ -338,8 +340,26 @@ def test_a_mail_request_asks_which_mail_then_builds_a_read_only_gmail_assistant(
 
     approved = studio.post(f"/drafts/{d['id']}/approve", headers=USER).json()
     assert approved["status"] == "registered" and approved["needs"] == ready["needs"]
-    agent = hub.get(f"/agents/{d['agent_id']}", headers=USER).json()
+    agent = hub.get(f"/agents/{ready['agent_id']}", headers=USER).json()
     assert agent["settings_schema"] == [google_setting([MAIL])]  # the Hub asks Google for Gmail
+
+
+def test_the_hub_signs_in_with_exactly_the_scopes_studio_wrote(tmp_path, spy):
+    """Across the contract: a Gmail assistant's login asks Google for gmail.readonly only."""
+    client = GoogleClient("1-x.apps.googleusercontent.com", "secret-for-tests", "https://c/cb")
+    options = Options(hub_secret="hub-secret-for-tests", google=client)
+    hub_app = create_hub(CONFIG, "sqlite://", sync_cards=False, options=options)
+    with TestClient(hub_app) as hub, studio_for(hub, tmp_path, spy) as studio:
+        for request_, scopes in (
+            (f"{MAIL_ASK} Gmail로", [GMAIL_SCOPE]),
+            (CALENDAR_ASK, [CALENDAR_SCOPE]),
+        ):
+            d = draft(studio, request_)
+            assert studio.post(f"/drafts/{d['id']}/approve", headers=USER).status_code == 200
+            r = hub.post("/oauth/google/start", json={"agent_id": d["agent_id"]}, headers=USER)
+            assert r.status_code == 200, r.text
+            query = parse_qs(urlparse(r.json()["url"]).query)
+            assert query["scope"] == [" ".join(["openid", "email", *scopes])]
 
 
 @pytest.mark.parametrize(

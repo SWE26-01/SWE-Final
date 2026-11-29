@@ -8,7 +8,8 @@
 # --local uses the offline keyword filler unless STUDIO_LLM=langchain (then OPENROUTER_API_KEY).
 # Python: $PYTHON, else services/.venv, else python3 (needs `pip install -e "services[dev]"`).
 # Studio makes routines (a time and an on/off device: it asks LG Home Agent, which owns every
-# device) and assistants (chat; a calendar request adds the Google login), never device owners.
+# device) and assistants (chat; a calendar or Gmail request adds the Google login with that
+# read-only scope; a mail request first asks which mail service), never device owners.
 # What it changes is undone at the end: its agents are disconnected and removed.
 # Exit code 0 only when every check passes.
 set -euo pipefail
@@ -18,6 +19,7 @@ command -v jq >/dev/null || { echo "needs jq (brew install jq)" >&2; exit 2; }
 ROUTINE="밤 10시 반에 침실 조명 꺼 줘"
 COACH="식후 걷기를 같이 해 주는 운동 코치 만들어 줘"
 CALENDAR="내 구글 캘린더를 보고 오늘 일정을 알려 주는 비서를 만들어 줘"
+MAIL="최근 메일을 확인하고 질의가 가능한 에이전트가 필요해"
 LIGHT=input_boolean.bedroom_light
 [ -f "$ROOT/.env" ] && { set -a; . "$ROOT/.env"; set +a; }
 
@@ -121,6 +123,20 @@ call POST "$STUDIO/drafts" "$USER_T" "$(json request "$CALENDAR")"
 expect "a calendar request adds the Google login and the read-only calendar tool" \
   '.status == "ready" and .settings[0].name == "google" and .settings[0].type == "oauth" and .spec.tools == ["google_calendar_events"]' 201
 calendar_draft=$(jq -r .id <<<"$resp") calendar=$(jq -r .agent_id <<<"$resp")
+expect "...and says the agent needs a Google login for the calendar" \
+  '.needs == [{kind: "login", provider: "google", service: "Google 캘린더", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], why: .needs[0].why}]' 201
+call POST "$STUDIO/drafts" "$USER_T" "$(json request "$MAIL")"
+expect "a mail request first asks which mail service (no LLM call)" \
+  '.status == "clarify" and .options == ["Gmail", "Outlook", "네이버 메일"] and .attempts == 0 and .needs == []' 201
+call POST "$STUDIO/drafts/$(jq -r .id <<<"$resp")/answer" "$USER_T" "$(json answer 'Gmail')"
+expect "Gmail: a read-only Gmail assistant that needs a Google login with gmail.readonly only" \
+  '.status == "ready" and .spec.tools == ["gmail_messages", "gmail_read"] and .settings[0].scopes == ["https://www.googleapis.com/auth/gmail.readonly"] and .needs[0].service == "Gmail"' 200
+call POST "$STUDIO/drafts" "$USER_T" "$(json request "$MAIL")"
+call POST "$STUDIO/drafts/$(jq -r .id <<<"$resp")/answer" "$USER_T" "$(json answer 'Outlook')"
+expect "only Gmail connects" '.status == "unsupported" and (.reason | startswith("아직 Gmail만"))' 200
+call POST "$STUDIO/drafts" "$USER_T" "$(json request '슬랙 채널 메시지를 요약해 주는 에이전트 만들어 줘')"
+expect "a service Studio cannot connect is unsupported, never pretended" \
+  '.status == "unsupported" and (.reason | contains("Slack")) and .files == {}' 201
 call GET "$STUDIO/drafts/$routine_draft/files" "$RUNTIME_T"
 expect "the runtime gets no files of a draft that is not approved" 'true' 409
 
@@ -164,10 +180,15 @@ expect "the calendar assistant connects; its Google account may follow" \
   '.settings_status.google.saved == false' 201
 calendar_conn=$(jq -r '.id // empty' <<<"$resp")
 [ -n "$calendar_conn" ] && conns+=("$calendar_conn")
+call GET "$HUB/oauth/google/setup" "$USER_T"
+expect "the Hub says whether Google sign-in is set up, never the client's values" \
+  '(.configured | type) == "boolean" and (has("client_id") or has("client_secret") | not)' 200
+# A client (env or set once through the Hub): 200; none yet: 409 GOOGLE_NOT_SET_UP; no HUB_SECRET: 503.
+google_code=$(jq -r 'if .configured then 200 elif .redirect_uri == "" then 503 else 409 end' <<<"$resp" 2>/dev/null || echo 503)
 call POST "$HUB/oauth/google/start" "$USER_T" "$(json connection_id "$calendar_conn")"
-expect "Google sign-in starts at Google (or says it is not configured)" \
-  '(.url // "" | startswith("https://accounts.google.com/")) or .detail.reason_code == "GOOGLE_NOT_CONFIGURED"' \
-  "$([ -n "${GOOGLE_OAUTH_CLIENT_ID:-}" ] && [ -n "${GOOGLE_OAUTH_CLIENT_SECRET:-}" ] && echo 200 || echo 503)"
+expect "Google sign-in starts at Google (or says why not)" \
+  '(.url // "" | startswith("https://accounts.google.com/")) or .detail.reason_code == "GOOGLE_NOT_SET_UP" or .detail.reason_code == "GOOGLE_NOT_CONFIGURED"' \
+  "$google_code"
 call DELETE "$HUB/connections/$routine_conn" "$USER_T"
 expect "disconnecting revokes it" '.active == false' 200
 [ "$code" = 200 ] && conns=("${conns[@]/$routine_conn}")
