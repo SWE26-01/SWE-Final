@@ -2,7 +2,7 @@
 
 // The hub's first screen: two square tiles (agent search, devices) and the agents connected now,
 // with 더보기 to all of them (the agents screen, agent-catalog.tsx).
-import { ChevronRight, type LucideIcon } from "lucide-react"
+import { ArrowUpRight, ChevronRight, type LucideIcon } from "lucide-react"
 
 import { motion, rise } from "@workspace/core/components/motion"
 import { agentIcon } from "@workspace/core/icons"
@@ -14,29 +14,52 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { doesText } from "./agent-catalog"
 
-export function HubTile({ icon: Icon, title, line, tint, onClick, index = 0 }: {
+/** A square tile in its own colour: a translucent wash, the icon on a glassy chip, the same icon faint
+ * in the corner. */
+const TILE_TONES = {
+  blue: {
+    tile: "border-blue-500/15 bg-linear-to-br from-blue-500/[0.11] via-blue-500/[0.05] to-transparent dark:border-blue-400/20 dark:from-blue-400/[0.16] dark:via-blue-400/[0.06]",
+    icon: "text-primary",
+    mark: "text-blue-500",
+  },
+  amber: {
+    tile: "border-amber-500/20 bg-linear-to-br from-amber-400/[0.16] via-amber-400/[0.06] to-transparent dark:border-amber-300/20 dark:from-amber-300/[0.14] dark:via-amber-300/[0.05]",
+    icon: "text-amber-600 dark:text-amber-400",
+    mark: "text-amber-500",
+  },
+} as const
+
+export function HubTile({ icon: Icon, title, line, tone, onClick, index = 0 }: {
   icon: LucideIcon
   title: string
   line: string
-  /** the icon's background and colour */
-  tint: string
+  tone: keyof typeof TILE_TONES
   onClick: () => void
   index?: number
 }) {
+  const t = TILE_TONES[tone]
   return (
     <motion.button
       type="button"
       onClick={onClick}
       {...rise(index)}
       whileTap={{ scale: 0.98 }}
-      className="flex aspect-square min-w-0 flex-col justify-between rounded-2xl border bg-card p-4 text-left transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-primary"
+      className={cn(
+        "relative isolate flex aspect-square min-w-0 flex-col justify-between overflow-hidden rounded-2xl border bg-card/60 p-4 text-left backdrop-blur-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary",
+        t.tile,
+      )}
     >
+      <Icon aria-hidden="true" className={cn("absolute -right-5 -bottom-5 -z-10 size-28 -rotate-12 opacity-[0.09]", t.mark)} strokeWidth={1.5} />
       <span className="flex items-start justify-between">
-        <span className={cn("grid size-11 place-items-center rounded-xl", tint)}><Icon className="size-[22px]" strokeWidth={1.75} /></span>
-        <ChevronRight className="size-4 text-muted-foreground" strokeWidth={1.75} />
+        <span className={cn("grid size-11 place-items-center rounded-xl bg-white/85 shadow-sm ring-1 ring-black/5 dark:bg-white/10 dark:ring-white/10", t.icon)}>
+          <Icon className="size-[22px]" strokeWidth={1.75} />
+        </span>
+        <span className="grid size-7 place-items-center rounded-full bg-white/70 text-muted-foreground ring-1 ring-black/5 dark:bg-white/10 dark:ring-white/10">
+          <ArrowUpRight className="size-3.5" strokeWidth={2} />
+        </span>
       </span>
-      <span className="grid gap-0.5">
-        <span className="text-base font-medium">{title}</span>
+      <span className="grid gap-1">
+        <span className="text-base leading-snug font-semibold break-keep">{title}</span>
         <span className="truncate text-xs text-muted-foreground tabular-nums">{line}</span>
       </span>
     </motion.button>

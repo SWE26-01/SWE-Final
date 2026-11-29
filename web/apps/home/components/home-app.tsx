@@ -288,7 +288,7 @@ function Me_({ me, onProfile, onHome, onActivity }: { me: Me | null; onProfile: 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuItem onClick={onProfile}><User />내 정보</DropdownMenuItem>
-        <DropdownMenuItem onClick={onHome}><House />기기 관리</DropdownMenuItem>
+        <DropdownMenuItem onClick={onHome}><House />스마트홈 기기 관리</DropdownMenuItem>
         <DropdownMenuItem onClick={onActivity}><Bell />활동</DropdownMenuItem>
         <DropdownMenuItem onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>{resolvedTheme === "dark" ? <Sun /> : <Moon />}{resolvedTheme === "dark" ? "라이트 모드" : "다크 모드"}</DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -460,7 +460,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
                 <HubTile
                   index={0}
                   icon={Search}
-                  tint="bg-primary/10 text-primary"
+                  tone="blue"
                   title="에이전트 검색"
                   line={agents.data ? `에이전트 ${agents.data.filter((a) => !a.removed && a.id !== "root").length}개 둘러보기` : "에이전트 둘러보기"}
                   onClick={() => { setConnectedOnly(false); setSearching(true); go("agents") }}
@@ -468,8 +468,8 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
                 <HubTile
                   index={1}
                   icon={Lamp}
-                  tint="bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                  title="기기 관리"
+                  tone="amber"
+                  title="스마트홈 기기 관리"
                   line={loading ? "우리 집 기기" : `기기 ${home.spaces.reduce((n, sp) => n + sp.devices.length, 0)}개 · ${home.spaces.reduce((n, sp) => n + sp.devices.filter(isOn).length, 0)}개 켜짐`}
                   onClick={() => go("home")}
                 />
@@ -521,7 +521,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
 
       {screen === "home" && (
         <>
-          <Header title={spaceId ? spaceName(spaceId) : "기기 관리"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
+          <Header title={spaceId ? spaceName(spaceId) : "스마트홈 기기 관리"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             {loading ? (
               <div className="grid gap-3">{[0, 1].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>

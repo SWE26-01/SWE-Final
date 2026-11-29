@@ -25,10 +25,13 @@ type CatalogProps = {
   onSelect: (agent: Agent) => void
 }
 
-/** What it does, in a few words: the card's skills when they are in Korean, else its description. */
+/** What it does, in a few words: the card's skills when they are in Korean, else its description.
+ * A skill's own "·" (사진·대화로) is glued to its words, so lines break only between words. */
 export function doesText(agent: Agent) {
   const skills = (agent.abilities ?? []).map((s) => s.name).filter((name) => /[가-힣]/.test(name))
-  return skills.length ? skills.slice(0, 2).join(" · ") : agent.description || agentNote(agent)
+  return skills.length
+    ? skills.slice(0, 2).map((name) => name.replace(/·/g, "\u2060·\u2060")).join(" · ")
+    : agent.description || agentNote(agent)
 }
 
 /** Connected first, then the person's own, then the rest by name. */
@@ -118,7 +121,7 @@ export function AgentCatalog({ query, onQuery, connectedOnly, onConnectedOnly, a
     <section className="grid content-start gap-3" aria-label="허브의 에이전트">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-        <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} autoFocus={autoFocus} placeholder="에이전트 이름이나 하는 일" aria-label="에이전트 검색" className="h-11 w-full rounded-xl border bg-card pr-3 pl-10 text-base outline-none placeholder:text-muted-foreground focus:border-primary/40" />
+        <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} autoFocus={autoFocus} placeholder="어떤 에이전트를 찾으세요?" aria-label="에이전트 검색" className="h-11 w-full rounded-xl border bg-card pr-3 pl-10 text-base outline-none placeholder:text-muted-foreground focus:border-primary/40" />
       </div>
       <div className="flex gap-1.5" role="group" aria-label="보기">
         {FILTERS.map(([id, label]) => {
