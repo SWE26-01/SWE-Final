@@ -1,10 +1,10 @@
 "use client"
 
-// The smart home app: the conversation with the agents (what they tell the person and what they
-// propose, accepted right here), spaces, devices and the agents that run them, live from the same
-// services as Agent Cloud. Devices are read only here: only a device's owning agent commands it (the
-// Gateway checks), so the app shows the state and decides who the owner is, by connecting agents.
-import { Bell, ChevronLeft, ChevronRight, House, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Search, Sparkles, Sun, User, X, type LucideIcon } from "lucide-react"
+// The smart home app. Two places: 허브 (the agents of this home: LG Home Agent and the ones connected
+// to it, the catalog to find more, and Studio to make one) and 채팅 (one conversation with LG Home
+// Agent, which hands questions on to the agent that fits, plus what the agents tell and propose).
+// Devices are read only here: only a device's owning agent commands it (the Gateway checks).
+import { Activity, Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Sun, Trash2, User } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -12,31 +12,27 @@ import { toast } from "sonner"
 import { logout, useApi } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
-import { Inbox, useInbox, type InboxFeed } from "@workspace/core/components/inbox"
-import { useLinks } from "@workspace/core/components/links"
+import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
-import { SPACE_ICONS, agentIcon, kindIcon } from "@workspace/core/icons"
-import { HOME_NAMES, actionLine, agentNote, codeText, countText, displayName, nameOf, spaceName, stateOf, timeAgo, valuesText } from "@workspace/core/labels"
-import { appUrl } from "@workspace/core/links"
+import { SPACE_ICONS, kindIcon } from "@workspace/core/icons"
+import { actionLine, agentNote, codeText, countText, displayName, nameOf, spaceName, stateOf, timeAgo, valuesText } from "@workspace/core/labels"
 import type { Agent, AgentStatus, Device, Flow, InboxItem, Me, Space } from "@workspace/core/types"
-import { Avatar, AvatarFallback } from "@workspace/ui/components/avatar"
-import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
-import { Card } from "@workspace/ui/components/card"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@workspace/ui/components/drawer"
-import { Input } from "@workspace/ui/components/input"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@workspace/ui/components/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@workspace/ui/components/sheet"
 import { Skeleton } from "@workspace/ui/components/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@workspace/ui/components/tabs"
 import { cn } from "@workspace/ui/lib/utils"
+
+import { AgentCatalog } from "./agent-catalog"
+import { Conversation, clearConversation } from "./conversation"
+import { StudioScreen } from "./studio-screen"
 
 const POLL = 4000
 const SEEN_FLOW = "smarthome.seen-flow"
 const SEEN_INBOX = "smarthome.seen-inbox"
-/** The evening scenario's cloud agents, offered first under 외부 연결. */
-const EVENING = ["workout", "diet", "health"]
 
-export type Screen = "home" | "chat" | "profile"
+export type Screen = "hub" | "chat" | "studio" | "home" | "profile"
 type Dev = {
   entity: string; kind: string | null; owner: string | null; space: string; name: string
   state?: string; attributes?: Device["attributes"]; last_changed?: string
@@ -60,8 +56,8 @@ function writeKey(key: string, value: string) {
   }
 }
 
-/** On/off devices that are on (a scene or a temperature is not "켜짐"). */
 const isOn = (d: Dev) => d.state === "on"
+const isLit = (devices: Dev[]) => devices.some((d) => d.kind === "light" && d.state === "on")
 
 /** The newest message, for the unread dot. */
 const newestOf = (items?: InboxItem[] | null) =>
@@ -100,39 +96,41 @@ function Panel({ title, description, onClose, children }: { title: string; descr
   )
 }
 
-function Row({ icon: Icon, title, sub, right, onClick, iconOn }: { icon: React.ComponentType<{ className?: string }>; title: string; sub?: string; right?: React.ReactNode; onClick?: () => void; iconOn?: boolean }) {
+const List = ({ children }: { children: React.ReactNode }) => <div className="divide-y overflow-hidden rounded-xl border bg-card">{children}</div>
+const Section = ({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) => (
+  <section className="grid gap-2">
+    <h2 className="flex items-baseline justify-between px-1 text-sm text-muted-foreground">{title}{aside}</h2>
+    {children}
+  </section>
+)
+
+function Row({ icon: Icon, title, sub, right, onClick, active }: { icon: React.ComponentType<{ className?: string; strokeWidth?: number }>; title: string; sub?: string; right?: React.ReactNode; onClick?: () => void; active?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-accent/60">
-      <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", iconOn ? "bg-gradient-to-br from-blue-400 to-primary text-white shadow-md shadow-primary/25" : "bg-muted text-muted-foreground")}>
-        <Icon className="size-5" />
+    <button type="button" onClick={onClick} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent">
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", active ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
+        <Icon className="size-[18px]" strokeWidth={1.5} />
       </span>
       <span className="grid min-w-0 flex-1">
-        <strong className="truncate text-[15px]">{title}</strong>
-        {sub && <small className="truncate text-xs text-muted-foreground">{sub}</small>}
+        <span className="truncate text-[15px]">{title}</span>
+        {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
       </span>
       {right}
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
     </button>
   )
 }
 
-/** An agent in a list. `action` names what a tap does (대화, 연결), so a phone needs no second button. */
+/** An agent in a list. `action` names what a tap does, so a phone needs no second button. */
 function AgentRow({ agent, online, onClick, sub, action }: { agent: Agent; online?: boolean; onClick: () => void; sub?: string; action?: string }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-accent/60">
+    <button type="button" onClick={onClick} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent">
       <AgentAvatar agent={agent} size="md" />
       <span className="grid min-w-0 flex-1">
-        <strong className="truncate text-[15px]">{displayName(agent)}</strong>
-        <small className="truncate text-xs text-muted-foreground">{sub ?? (agentNote(agent) || agent.origin)}</small>
+        <span className="truncate text-[15px]">{displayName(agent)}</span>
+        <span className="truncate text-xs text-muted-foreground">{sub ?? (agent.description || agentNote(agent))}</span>
       </span>
-      {action ? (
-        <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{action}</span>
-      ) : agent.connected ? (
-        <Status online={online} />
-      ) : (
-        <Badge variant="secondary">미연결</Badge>
-      )}
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
+      {action ? <span className="shrink-0 text-sm text-primary">{action}</span> : agent.connected ? <Status online={online} /> : <span className="text-xs text-muted-foreground">연결 안 됨</span>}
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
     </button>
   )
 }
@@ -143,182 +141,119 @@ function DeviceRow({ device, home, onClick }: { device: Dev; home: Home; onClick
   return (
     <Row
       icon={kindIcon(device.kind)}
-      iconOn={s.on}
+      active={s.on}
       title={device.name}
       sub={owner ? `관리: ${owner}` : "관리하는 에이전트 없음"}
-      right={<Badge variant={s.on ? "default" : "secondary"}>{s.text}</Badge>}
+      right={<span className={cn("shrink-0 text-sm", s.on ? "text-foreground" : "text-muted-foreground")}>{s.text}</span>}
       onClick={onClick}
     />
   )
 }
 
-const List = ({ children }: { children: React.ReactNode }) => <Card className="gap-0 divide-y overflow-hidden py-0">{children}</Card>
-const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <section className="grid gap-2">
-    <h2 className="px-1 text-sm font-semibold text-muted-foreground">{title}</h2>
-    {children}
-  </section>
-)
+/** What a room is doing now, in a few words: the devices that are not resting. */
+function roomLines(devices: Dev[]) {
+  return devices
+    .filter((d) => d.kind !== "light")
+    .map((d) => ({ d, s: stateOf(d.kind, d.state, d.attributes) }))
+    .filter(({ d, s }) => s.on || d.kind === "ac_temperature")
+    .slice(0, 3)
+    .map(({ d, s }) => `${d.name.replace(/^(거실|침실)\s*/, "")} · ${s.text}`)
+}
 
-function SpacesTab({ home, open, onSearch }: { home: Home; open: Open; onSearch: (q: string) => void }) {
-  const [q, setQ] = useState("")
-  const external = home.agents
-    .filter((a) => a.role === "external" && a.origin !== "studio")
-    .sort((a, b) => Number(b.connected) - Number(a.connected) || Number(EVENING.includes(b.id)) - Number(EVENING.includes(a.id)))
-    .slice(0, 7)
+/** The home at a glance: LG Home Agent and its two rooms, a room warm when its light is on. */
+function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
+  const root = home.agents.find((a) => a.id === "root")
+  const total = home.spaces.reduce((n, s) => n + s.devices.length, 0)
   return (
-    <div className="grid gap-4">
-      <List>
+    <button type="button" onClick={onOpen} className="grid gap-4 rounded-xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 공간과 기기 보기">
+      <span className="flex items-center gap-3">
+        <span className="grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.5} /></span>
+        <span className="grid min-w-0 flex-1">
+          <span className="text-[15px] font-medium">{nameOf("root")}</span>
+          <span className="truncate text-xs text-muted-foreground">우리 집 기기 {total}개를 모두 맡아요</span>
+        </span>
+        {root?.connected ? <Status online={home.online.root} /> : <span className="text-xs text-muted-foreground">연결 안 됨</span>}
+      </span>
+      <span className="grid grid-cols-2 gap-2">
         {home.spaces.map((space) => {
-          const on = space.devices.filter(isOn).length
-          return <Row key={space.id} icon={SPACE_ICONS[space.id] ?? House} title={spaceName(space.id)} sub={`${space.devices.length}개 기기${on ? ` · ${on}개 켜짐` : ""}`} onClick={() => open({ space: space.id })} />
+          const lit = isLit(space.devices)
+          const Icon = SPACE_ICONS[space.id] ?? House
+          const lines = roomLines(space.devices)
+          return (
+            <span key={space.id} className={cn("grid content-start gap-2 rounded-lg p-3", lit ? "bg-amber-50 dark:bg-amber-200/10" : "bg-muted")}>
+              <span className="flex items-center gap-2 text-sm">
+                <Icon className="size-4 text-muted-foreground" strokeWidth={1.5} />
+                {spaceName(space.id)}
+                <Lamp className={cn("ml-auto size-4", lit ? "text-amber-600 dark:text-amber-300" : "text-muted-foreground/50")} strokeWidth={1.5} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
+              </span>
+              <span className="grid gap-0.5 text-xs text-muted-foreground">
+                {lines.length ? lines.map((l) => <span key={l} className="truncate">{l}</span>) : <span>쉬는 중</span>}
+              </span>
+            </span>
+          )
         })}
-      </List>
-      <Card className="gap-3 px-4 py-4">
-        <button type="button" onClick={() => onSearch("")} className="flex items-center gap-2 text-left">
-          <Sparkles className="size-5 text-primary" />
-          <strong className="flex-1">외부 에이전트 연결</strong>
-          <ChevronRight className="size-4 text-muted-foreground/60" />
-        </button>
-        <form className="relative" onSubmit={(e) => { e.preventDefault(); if (q.trim()) onSearch(q) }}>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="에이전트 또는 서비스 검색" className="h-10 rounded-full pl-9 text-base" aria-label="에이전트 또는 서비스 검색" />
-        </form>
-        <div className="grid grid-cols-4 gap-2">
-          {external.map((a) => {
-            const Icon = agentIcon(a)
-            return (
-              <button key={a.id} type="button" onClick={() => open({ agent: a.id, tab: a.connected ? "chat" : "connect" })} className="grid justify-items-center gap-1.5">
-                <span className="relative grid size-12 place-items-center rounded-full border bg-card shadow-sm">
-                  <Icon className="size-5" />
-                  {a.connected && <i className="absolute right-0 bottom-0 size-3 rounded-full border-2 border-card bg-emerald-500" />}
-                </span>
-                <small className="max-w-full truncate text-xs font-medium">{displayName(a).replace(/ 에이전트$/, "")}</small>
-              </button>
-            )
-          })}
-          <button type="button" onClick={() => onSearch("")} className="grid justify-items-center gap-1.5">
-            <span className="grid size-12 place-items-center rounded-full bg-primary/10 text-primary"><LayoutGrid className="size-5" /></span>
-            <small className="text-xs font-medium">더보기</small>
-          </button>
-        </div>
-      </Card>
-    </div>
+      </span>
+    </button>
   )
 }
 
-function DevicesTab({ home, open }: { home: Home; open: Open }) {
+function MyAgents({ home, open, onHome, onActivity, unseenFlow, onFind, onStudio }: {
+  home: Home; open: Open; onHome: () => void; onActivity: () => void; unseenFlow: boolean; onFind: () => void; onStudio: () => void
+}) {
+  const connected = home.agents.filter((a) => a.connected && a.id !== "root").sort((a, b) => displayName(a).localeCompare(displayName(b), "ko"))
+  const madeIdle = home.agents.filter((a) => a.mine && !a.connected && !a.removed)
   return (
-    <div className="grid gap-4">
-      {home.spaces.map((space) => (
-        <Section key={space.id} title={spaceName(space.id)}>
-          <List>{space.devices.map((d) => <DeviceRow key={d.entity} device={d} home={home} onClick={() => open({ device: d.entity })} />)}</List>
+    <div className="grid gap-6">
+      <HomeCard home={home} onOpen={onHome} />
+      <Section title="연결된 에이전트" aside={<span className="text-xs tabular-nums">{connected.length}</span>}>
+        {connected.length === 0 ? (
+          <div className="grid gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+            <p>채팅에서 물어보면 LG Home Agent가 알맞은 에이전트를 찾아 연결해요. 직접 고를 수도 있어요</p>
+            <Button variant="outline" className="h-9 w-fit" onClick={onFind}>에이전트 찾기</Button>
+          </div>
+        ) : (
+          <List>{connected.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}</List>
+        )}
+      </Section>
+      {madeIdle.length > 0 && (
+        <Section title="내가 만든 에이전트">
+          <List>{madeIdle.map((a) => <AgentRow key={a.id} agent={a} action="추가" onClick={() => open({ agent: a.id, tab: "connect" })} />)}</List>
         </Section>
-      ))}
-    </div>
-  )
-}
-
-/** The Hub's search (id, name, description), plus the agents' Korean names. */
-function SearchResults({ home, query, open }: { home: Home; query: string; open: Open }) {
-  const [term, setTerm] = useState(query.trim())
-  useEffect(() => {
-    const t = window.setTimeout(() => setTerm(query.trim()), 250)
-    return () => window.clearTimeout(t)
-  }, [query])
-  const { data, error } = useApi<Agent[]>(term ? `hub/agents?q=${encodeURIComponent(term)}` : null)
-  const lower = term.toLowerCase()
-  const results = [...(data ?? []), ...home.agents.filter((a) => HOME_NAMES[a.id]?.toLowerCase().includes(lower) && !data?.some((d) => d.id === a.id))]
-  return (
-    <Section title={!data && !error ? "찾는 중…" : `“${term}” 검색 결과 · ${results.length}`}>
-      <List>
-        {data && results.length === 0 && <p className="p-4 text-sm text-muted-foreground">맞는 에이전트가 없어요. Agent Studio에서 직접 만들 수 있어요.</p>}
-        {results.map((a) => (
-          <AgentRow
-            key={a.id}
-            agent={a}
-            online={home.online[a.id]}
-            sub={a.description || agentNote(a)}
-            action={a.connected ? "대화" : "연결"}
-            onClick={() => open({ agent: a.id, tab: a.connected ? "chat" : "connect" })}
-          />
-        ))}
-      </List>
-    </Section>
-  )
-}
-
-/** The catalog on a phone: what is connected (tap to chat), the evening's agents and the rest (tap to approve and connect). */
-function ConnectTab({ home, open, query, onQuery }: { home: Home; open: Open; query: string; onQuery: (q: string) => void }) {
-  const links = useLinks()
-  const connected = home.agents.filter((a) => a.connected)
-  const evening = EVENING.flatMap((id) => home.agents.filter((a) => a.id === id && !a.connected))
-  const catalog = home.agents
-    .filter((a) => !a.connected && !EVENING.includes(a.id))
-    .sort((a, b) => b.stars - a.stars || displayName(a).localeCompare(displayName(b), "ko"))
-  return (
-    <div className="grid gap-4">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={query} onChange={(e) => onQuery(e.target.value)} placeholder="에이전트 또는 서비스 검색" className="h-10 rounded-full pr-9 pl-9 text-base" aria-label="에이전트 검색" />
-        {query && <button type="button" onClick={() => onQuery("")} aria-label="지우기" className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground"><X className="size-4" /></button>}
-      </div>
-      {query.trim() ? (
-        <SearchResults home={home} query={query} open={open} />
-      ) : (
-        <>
-          <Section title={`연결됨 · ${connected.length}`}>
-            <List>
-              {connected.length === 0 && <p className="p-4 text-sm text-muted-foreground">아직 연결한 에이전트가 없어요. 아래에서 골라 연결해 보세요.</p>}
-              {connected.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} action="대화" onClick={() => open({ agent: a.id, tab: "chat" })} />)}
-            </List>
-          </Section>
-          {evening.length > 0 && (
-            <Section title="저녁 시나리오 에이전트">
-              <List>{evening.map((a) => <AgentRow key={a.id} agent={a} sub={a.description || agentNote(a)} action="연결" onClick={() => open({ agent: a.id, tab: "connect" })} />)}</List>
-            </Section>
-          )}
-          {catalog.length > 0 && (
-            <Section title={`카탈로그 · ${catalog.length}`}>
-              <List>{catalog.map((a) => <AgentRow key={a.id} agent={a} sub={a.description || agentNote(a)} action="연결" onClick={() => open({ agent: a.id, tab: "connect" })} />)}</List>
-            </Section>
-          )}
-        </>
       )}
-      <div className="grid gap-2">
-        <Button size="lg" className="h-11 rounded-xl" asChild><a href={appUrl(links.cloud, "/studio")}><Sparkles />Agent Studio에서 새로 만들기</a></Button>
-        <Button size="lg" variant="outline" className="h-11 rounded-xl" asChild><a href={appUrl(links.cloud, "/explore")}><LayoutGrid />Agent Cloud 카탈로그 둘러보기</a></Button>
-      </div>
+      <List>
+        <Row icon={House} title="공간과 기기" sub="거실과 침실의 기기 상태" onClick={onHome} />
+        <Row icon={Activity} title="활동" sub="에이전트가 보낸 요청과 결과" right={unseenFlow ? <i className="size-2 rounded-full bg-primary" aria-label="새 활동" /> : null} onClick={onActivity} />
+        <Row icon={Plus} title="에이전트 만들기" sub="원하는 일을 한 문장으로" onClick={onStudio} />
+      </List>
     </div>
   )
 }
 
-function SpaceView({ home, spaceId, open, onBack }: { home: Home; spaceId: string; open: Open; onBack: () => void }) {
+function SpacesList({ home, open }: { home: Home; open: Open }) {
+  return (
+    <List>
+      {home.spaces.map((space) => {
+        const on = space.devices.filter(isOn).length
+        return <Row key={space.id} icon={SPACE_ICONS[space.id] ?? House} active={isLit(space.devices)} title={spaceName(space.id)} sub={`기기 ${space.devices.length}개${on ? ` · ${on}개 켜짐` : ""}`} onClick={() => open({ space: space.id })} />
+      })}
+    </List>
+  )
+}
+
+function SpaceView({ home, spaceId, open }: { home: Home; spaceId: string; open: Open }) {
   const space = home.spaces.find((s) => s.id === spaceId)
   if (!space) return null
-  const on = space.devices.filter(isOn).length
   const agents = home.agents.filter((a) => a.space === spaceId || a.owned_devices.some((d) => space.devices.some((x) => x.entity === d)))
-  const Icon = SPACE_ICONS[spaceId] ?? House
   return (
-    <div className="grid gap-4">
-      <div className="grid grid-cols-[2.5rem_1fr_2.5rem] items-center">
-        <Button variant="secondary" size="icon" className="rounded-full" onClick={onBack} aria-label="뒤로"><ChevronLeft /></Button>
-        <h1 className="text-center text-xl font-bold">{spaceName(spaceId)}</h1>
-      </div>
-      <Card className="flex-row items-center gap-4 px-4 py-4">
-        <span className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><Icon className="size-7" /></span>
-        <div className="grid">
-          <strong>기기 {space.devices.length}개 · {on}개 켜짐</strong>
-          <small className="text-xs text-muted-foreground">기기는 주인 에이전트만 움직일 수 있어요.</small>
-        </div>
-      </Card>
+    <div className="grid gap-6">
       <Section title="기기"><List>{space.devices.map((d) => <DeviceRow key={d.entity} device={d} home={home} onClick={() => open({ device: d.entity })} />)}</List></Section>
-      <Section title="이 공간의 에이전트">
+      <Section title="이 공간을 맡은 에이전트">
         <List>
-          {agents.length === 0 && <p className="p-4 text-sm text-muted-foreground">이 공간에서 일하는 에이전트가 없어요.</p>}
+          {agents.length === 0 && <p className="p-4 text-sm text-muted-foreground">이 공간에서 일하는 에이전트가 없어요</p>}
           {agents.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}
         </List>
       </Section>
+      <p className="flex gap-2 px-1 text-xs text-muted-foreground"><Lock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.5} />기기는 주인 에이전트만 움직일 수 있어요. 앱은 상태만 보여 줘요</p>
     </div>
   )
 }
@@ -334,48 +269,47 @@ function DevicePanel({ home, entity, open, onClose }: { home: Home; entity: stri
   const range = options.length ? "" : valuesText(device.kind, device.attributes)
   return (
     <Panel title={device.name} description={`${spaceName(device.space)}${device.last_changed ? ` · ${timeAgo(device.last_changed)} 바뀜` : ""}`} onClose={onClose}>
-      <Card className="flex-row items-center gap-4 px-4 py-4">
-        <span className={cn("grid size-14 place-items-center rounded-2xl", s.on ? "bg-gradient-to-br from-blue-400 to-primary text-white" : "bg-muted text-muted-foreground")}><Icon className="size-7" /></span>
-        <strong className="text-lg">{s.text}</strong>
-      </Card>
+      <div className="flex items-center gap-4 rounded-xl border bg-card p-4">
+        <span className={cn("grid size-12 place-items-center rounded-xl", s.on ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}><Icon className="size-5" strokeWidth={1.5} /></span>
+        <span className="text-lg">{s.text}</span>
+      </div>
       {options.length > 0 && (
         <Section title="고를 수 있는 값">
-          <div className="flex flex-wrap gap-1.5 px-1">
-            {options.map((o) => <Badge key={o} variant={o === device.state ? "default" : "outline"}>{stateOf(device.kind, o, device.attributes).text}</Badge>)}
-          </div>
+          <p className="flex flex-wrap gap-x-3 gap-y-1 px-1 text-sm">
+            {options.map((o) => <span key={o} className={o === device.state ? "text-foreground" : "text-muted-foreground"}>{stateOf(device.kind, o, device.attributes).text}</span>)}
+          </p>
         </Section>
       )}
       {range && <Section title="범위"><p className="px-1 text-sm text-muted-foreground">{range}</p></Section>}
       <Section title="관리하는 에이전트">
         <List>
-          {owner ? <AgentRow agent={owner} online={home.online[owner.id]} onClick={() => open({ agent: owner.id })} /> : <p className="p-4 text-sm text-destructive">지금은 아무 에이전트도 이 기기를 움직일 수 없어요. 아래 에이전트를 연결하세요.</p>}
+          {owner ? <AgentRow agent={owner} online={home.online[owner.id]} onClick={() => open({ agent: owner.id })} /> : <p className="p-4 text-sm text-destructive">지금은 아무 에이전트도 이 기기를 움직일 수 없어요</p>}
         </List>
       </Section>
       {others.length > 0 && (
-        <Section title="이 기기를 맡거나 부탁할 수 있는 에이전트">
+        <Section title="이 기기를 부탁할 수 있는 에이전트">
           <List>{others.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}</List>
         </Section>
       )}
-      <p className="flex gap-2 text-xs text-muted-foreground"><Lock className="mt-0.5 size-3.5 shrink-0" />기기마다 주인 에이전트는 하나예요. 명령은 주인만 보낼 수 있고, Gateway가 매번 확인해요.</p>
     </Panel>
   )
 }
 
 function ActivityPanel({ home, flows, onClose }: { home: Home; flows: Flow[] | null; onClose: () => void }) {
   return (
-    <Panel title="활동" description="에이전트가 기기와 서로에게 보낸 요청이에요. 거절된 요청도 그대로 남아요." onClose={onClose}>
+    <Panel title="활동" description="에이전트가 기기와 서로에게 보낸 요청이에요. 거절된 요청도 그대로 남아요" onClose={onClose}>
       <List>
-        {flows?.length === 0 && <p className="p-4 text-sm text-muted-foreground">아직 요청이 없어요.</p>}
+        {flows?.length === 0 && <p className="p-4 text-sm text-muted-foreground">아직 요청이 없어요</p>}
         {(flows ?? []).map((f) => (
-          <div key={f.flow} className="flex items-start gap-3 px-3 py-3">
-            <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", f.accepted === false ? "bg-muted-foreground/40" : "bg-primary shadow-[0_0_0_4px] shadow-primary/15")} />
+          <div key={f.flow} className="flex items-start gap-3 px-4 py-3">
+            <i className={cn("mt-2 size-1.5 shrink-0 rounded-full", f.accepted === false ? "bg-muted-foreground/40" : "bg-primary")} />
             <span className="grid flex-1 text-sm">
-              <strong>{actionLine(f.action, home.devices)}</strong>
-              <small className="text-xs text-muted-foreground">
+              <span>{actionLine(f.action, home.devices)}</span>
+              <span className="text-xs text-muted-foreground">
                 {f.requester && f.requester === f.entry ? `${nameOf(f.entry, home.agents)} 자동화` : `${nameOf(f.requester, home.agents)} → ${nameOf(f.entry, home.agents)}`} · {timeAgo(f.ended_at)}
-              </small>
+              </span>
             </span>
-            {f.accepted !== null && <Badge variant={f.accepted ? "default" : "secondary"}>{codeText(f.reason_code) || (f.accepted ? "허용" : "거절")}</Badge>}
+            {f.accepted !== null && <span className={cn("shrink-0 text-xs", f.accepted ? "text-foreground" : "text-muted-foreground")}>{codeText(f.reason_code) || (f.accepted ? "허용" : "거절")}</span>}
           </div>
         ))}
       </List>
@@ -383,78 +317,67 @@ function ActivityPanel({ home, flows, onClose }: { home: Home; flows: Flow[] | n
   )
 }
 
-/** What the agents tell the person and propose; 수락 runs it right away. */
-function ChatView({ inbox, agents }: { inbox: InboxFeed; agents: Agent[] }) {
-  return (
-    <div className="flex h-[calc(100svh-8rem)] min-h-[26rem] flex-col gap-3">
-      <header className="flex items-center gap-2.5 pt-[27px] text-white">
-        <MessageCircle className="size-7 drop-shadow" />
-        <h1 className="flex-1 text-2xl font-bold drop-shadow">대화</h1>
-      </header>
-      <p className="-mt-2 text-sm font-medium text-white/90">에이전트가 알려 주고 추천해요. 수락하면 바로 실행해요.</p>
-      <Inbox variant="phone" feed={inbox} agents={agents} className="min-h-0 flex-1 shadow-lg" />
-    </div>
-  )
-}
-
-function ProfileView({ home, me, open }: { home: Home; me: Me | null; open: Open }) {
-  const { resolvedTheme, setTheme } = useTheme()
-  const links = useLinks()
+function ProfileView({ home, me, open, onStudio }: { home: Home; me: Me | null; open: Open; onStudio: () => void }) {
   const made = home.agents.filter((a) => a.mine)
   const stars = made.reduce((n, a) => n + a.stars, 0)
   return (
-    <div className="grid gap-4">
-      <h1 className="text-center text-xl font-bold">내 정보</h1>
-      <Card className="flex-row items-center gap-4 px-4 py-4">
-        <Avatar className="size-14"><AvatarFallback className="bg-gradient-to-br from-blue-400 to-primary text-xl font-bold text-white">{(me?.name ?? "?").slice(0, 1)}</AvatarFallback></Avatar>
-        <div className="grid">
-          <strong className="text-lg">{me?.name ?? "…"}</strong>
-          <small className="text-muted-foreground">@{me?.id}</small>
-        </div>
-      </Card>
-      <div className="grid grid-cols-3 gap-2">
-        {[["만든 에이전트", made.length], ["공유 중", made.filter((a) => a.shared).length], ["받은 별", countText(stars)]].map(([k, v]) => (
-          <Card key={k as string} className="gap-0 py-3 text-center">
-            <strong className="text-xl text-primary">{v}</strong>
-            <small className="text-xs text-muted-foreground">{k}</small>
-          </Card>
-        ))}
+    <div className="grid gap-6">
+      <div className="flex items-center gap-4 rounded-xl border bg-card p-4">
+        <span className="grid size-12 place-items-center rounded-full bg-muted text-lg">{(me?.name ?? "?").slice(0, 1)}</span>
+        <span className="grid">
+          <span className="text-[15px] font-medium">{me?.name ?? "…"}</span>
+          <span className="text-sm text-muted-foreground">@{me?.id}</span>
+        </span>
       </div>
+      <dl className="grid grid-cols-3 divide-x rounded-xl border bg-card">
+        {[["만든 에이전트", made.length], ["공유 중", made.filter((a) => a.shared).length], ["받은 별", countText(stars)]].map(([k, v]) => (
+          <div key={k as string} className="grid gap-1 px-4 py-3">
+            <dt className="text-xs text-muted-foreground">{k}</dt>
+            <dd className="text-xl tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
       <Section title="내가 만든 에이전트">
         <List>
-          {made.length === 0 && <p className="p-4 text-sm text-muted-foreground">아직 없어요. Agent Studio에서 만들고 공유해 보세요.</p>}
-          {made.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} sub={a.shared ? `공유 중 · ★ ${a.stars} · 설치 ${a.installs}` : "나만 보기"} onClick={() => open({ agent: a.id })} />)}
+          {made.length === 0 && <p className="p-4 text-sm text-muted-foreground">아직 없어요</p>}
+          {made.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} sub={a.shared ? `공유 중 · 별 ${a.stars} · 설치 ${a.installs}` : "나만 보기"} onClick={() => open({ agent: a.id })} />)}
         </List>
       </Section>
-      <div className="grid gap-2">
-        <Button size="lg" className="h-11 rounded-xl" asChild><a href={appUrl(links.cloud, "/studio")}><Sparkles />Agent Studio에서 만들기</a></Button>
-        <Button size="lg" variant="outline" className="h-11 rounded-xl" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>
-          {resolvedTheme === "dark" ? <Sun /> : <Moon />}{resolvedTheme === "dark" ? "라이트 모드" : "다크 모드"}
-        </Button>
-        <Button size="lg" variant="ghost" className="h-11 rounded-xl text-muted-foreground" onClick={() => void logout()}><LogOut />로그아웃</Button>
-      </div>
+      <Button className="h-11" onClick={onStudio}><Plus />에이전트 만들기</Button>
     </div>
   )
 }
 
-function NavItem({ icon: Icon, label, active, dot, onClick, href }: { icon: LucideIcon; label: string; active?: boolean; dot?: boolean; onClick?: () => void; href?: string }) {
-  const inner = (
-    <>
-      <span className="relative">
-        <Icon className="size-6" />
-        {dot && <i className="absolute -top-0.5 -right-1 size-2.5 rounded-full bg-destructive ring-2 ring-background" />}
-      </span>
-      <span className="text-[11px] font-medium">{label}</span>
-      {dot && <span className="sr-only">새 메시지 있음</span>}
-    </>
+function Header({ title, back, children }: { title: string; back?: () => void; children?: React.ReactNode }) {
+  return (
+    <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
+      {back && <Button variant="ghost" size="icon" className="-ml-2 size-9" onClick={back} aria-label="뒤로"><ChevronLeft /></Button>}
+      <h1 className="min-w-0 flex-1 truncate text-xl font-medium">{title}</h1>
+      {children}
+    </header>
   )
-  const className = cn("h-14 flex-col gap-0.5 rounded-xl", active ? "text-primary" : "text-muted-foreground")
-  if (href) return <Button variant="ghost" className={className} asChild><a href={href}>{inner}</a></Button>
-  return <Button variant="ghost" className={className} onClick={onClick} aria-current={active ? "page" : undefined}>{inner}</Button>
 }
 
-export function HomeApp({ initialScreen = "home", follow = false }: { initialScreen?: Screen; follow?: boolean }) {
-  const links = useLinks()
+function Me_({ me, onProfile, onHome, onActivity }: { me: Me | null; onProfile: () => void; onHome: () => void; onActivity: () => void }) {
+  const { resolvedTheme, setTheme } = useTheme()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="grid size-9 place-items-center rounded-full bg-muted text-sm transition-colors hover:bg-accent" aria-label="내 메뉴">{(me?.name ?? "?").slice(0, 1)}</button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onClick={onProfile}><User />내 정보</DropdownMenuItem>
+        <DropdownMenuItem onClick={onHome}><House />공간과 기기</DropdownMenuItem>
+        <DropdownMenuItem onClick={onActivity}><Bell />활동</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>{resolvedTheme === "dark" ? <Sun /> : <Moon />}{resolvedTheme === "dark" ? "라이트 모드" : "다크 모드"}</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => void logout()}><LogOut />로그아웃</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function HomeApp({ initialScreen = "hub", follow = false }: { initialScreen?: Screen; follow?: boolean }) {
   const me = useApi<Me>("auth/me")
   const spaces = useApi<Space[]>("hub/spaces", { interval: POLL })
   const devices = useApi<Device[]>("gateway/devices", { interval: POLL })
@@ -464,12 +387,13 @@ export function HomeApp({ initialScreen = "home", follow = false }: { initialScr
   const inbox = useInbox()
 
   const [screen, setScreen] = useState<Screen>(initialScreen)
-  const [tab, setTab] = useState("space")
-  const [spaceId, setSpaceId] = useState<string | null>(null)
+  const [hubTab, setHubTab] = useState<"mine" | "find">("mine")
   const [query, setQuery] = useState("")
+  const [spaceId, setSpaceId] = useState<string | null>(null)
   const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(null)
   const [device, setDevice] = useState<string | null>(null)
   const [activity, setActivity] = useState(false)
+  const [conversation, setConversation] = useState(0)
   const [seenFlow, setSeenFlow] = useState<string | null>(null)
   const [seenChat, setSeenChat] = useState<string | null>(null)
   useEffect(() => {
@@ -499,15 +423,15 @@ export function HomeApp({ initialScreen = "home", follow = false }: { initialScr
     }
   }, [agents.data, devices.data, spaces.data, statuses.data])
 
-  const openChat = () => {
-    setScreen("chat")
+  const go = (next: Screen) => {
+    setScreen(next)
     setSpaceId(null)
     setDevice(null)
     setAgent(null)
     setActivity(false)
   }
 
-  // The chat's unread dot, remembered in this browser.
+  // The chat tab's unread dot, remembered in this browser.
   const newest = useMemo(() => newestOf(inbox.data), [inbox.data])
   useEffect(() => {
     if (screen !== "chat" || !newest || newest.id === seenChat) return
@@ -529,19 +453,16 @@ export function HomeApp({ initialScreen = "home", follow = false }: { initialScr
     fresh.forEach((i) => known.current!.add(i.id))
     if (fresh.length === 0) return
     if (follow && fresh.some((i) => i.proposal?.status === "pending")) {
-      openChat()
+      go("chat")
       return
     }
     if (screen === "chat") return
     const last = fresh[fresh.length - 1]!
-    toast(nameOf(last.from, agents.data), { description: preview(last), action: { label: "보기", onClick: openChat } })
+    toast(nameOf(last.from, agents.data), { description: preview(last), action: { label: last.proposal ? "제안 보기" : "보기", onClick: () => go("chat") } })
   }, [inbox.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const latestFlow = flows.data?.[0]?.ended_at ?? null
   const unseenFlow = Boolean(latestFlow && latestFlow !== seenFlow)
-  const all = home.spaces.flatMap((s) => s.devices)
-  const onCount = all.filter(isOn).length
-  const connected = home.agents.filter((a) => a.connected).length
   const loading = !spaces.data && !spaces.error
 
   const open: Open = (to) => {
@@ -565,53 +486,101 @@ export function HomeApp({ initialScreen = "home", follow = false }: { initialScr
     void agents.reload()
     void spaces.reload()
   }
+  const meMenu = <Me_ me={me.data} onProfile={() => go("profile")} onHome={() => go("home")} onActivity={openActivity} />
+  const tabbed = screen === "hub" || screen === "chat"
 
   return (
-    <div className="mx-auto flex min-h-svh max-w-lg flex-col bg-[linear-gradient(180deg,color-mix(in_oklch,var(--primary)_55%,var(--background))_0,color-mix(in_oklch,var(--primary)_18%,var(--background))_220px,var(--background)_420px)] shadow-[0_0_0_1px_var(--border)]">
-      <main className="flex-1 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-28">
-        {screen === "chat" ? (
-          <ChatView inbox={inbox} agents={home.agents} />
-        ) : screen === "profile" ? (
-          <ProfileView home={home} me={me.data} open={open} />
-        ) : spaceId ? (
-          <SpaceView home={home} spaceId={spaceId} open={open} onBack={() => setSpaceId(null)} />
-        ) : (
-          <div className="grid gap-4">
-            <header className="flex items-center gap-2.5 pt-[27px] text-white">
-              <House className="size-7 drop-shadow" />
-              <h1 className="flex-1 text-2xl font-bold drop-shadow">스마트홈</h1>
-              <Button variant="ghost" size="icon" className="relative text-white hover:bg-white/15 hover:text-white" onClick={openActivity} aria-label={unseenFlow ? "새 활동 있음" : "활동"}>
-                <Bell className="size-6" />
-                {unseenFlow && <i className="absolute top-1.5 right-1.5 size-2 rounded-full bg-white ring-2 ring-primary" />}
-              </Button>
-            </header>
-            <p className="-mt-2 text-sm font-medium text-white/90">에이전트 {connected}개 연결 · 기기 {all.length}개 중 {onCount}개 켜짐</p>
-            <Tabs value={tab} onValueChange={setTab}>
-              <TabsList className="h-11 w-full rounded-2xl bg-white/40 p-1 backdrop-blur dark:bg-white/10">
-                <TabsTrigger value="space" className="rounded-xl">공간</TabsTrigger>
-                <TabsTrigger value="device" className="rounded-xl">기기</TabsTrigger>
-                <TabsTrigger value="ext" className="rounded-xl">외부 연결</TabsTrigger>
-              </TabsList>
-              {loading ? (
-                <div className="grid gap-3 pt-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>
-              ) : (
-                <>
-                  <TabsContent value="space" className="pt-3"><SpacesTab home={home} open={open} onSearch={(q) => { setQuery(q); setTab("ext") }} /></TabsContent>
-                  <TabsContent value="device" className="pt-3"><DevicesTab home={home} open={open} /></TabsContent>
-                  <TabsContent value="ext" className="pt-3"><ConnectTab home={home} open={open} query={query} onQuery={setQuery} /></TabsContent>
-                </>
-              )}
-            </Tabs>
+    <div className="mx-auto flex h-dvh max-w-lg flex-col bg-background sm:border-x">
+      {screen === "hub" && (
+        <>
+          <Header title="허브">
+            <Button variant="outline" className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
+            {meMenu}
+          </Header>
+          <div className="shrink-0 px-4 pb-3">
+            <div role="tablist" aria-label="허브 보기" className="grid grid-cols-2 rounded-lg bg-muted p-1">
+              {([["mine", "내 에이전트"], ["find", "찾기"]] as const).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={hubTab === id} onClick={() => setHubTab(id)} className={cn("h-8 rounded-md text-sm transition-colors", hubTab === id ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted-foreground hover:text-foreground")}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
-      </main>
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+            {hubTab === "find" ? (
+              <AgentCatalog
+                agents={agents.data}
+                error={agents.error}
+                onRetry={agents.reload}
+                query={query}
+                onQuery={setQuery}
+                onSelect={(a) => open({ agent: a.id, tab: a.connected ? "overview" : "connect" })}
+              />
+            ) : loading ? (
+              <div className="grid gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20 rounded-xl" />)}</div>
+            ) : (
+              <MyAgents home={home} open={open} onHome={() => go("home")} onActivity={openActivity} unseenFlow={unseenFlow} onFind={() => setHubTab("find")} onStudio={() => go("studio")} />
+            )}
+          </main>
+        </>
+      )}
 
-      <nav aria-label="앱 메뉴" className="fixed bottom-0 left-1/2 z-20 grid w-full max-w-lg -translate-x-1/2 grid-cols-4 border-t bg-background/90 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xl">
-        <NavItem icon={House} label="홈" active={screen === "home"} onClick={() => { setScreen("home"); setSpaceId(null) }} />
-        <NavItem icon={MessageCircle} label="대화" active={screen === "chat"} dot={unreadChat} onClick={openChat} />
-        <NavItem icon={LayoutGrid} label="Agent Cloud" href={appUrl(links.cloud, "/explore")} />
-        <NavItem icon={User} label="내 정보" active={screen === "profile"} onClick={() => { setScreen("profile"); setSpaceId(null) }} />
-      </nav>
+      {screen === "chat" && (
+        <>
+          <Header title="채팅">
+            <Button variant="ghost" size="icon" className="size-9 text-muted-foreground" aria-label="이 브라우저의 대화 지우기" onClick={() => { clearConversation(); setConversation((n) => n + 1) }}><Trash2 strokeWidth={1.5} /></Button>
+            {meMenu}
+          </Header>
+          <Conversation key={conversation} inbox={inbox} agents={home.agents} onOpenAgent={(id) => open({ agent: id })} onConnected={reload} />
+        </>
+      )}
+
+      {screen === "studio" && (
+        <main className="min-h-0 flex-1 overflow-y-auto pt-[max(8px,env(safe-area-inset-top))]">
+          <StudioScreen devices={home.devices} onBack={() => go("hub")} onAdd={(id) => { reload(); go("hub"); open({ agent: id, tab: "connect" }) }} />
+        </main>
+      )}
+
+      {screen === "home" && (
+        <>
+          <Header title={spaceId ? spaceName(spaceId) : "공간과 기기"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+            {loading ? (
+              <div className="grid gap-3">{[0, 1].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>
+            ) : spaceId ? (
+              <SpaceView home={home} spaceId={spaceId} open={open} />
+            ) : (
+              <div className="grid gap-6">
+                <SpacesList home={home} open={open} />
+                {home.spaces.map((space) => (
+                  <Section key={space.id} title={spaceName(space.id)}>
+                    <List>{space.devices.map((d) => <DeviceRow key={d.entity} device={d} home={home} onClick={() => open({ device: d.entity })} />)}</List>
+                  </Section>
+                ))}
+              </div>
+            )}
+          </main>
+        </>
+      )}
+
+      {screen === "profile" && (
+        <>
+          <Header title="내 정보" back={() => go("hub")} />
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6"><ProfileView home={home} me={me.data} open={open} onStudio={() => go("studio")} /></main>
+        </>
+      )}
+
+      {tabbed && (
+        <nav aria-label="주 메뉴" className="grid shrink-0 grid-cols-2 border-t bg-background pb-[env(safe-area-inset-bottom)]">
+          {([["hub", "허브", LayoutGrid], ["chat", "채팅", MessageCircle]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" onClick={() => go(id)} aria-current={screen === id ? "page" : undefined} className={cn("relative grid h-14 place-items-center content-center gap-1 text-xs transition-colors", screen === id ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              <Icon className="size-5" strokeWidth={screen === id ? 2 : 1.5} />
+              {label}
+              {id === "chat" && unreadChat && <i className="absolute top-2.5 left-[calc(50%+8px)] size-2 rounded-full bg-primary" aria-label="새 메시지" />}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {agent && (
         <AgentSheet

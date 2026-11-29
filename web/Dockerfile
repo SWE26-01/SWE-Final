@@ -13,6 +13,8 @@ COPY packages/typescript-config/package.json packages/typescript-config/
 RUN npm ci --no-audit --no-fund
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# Agent Cloud serves the smart home app at /home on its own host when HOME_APP_ORIGIN is set (one site).
+ARG HOME_APP_ORIGIN=""
 RUN npx turbo run build --filter=cloud --filter=home
 
 FROM node:24-slim

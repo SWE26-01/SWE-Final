@@ -45,7 +45,7 @@ export function ClockBar({ state, busy, act, blocked, agents }: {
       <div className="flex flex-wrap items-center gap-x-8 gap-y-4 p-5">
         <div className="grid">
           <span className="text-xs font-semibold text-muted-foreground">{day === 2 ? "다음 날" : "오늘 저녁"}</span>
-          <time className={cn("text-5xl font-extrabold tracking-tight tabular-nums", running && "text-primary")}>{clock}</time>
+          <time className={cn("text-5xl font-medium tracking-[-0.02em] tabular-nums", running && "text-primary")}>{clock}</time>
         </div>
         <div className="grid min-w-56 flex-1 gap-1.5" aria-live="polite">
           <Badge className={cn("border-transparent", TONE[state.status])}>

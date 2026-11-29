@@ -105,7 +105,9 @@ services:
   # The screens (web/: a shadcn/ui monorepo). One image, two servers; on 127.0.0.1 they share the
   # login cookie. The other app's address (CLOUD_APP_URL, HOME_APP_URL) is read at request time.
   cloud-web:
-    build: ./web
+    build:
+      context: ./web
+      args: {HOME_APP_ORIGIN: "http://home-web:3001"}  # 127.0.0.1:3000/home is the phone app too (one site)
     image: swe-final-web
     command: ["node", "cloud/apps/cloud/server.js"]
     env_file: .env  # DASHBOARD_TOKEN, read on the server side only; people log in with accounts

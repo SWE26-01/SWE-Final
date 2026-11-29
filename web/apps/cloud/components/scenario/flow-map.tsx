@@ -137,8 +137,8 @@ export function FlowMap({ scene, events, failed, state, agents, devices, online 
             <desc id="flow-map-desc">
               {edges.length ? edges.map((e) => `${label(e.from)}에서 ${label(e.to)}로 ${words(e.types)}${e.refused ? `, ${codeText(e.refused)}` : ""}`).join(". ") : note ?? ""}
             </desc>
-            <text x={BOX.diet.x} y={30} textAnchor="middle" className="fill-muted-foreground text-[11px] font-bold tracking-[0.2em]">CLOUD</text>
-            <text x={(BOX.root.x + BOX.living_room.x) / 2} y={30} textAnchor="middle" className="fill-muted-foreground text-[11px] font-bold tracking-[0.2em]">HOME</text>
+            <text x={BOX.diet.x} y={30} textAnchor="middle" className="fill-muted-foreground text-xs">클라우드</text>
+            <text x={(BOX.root.x + BOX.living_room.x) / 2} y={30} textAnchor="middle" className="fill-muted-foreground text-xs">우리 집</text>
             {lit.map(({ line, on }) => {
               const tone = on?.refused ? "stroke-destructive" : "stroke-primary"
               return (

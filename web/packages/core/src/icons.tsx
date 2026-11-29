@@ -1,7 +1,7 @@
 // Icons for spaces, device kinds and agents (lucide).
 import {
   Baby, BedDouble, BookOpen, Bot, CalendarDays, Clock, CookingPot, Dumbbell, FlaskConical, Gauge, Globe, HeartPulse, House, Lamp, Laptop,
-  Lightbulb, Link2, Megaphone, Monitor, MonitorPlay, Moon, Music, PersonStanding, Salad, Smartphone, Snowflake, Sofa, Sparkles, SunDim,
+  Lightbulb, Link2, Megaphone, Monitor, MonitorPlay, Moon, Music, PersonStanding, Salad, Smartphone, Snowflake, Sofa, SunDim, MessageSquareText,
   Thermometer, Tv, VolumeX, Workflow, type LucideIcon,
 } from "lucide-react"
 
@@ -42,10 +42,15 @@ export const AGENT_ICONS: Record<string, LucideIcon> = {
   diet: Salad,
   health: HeartPulse,
   "google-calendar": CalendarDays,
+  "google-calendar-agent": CalendarDays,
   browser: Globe,
+  "browser-agent": Globe,
   n8n: Workflow,
+  "n8n-agent": Workflow,
   documentation: BookOpen,
+  "documentation-agent": BookOpen,
   mock: FlaskConical,
+  "mock-agent": FlaskConical,
   user: Smartphone,
 }
 
@@ -57,7 +62,7 @@ export function agentIcon(a: Pick<Agent, "id" | "origin" | "role" | "space" | "p
   const known = AGENT_ICONS[a.id]
   if (known) return known
   if (a.origin === "studio" && a.permissions?.some((p) => p.startsWith("request:"))) return Clock
-  if (a.origin === "studio" && a.role === "external") return Sparkles
+  if (a.origin === "studio" && a.role === "external") return MessageSquareText
   if (a.provided_fields?.includes("presence")) return Smartphone
   if (a.provided_fields?.includes("pc_state")) return Monitor
   if (a.origin === "external") return Link2

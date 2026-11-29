@@ -11,9 +11,9 @@ export function NewAgentButton() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button asChild size="icon" className="fixed right-5 bottom-6 z-30 size-14 rounded-full shadow-xl shadow-primary/30 transition hover:scale-105 sm:right-8 sm:bottom-8">
+        <Button asChild size="icon" className="fixed right-5 bottom-6 z-30 size-12 rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-transform active:scale-[0.97] sm:right-8 sm:bottom-8">
           <Link href="/studio" aria-label="새 에이전트 만들기">
-            <Plus className="size-7" />
+            <Plus className="size-5" />
           </Link>
         </Button>
       </TooltipTrigger>

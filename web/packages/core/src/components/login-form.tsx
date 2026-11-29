@@ -58,11 +58,11 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklch,var(--primary)_14%,transparent),transparent)] p-4">
-      <Card className="w-full max-w-sm">
+    <main className="grid min-h-svh place-items-center bg-background p-4">
+      <Card className="w-full max-w-md">
         <CardHeader>
-          <span className="mb-2 grid size-11 place-items-center rounded-xl bg-gradient-to-br from-blue-400 to-primary text-white shadow-lg shadow-primary/30"><Network className="size-5" /></span>
-          <CardTitle className="text-2xl">{signup ? `Join ${product}` : "Welcome back"}</CardTitle>
+          <span className="mb-2 grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><Network className="size-[18px]" strokeWidth={1.5} /></span>
+          <CardTitle className="text-2xl font-medium">{signup ? `${product} 가입` : `${product} 로그인`}</CardTitle>
           <CardDescription>
             {signup ? "계정을 만들면 에이전트를 만들고, 공유하고, 다른 사람의 에이전트를 설치할 수 있어요." : "에이전트를 찾고, 만들고, 우리 집에 연결해요."}
           </CardDescription>
@@ -77,22 +77,22 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
           <form onSubmit={submit} className="grid gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="username">아이디</Label>
-              <Input id="username" value={form.username} onChange={set("username")} autoComplete="username" placeholder="영문 소문자·숫자·_ 3~20자" pattern={signup ? "[a-z0-9_]{3,20}" : undefined} required autoFocus />
+              <Input className="h-12 px-3.5 md:text-base" id="username" value={form.username} onChange={set("username")} autoComplete="username" placeholder="영문 소문자·숫자·_ 3~20자" pattern={signup ? "[a-z0-9_]{3,20}" : undefined} required autoFocus />
             </div>
             {signup && (
               <div className="grid gap-1.5">
                 <Label htmlFor="name">이름</Label>
-                <Input id="name" value={form.name} onChange={set("name")} autoComplete="name" placeholder="카탈로그에 보일 이름" maxLength={40} required />
+                <Input className="h-12 px-3.5 md:text-base" id="name" value={form.name} onChange={set("name")} autoComplete="name" placeholder="카탈로그에 보일 이름" maxLength={40} required />
               </div>
             )}
             <div className="grid gap-1.5">
               <Label htmlFor="password">비밀번호</Label>
-              <Input id="password" type="password" value={form.password} onChange={set("password")} autoComplete={signup ? "new-password" : "current-password"} minLength={signup ? 6 : undefined} placeholder={signup ? "6자 이상" : ""} required />
+              <Input className="h-12 px-3.5 md:text-base" id="password" type="password" value={form.password} onChange={set("password")} autoComplete={signup ? "new-password" : "current-password"} minLength={signup ? 6 : undefined} placeholder={signup ? "6자 이상" : ""} required />
             </div>
             {signup && (
               <div className="grid gap-1.5">
                 <Label htmlFor="confirm">비밀번호 확인</Label>
-                <Input id="confirm" type="password" value={form.confirm} onChange={set("confirm")} autoComplete="new-password" required aria-invalid={mismatch} />
+                <Input className="h-12 px-3.5 md:text-base" id="confirm" type="password" value={form.confirm} onChange={set("confirm")} autoComplete="new-password" required aria-invalid={mismatch} />
                 {mismatch && <small className="text-xs font-medium text-destructive">비밀번호가 서로 달라요</small>}
               </div>
             )}

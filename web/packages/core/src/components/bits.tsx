@@ -15,16 +15,12 @@ import type { Agent } from "../types.ts"
 
 export function AgentAvatar({ agent, size = "md", className }: { agent: Agent; size?: "sm" | "md" | "lg"; className?: string }) {
   const Icon = agentIcon(agent)
-  const box = { sm: "size-8 rounded-lg", md: "size-11 rounded-xl", lg: "size-14 rounded-2xl" }[size]
-  const tone =
-    agent.origin === "studio"
-      ? "bg-gradient-to-br from-blue-400 to-primary text-white"
-      : agent.origin === "external"
-        ? "bg-muted text-foreground"
-        : "bg-primary/10 text-primary"
+  const box = { sm: "size-8 rounded-lg", md: "size-10 rounded-[10px]", lg: "size-12 rounded-xl" }[size]
+  // Quiet tiles: the home's own agent carries the accent, everyone else sits on the raised neutral.
+  const tone = agent.origin === "platform" ? "bg-primary/10 text-primary" : "bg-muted text-foreground/80"
   return (
     <span className={cn("grid shrink-0 place-items-center", box, tone, className)} aria-hidden="true">
-      <Icon className={size === "lg" ? "size-7" : size === "sm" ? "size-4" : "size-5"} />
+      <Icon className={cn(size === "lg" ? "size-5" : size === "sm" ? "size-4" : "size-[18px]")} strokeWidth={1.5} />
     </span>
   )
 }
@@ -32,9 +28,9 @@ export function AgentAvatar({ agent, size = "md", className }: { agent: Agent; s
 export function Status({ online }: { online?: boolean }) {
   if (online === undefined) return null
   return (
-    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
-      <i className={cn("size-2 rounded-full", online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/40")} />
-      {online ? "Online" : "Offline"}
+    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <i className={cn("size-1.5 rounded-full", online ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+      {online ? "동작 중" : "꺼짐"}
     </span>
   )
 }

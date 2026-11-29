@@ -1,0 +1,287 @@
+"use client"
+
+// The home's one conversation, in time order: what the person says to LG Home Agent and who answered
+// (the Hub may hand a message to the agent that fits, connecting it first without device permissions),
+// and what the agents tell and propose on their own (Hub inbox; 수락 runs it right away). The person's
+// own lines and the replies stay only in this browser; the inbox comes from the Hub.
+import { ArrowRight, ArrowUp, Link2, Loader2, ShieldCheck } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+
+import { api } from "@workspace/core/api"
+import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@workspace/core/components/inbox"
+import { Markdown } from "@workspace/core/components/markdown"
+import { agentIconOf } from "@workspace/core/icons"
+import { MEDICAL_NOTE, clockText, nameOf } from "@workspace/core/labels"
+import type { Agent, ChatReply, InboxItem } from "@workspace/core/types"
+import { Button } from "@workspace/ui/components/button"
+import { cn } from "@workspace/ui/lib/utils"
+
+type Line = {
+  id: string
+  ts: number
+  from: "me" | "agent"
+  text: string
+  /** who answered (root unless the Hub handed the message on) */
+  agent?: string | null
+  agentName?: string | null
+  routed?: boolean
+  connected?: ChatReply["connected"]
+}
+type Entry = { key: string; ts: number; line?: Line; item?: InboxItem }
+
+const KEY = "conversation:v1"
+const KEEP = 60
+const SUGGESTIONS = ["저녁 뭐 먹으면 좋을까", "오늘 운동 뭐 할까", "거실 조명 은은하게 해 줘", "내 혈당 기록 보여줘"]
+
+function load(): Line[] {
+  try {
+    const lines = JSON.parse(window.localStorage.getItem(KEY) || "[]")
+    return Array.isArray(lines) ? lines : []
+  } catch {
+    return []
+  }
+}
+
+function save(lines: Line[]) {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(lines.slice(-KEEP)))
+  } catch {
+    // a private window keeps the conversation only until reload
+  }
+}
+
+const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
+
+const dayText = (ts: number) => new Date(ts).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })
+
+/** The agent's tile: its own colour for the cloud agents, the accent for the home. */
+function Tile({ id }: { id: string }) {
+  const Icon = agentIconOf(id)
+  return (
+    <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", id === "root" ? "bg-primary/10 text-primary" : agentTone(id))} aria-hidden="true">
+      <Icon className="size-4" strokeWidth={1.5} />
+    </span>
+  )
+}
+
+/** Who spoke, and the route the message took when LG Home Agent handed it on (the app's signature). */
+function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; via?: boolean }) {
+  return (
+    <p className="flex min-w-0 items-baseline gap-2">
+      {via ? (
+        <span className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span className="truncate text-muted-foreground">{nameOf("root")}</span>
+          <ArrowRight className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-label="에게 물어" />
+          <span className="truncate font-medium">{name}</span>
+        </span>
+      ) : (
+        <span className="truncate text-sm font-medium">{name}</span>
+      )}
+      {ts > 0 && <time className="shrink-0 text-xs text-muted-foreground tabular-nums">{clockText(new Date(ts).toISOString())}</time>}
+    </p>
+  )
+}
+
+function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[]; onOpenAgent: (id: string) => void }) {
+  const id = line.agent || "root"
+  const name = line.agentName || nameOf(id, agents)
+  return (
+    <li className="grid grid-cols-[32px_1fr] gap-x-3">
+      <Tile id={id} />
+      <div className="grid min-w-0 gap-1.5">
+        <Speaker id={id} name={name} ts={line.ts} via={Boolean(line.routed && id !== "root")} />
+        <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={line.text} /></div>
+        {line.connected?.map((c) => (
+          <p key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <Link2 className="size-3.5" strokeWidth={1.5} />
+            {c.name}를 우리 집에 연결했어요{c.permissions.length === 0 ? " · 기기 권한 없음" : ""}
+            <Button variant="link" size="xs" className="h-auto p-0 text-xs" onClick={() => onOpenAgent(c.id)}>관리</Button>
+          </p>
+        ))}
+      </div>
+    </li>
+  )
+}
+
+function InboxLine({ item, agents, busy, onAnswer }: { item: InboxItem; agents: Agent[]; busy?: "accept" | "decline"; onAnswer: (item: InboxItem, d: "accept" | "decline") => void }) {
+  return (
+    <li className="grid grid-cols-[32px_1fr] gap-x-3">
+      <Tile id={item.from} />
+      <div className="grid min-w-0 gap-1.5">
+        <p className="flex items-baseline gap-2">
+          <span className="truncate text-sm font-medium">{nameOf(item.from, agents)}</span>
+          <time dateTime={item.ts} className="text-xs text-muted-foreground tabular-nums">{item.clock ?? clockText(item.ts)}</time>
+        </p>
+        {item.text && <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={item.text} /></div>}
+        {item.proposal && <ProposalCard item={item} busy={busy} onAnswer={onAnswer} />}
+      </div>
+    </li>
+  )
+}
+
+export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
+  inbox: InboxFeed
+  agents: Agent[]
+  onOpenAgent: (id: string) => void
+  /** the Hub connected an agent while answering: reload the agent list */
+  onConnected: () => void
+}) {
+  const [lines, setLines] = useState<Line[]>([])
+  const [text, setText] = useState("")
+  const [asking, setAsking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const { busy, answer, merge } = useProposalAnswers(inbox.reload)
+  const scroller = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const stick = useRef(true)
+
+  useEffect(() => setLines(load()), [])
+
+  const write = useCallback((next: (lines: Line[]) => Line[]) => {
+    setLines((now) => {
+      const lines = next(now)
+      save(lines)
+      return lines
+    })
+  }, [])
+
+  const entries = useMemo<Entry[]>(() => {
+    const mine = lines.map((line) => ({ key: line.id, ts: line.ts || 0, line }))
+    const theirs = (inbox.data ?? []).map((it) => ({ key: it.id, ts: Date.parse(it.ts) || 0, item: merge(it) }))
+    return [...mine, ...theirs].sort((a, b) => a.ts - b.ts)
+  }, [lines, inbox.data, merge])
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTo({ top: el.scrollHeight })
+  }, [entries, asking])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+  }
+
+  const grow = () => {
+    const el = field.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`
+  }
+
+  const send = async (said = text) => {
+    const message = said.trim()
+    if (!message || asking) return
+    stick.current = true
+    write((now) => [...now, { id: newId(), ts: Date.now(), from: "me", text: message }])
+    setText("")
+    requestAnimationFrame(grow)
+    setAsking(true)
+    setError(null)
+    try {
+      const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body: { message } })
+      write((now) => [
+        ...now,
+        {
+          id: newId(),
+          ts: Date.now(),
+          from: "agent",
+          text: r.reply || "답이 비어 있어요. 다시 보내 주세요",
+          agent: r.agent_id ?? "root",
+          agentName: r.agent_name ?? null,
+          routed: r.routed ?? false,
+          connected: r.connected ?? [],
+        },
+      ])
+      if (r.connected?.length) onConnected()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setAsking(false)
+    }
+  }
+
+  const empty = lines.length === 0 && (inbox.data?.length ?? 0) === 0
+  let lastDay = ""
+  return (
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="LG Home Agent와 대화">
+      <div ref={scroller} onScroll={onScroll} role="log" aria-live="polite" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-4">
+        <p className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+          <ShieldCheck className="mt-px size-3.5 shrink-0" strokeWidth={1.5} />
+          {MEDICAL_NOTE}
+        </p>
+        {empty ? (
+          <div className="grid gap-2 pt-12 pb-6 text-center">
+            <p className="text-base font-medium">{nameOf("root")}에게 말해 보세요</p>
+            <p className="mx-auto max-w-72 text-sm text-muted-foreground">집 기기는 직접 맡고, 식단·운동·건강처럼 다른 에이전트가 잘 아는 일은 허브에서 찾아 연결해 물어봐요</p>
+          </div>
+        ) : (
+          <ol className="grid gap-5">
+            {entries.map((e, i) => {
+              const day = e.ts > 0 ? dayText(e.ts) : ""
+              const divider = day && day !== lastDay && i > 0
+              if (day) lastDay = day
+              const prev = entries[i - 1]?.item
+              const newRun = e.item?.run && prev?.run && prev.run !== e.item.run
+              return [
+                divider || newRun ? (
+                  <li key={`sep-${e.key}`} className="text-center text-xs text-muted-foreground">{newRun ? "새 저녁 시나리오" : day}</li>
+                ) : null,
+                e.line?.from === "me" ? (
+                  <li key={e.key} className="ml-auto max-w-[80%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-primary-foreground">{e.line.text}</li>
+                ) : e.line ? (
+                  <AgentLine key={e.key} line={e.line} agents={agents} onOpenAgent={onOpenAgent} />
+                ) : (
+                  <InboxLine key={e.key} item={e.item!} agents={agents} busy={busy[e.item!.id]} onAnswer={answer} />
+                ),
+              ]
+            })}
+            {asking && (
+              <li className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-label="답을 기다리는 중">
+                <Tile id="root" />
+                <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />알맞은 에이전트를 찾아 묻는 중</p>
+              </li>
+            )}
+          </ol>
+        )}
+      </div>
+
+      <div className="border-t bg-background px-4 pt-3 pb-3">
+        {error && <p role="alert" className="mb-2 text-sm text-destructive">{error}</p>}
+        {lines.length === 0 && (
+          <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1">
+            {SUGGESTIONS.map((s) => (
+              <button key={s} type="button" onClick={() => void send(s)} disabled={asking} className="h-8 shrink-0 rounded-lg border bg-card px-3 text-sm text-foreground/80 transition-colors hover:bg-accent disabled:opacity-50">
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        <form className="flex items-end gap-2 rounded-xl border bg-card p-1.5 pl-3.5 focus-within:border-primary/40" onSubmit={(e) => { e.preventDefault(); void send() }}>
+          <textarea
+            ref={field}
+            value={text}
+            onChange={(e) => { setText(e.target.value); grow() }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
+            rows={1}
+            maxLength={2000}
+            placeholder="메시지"
+            aria-label="LG Home Agent에게 보낼 메시지"
+            className="max-h-32 min-h-9 flex-1 resize-none bg-transparent py-2 text-base leading-snug outline-none placeholder:text-muted-foreground"
+          />
+          <Button type="submit" size="icon" className="size-9 shrink-0 rounded-lg" disabled={asking || !text.trim()} aria-label="보내기">
+            {asking ? <Loader2 className="animate-spin" /> : <ArrowUp strokeWidth={2} />}
+          </Button>
+        </form>
+      </div>
+    </section>
+  )
+}
+
+/** Forget this browser's side of the conversation (the agents' inbox stays in the Hub). */
+export function clearConversation() {
+  try {
+    window.localStorage.removeItem(KEY)
+  } catch {
+    // nothing kept
+  }
+}

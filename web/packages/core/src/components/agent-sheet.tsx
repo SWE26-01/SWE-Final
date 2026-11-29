@@ -530,7 +530,7 @@ function saveChat(id: string, messages: unknown[]) {
 }
 
 /** Talk with a connected agent (Hub POST /agents/{id}/chat). Kept only in this browser. */
-function Chat({ agent }: { agent: Agent }) {
+export function AgentChat({ agent, fullHeight = false, activity }: { agent: Agent; fullHeight?: boolean; activity?: string[] }) {
   const [messages, setMessages] = useState<{ from: "me" | "agent"; text: string }[]>([])
   const [text, setText] = useState("")
   const [busy, setBusy] = useState(false)
@@ -541,7 +541,7 @@ function Chat({ agent }: { agent: Agent }) {
   }, [agent.id])
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" })
-  }, [messages, busy])
+  }, [messages, busy, activity])
 
   const update = (next: typeof messages) => {
     setMessages(next)
@@ -574,8 +574,8 @@ function Chat({ agent }: { agent: Agent }) {
     )
   }
   return (
-    <section className="grid gap-3" aria-label={`${displayName(agent)}와 대화`}>
-      <div className="grid max-h-[52svh] min-h-56 content-start gap-2 overflow-y-auto rounded-xl border bg-card p-3">
+    <section className={cn("gap-3", fullHeight ? "flex min-h-0 flex-1 flex-col" : "grid")} aria-label={`${displayName(agent)}와 대화`}>
+      <div role="log" aria-label="대화 내용" className={cn("grid content-start gap-2 overflow-y-auto rounded-xl border bg-card p-3", fullHeight ? "min-h-0 flex-1" : "max-h-[52svh] min-h-56")}>
         {messages.length === 0 && <p className="m-auto py-10 text-center text-sm text-muted-foreground">{displayName(agent)}에게 무엇이든 물어보세요. 대화는 이 브라우저에만 남아요.</p>}
         {messages.map((m, i) =>
           m.from === "me" ? (
@@ -585,10 +585,9 @@ function Chat({ agent }: { agent: Agent }) {
           ),
         )}
         {busy && (
-          <div className="flex w-fit gap-1 rounded-2xl border bg-muted/40 px-3 py-3" aria-label="답을 쓰는 중">
-            {[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60" style={{ animationDelay: `${i * 120}ms` }} />)}
-          </div>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-label="답을 쓰는 중"><Loader2 className="size-3.5 animate-spin" />답을 쓰는 중</p>
         )}
+        {activity?.map((line) => <p key={line} className="text-xs text-muted-foreground">{line}</p>)}
         <div ref={end} />
       </div>
       {error && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
@@ -597,14 +596,15 @@ function Chat({ agent }: { agent: Agent }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
-          placeholder="메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"
+          aria-label="메시지"
+          placeholder={fullHeight ? "Home Agent에게 메시지 보내기" : "메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"}
           rows={2}
           maxLength={2000}
-          className="min-h-14 resize-none"
+          className="max-h-32 min-h-14 resize-none bg-card"
         />
-        <Button type="submit" disabled={busy || !text.trim()}>보내기</Button>
+        <Button type="submit" className={fullHeight ? "h-14 px-4" : undefined} disabled={busy || !text.trim()}>보내기</Button>
       </form>
-      {messages.length > 0 && <Button variant="link" size="sm" className="justify-self-end" onClick={() => update([])}>대화 지우기</Button>}
+      {messages.length > 0 && <Button variant="link" size="sm" className="self-end justify-self-end" disabled={busy} onClick={() => update([])}>대화 지우기</Button>}
     </section>
   )
 }
@@ -621,7 +621,7 @@ function Activity({ agentId, agents, devices }: { agentId: string; agents?: Agen
         <ol className="divide-y rounded-xl border bg-card">
           {(data?.flows ?? []).map((f) => (
             <li key={f.flow} className="flex items-start gap-3 p-3">
-              <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", f.accepted === false ? "bg-muted-foreground/40" : "bg-primary shadow-[0_0_0_4px] shadow-primary/15")} />
+              <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", f.accepted === false ? "bg-muted-foreground/40" : "bg-primary")} />
               <span className="grid flex-1 text-sm">
                 <strong>{actionLine(f.action, devices)}</strong>
                 <small className="text-muted-foreground">
@@ -652,12 +652,13 @@ export type AgentTab = "overview" | "chat" | "connect" | "settings" | "activity"
 
 /** Open with an agent id; close with onClose. */
 export function AgentSheet({
-  agentId, agents, devices, online, initialTab = "overview", onClose, onChanged,
+  agentId, agents, devices, online, initialTab = "overview", allowChat = true, onClose, onChanged,
 }: {
   agentId: string
   agents?: Agent[] | null
   devices?: Device[] | null
   online?: boolean
+  allowChat?: boolean
   initialTab?: AgentTab
   onClose: () => void
   onChanged: () => void
@@ -674,7 +675,7 @@ export function AgentSheet({
     <div className="flex items-center gap-3 text-left">
       {agent && <AgentAvatar agent={agent} size="lg" />}
       <div className="grid min-w-0">
-        <span className="truncate text-lg font-bold">{title}</span>
+        <span className="truncate text-lg font-medium">{title}</span>
         {agent && <span className="truncate text-sm text-muted-foreground">{makerText(agent)}</span>}
       </div>
     </div>
@@ -695,13 +696,13 @@ export function AgentSheet({
             <TabsList className="w-full">
               <TabsTrigger value="overview">개요</TabsTrigger>
               {/* the Hub chats with home and Studio agents, and with external A2A agents once connected */}
-              {(agent.origin !== "external" || agent.connected) && <TabsTrigger value="chat">대화</TabsTrigger>}
+              {allowChat && (agent.origin !== "external" || agent.connected) && <TabsTrigger value="chat">대화</TabsTrigger>}
               <TabsTrigger value="connect">연결</TabsTrigger>
               {agent.connected && (agent.settings_schema?.length ?? 0) > 0 && <TabsTrigger value="settings">설정</TabsTrigger>}
               <TabsTrigger value="activity">활동</TabsTrigger>
             </TabsList>
             <TabsContent value="overview" className="pt-3"><Overview agent={agent} devices={devices} onChanged={changed} /></TabsContent>
-            <TabsContent value="chat" className="pt-3"><Chat agent={agent} /></TabsContent>
+            {allowChat && <TabsContent value="chat" className="pt-3"><AgentChat agent={agent} /></TabsContent>}
             <TabsContent value="connect" className="pt-3">
               {agent.removed ? <p className="text-sm text-muted-foreground">삭제된 에이전트예요.</p> : <ConnectPanel agent={agent} devices={devices} agents={agents} onChanged={changed} />}
             </TabsContent>

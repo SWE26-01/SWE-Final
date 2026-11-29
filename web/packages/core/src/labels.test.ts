@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
-  MEDICAL_NOTE, actionLine, clockText, codeText, deviceName, displayName, kindOf, nameOf, permission, spaceName, spaceOf, stateOf,
+  MEDICAL_NOTE, actionLine, clockText, collaborationStatus, codeText, deviceName, displayName, kindOf, nameOf, permission, spaceName, spaceOf, stateOf,
   stateText, typeText, valuesText,
 } from "./labels.ts"
 import type { Agent, Device } from "./types.ts"
@@ -109,4 +109,11 @@ test("clock times are the viewer's hours and minutes", () => {
   assert.equal(clockText(new Date(2026, 10, 29, 19, 36, 12).toISOString()), "19:36")
   assert.equal(clockText(null), "")
   assert.equal(clockText("not a date"), "")
+})
+
+test("partner messages are named status updates while Home Agent and the person keep their own messages", () => {
+  assert.equal(collaborationStatus("workout"), "운동 에이전트와 대화 중…")
+  assert.equal(collaborationStatus("diet"), "식단 에이전트와 대화 중…")
+  assert.equal(collaborationStatus("root"), null)
+  assert.equal(collaborationStatus("user"), null)
 })

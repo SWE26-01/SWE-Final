@@ -1,7 +1,7 @@
 "use client"
 
 // Agent Cloud home: search first, then the most-starred shared agents and the agents running this home.
-import { ArrowRight, Network, Search, Share2 } from "lucide-react"
+import { ArrowRight, Search, Share2 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
@@ -28,13 +28,11 @@ export default function Home() {
 
   return (
     <div className="grid gap-10">
-      <Card className="overflow-hidden border-primary/10 bg-card/80 py-10 backdrop-blur">
+      <Card className="overflow-hidden py-10">
         <CardContent className="grid justify-items-center gap-5 text-center">
-          <span className="grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-blue-400 to-primary text-white shadow-xl shadow-primary/30"><Network className="size-7" /></span>
           <div className="grid gap-2">
-            <span className="text-xs font-bold tracking-[0.25em] text-primary">FIND YOUR PERFECT AGENT</span>
-            <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">Agent Cloud</h1>
-            <p className="text-muted-foreground">우리 집 기기와 함께 일할 에이전트를 찾고, 만들고, 연결하세요.</p>
+            <h1 className="text-4xl font-medium sm:text-5xl">Agent Cloud</h1>
+            <p className="text-muted-foreground">LG Home Agent와 함께 일할 에이전트를 찾고, 만들고, 우리 집에 연결해요</p>
           </div>
           <form className="flex w-full max-w-xl gap-2" role="search" onSubmit={(e) => { e.preventDefault(); search(q.trim()) }}>
             <div className="relative flex-1">
@@ -53,9 +51,9 @@ export default function Home() {
               ["공유된 에이전트", popular?.length ?? 0],
               ["집의 기기", devices?.length ?? 0],
             ].map(([k, v]) => (
-              <div key={k as string} className="rounded-xl bg-primary/5 p-3">
+              <div key={k as string} className="rounded-xl bg-muted p-3">
                 <dt className="text-xs text-muted-foreground">{k}</dt>
-                <dd className="text-2xl font-extrabold text-primary">{agents ? v : "–"}</dd>
+                <dd className="text-2xl font-medium tabular-nums">{agents ? v : "–"}</dd>
               </div>
             ))}
           </dl>
@@ -64,7 +62,7 @@ export default function Home() {
 
       <section className="grid gap-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold">인기 에이전트</h2>
+          <h2 className="text-xl font-medium">인기 에이전트</h2>
           <Button variant="ghost" size="sm" asChild><Link href="/explore">전체 보기 <ArrowRight /></Link></Button>
         </div>
         {popular && popular.length === 0 && (
@@ -83,7 +81,7 @@ export default function Home() {
       </section>
 
       <section className="grid gap-4">
-        <h2 className="text-xl font-bold">우리 집 에이전트 <span className="ml-1 text-sm font-medium text-muted-foreground">{running.length}</span></h2>
+        <h2 className="text-xl font-medium">우리 집 에이전트 <span className="ml-1 text-sm font-medium text-muted-foreground">{running.length}</span></h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {!agents && [0, 1, 2].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}
           {running.map((a) => (

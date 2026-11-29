@@ -167,3 +167,15 @@ export type Proposal = {
   decided_at: string | null
   result: { accepted: boolean; reason_code: string; message: string } | null
 }
+
+/** Hub POST /agents/{id}/chat. For root the Hub may route the message to another agent it finds in
+ * the catalog (connecting it first, without device permissions) and says who answered. */
+export type ChatReply = {
+  reply: string
+  state?: string | null
+  agent_id?: string | null
+  agent_name?: string | null
+  routed?: boolean
+  reason?: string | null
+  connected?: { id: string; name: string; permissions: string[] }[]
+}

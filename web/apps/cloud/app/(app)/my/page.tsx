@@ -24,7 +24,7 @@ export default function MyAgents() {
       <PageHead eyebrow="MY AGENTS" title={me ? `${me.name}님의 에이전트` : "내 에이전트"}>지금 집에서 동작 중인 에이전트와 내가 만든 에이전트예요.</PageHead>
 
       <section className="grid gap-4">
-        <h2 className="text-xl font-bold">집에서 동작 중 <span className="ml-1 text-sm font-medium text-muted-foreground">{running.length}</span></h2>
+        <h2 className="text-xl font-medium">집에서 동작 중 <span className="ml-1 text-sm font-medium text-muted-foreground">{running.length}</span></h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {!agents && [0, 1, 2].map((i) => <Skeleton key={i} className="h-48 rounded-xl" />)}
           {running.map((a) => (
@@ -57,7 +57,7 @@ export default function MyAgents() {
 
       <section className="mt-10 grid gap-4">
         <div className="flex items-center gap-3">
-          <h2 className="text-xl font-bold">내가 만든 에이전트 <span className="ml-1 text-sm font-medium text-muted-foreground">{made.length}</span></h2>
+          <h2 className="text-xl font-medium">내가 만든 에이전트 <span className="ml-1 text-sm font-medium text-muted-foreground">{made.length}</span></h2>
           <Button size="sm" className="ml-auto" asChild><Link href="/studio"><Wand2 />새로 만들기</Link></Button>
         </div>
         {agents && made.length === 0 && (

@@ -5,7 +5,7 @@ A [shadcn/ui](https://ui.shadcn.com) monorepo (Turborepo + npm workspaces, Next.
 | Path | What | Local address |
 |---|---|---|
 | `apps/cloud` | **Agent Cloud**: home, catalog (`/explore`), my agents, Studio, the evening scenario (`/scenario`), login | http://127.0.0.1:3000 |
-| `apps/home` | **Smart home app** (basePath `/home`): the agents' conversation (대화, accept proposals), spaces, devices, external agents, activity, profile. `?screen=chat&follow=1` opens the conversation and follows new proposals | http://127.0.0.1:3001/home |
+| `apps/home` | **Smart home app** (basePath `/home`): opens on 허브 (LG Home Agent and the rooms, connected agents, the catalog to find more, 만들기 = Studio inside the app) with 채팅 as the second tab: one conversation with LG Home Agent, which hands a question to the agent that fits (the Hub finds and connects it), plus the agents' messages and proposals (수락/거절). `?screen=chat&follow=1` opens the chat and follows new proposals | http://127.0.0.1:3001/home |
 | `packages/ui` | shadcn/ui components and the theme (`src/styles/globals.css`) | |
 | `packages/core` | what the apps share: the server-side proxy and its allowlist (`proxy.ts`, `handlers.ts`), login sessions (`session.ts`, `gate.ts`), API hooks (`api.ts`), the apps' addresses (`links.ts`), labels, icons, the scenario clock, the agent sheet, the inbox chat, login form, cards | |
 
@@ -33,6 +33,7 @@ Read on the server at request time (never baked into a build), so one build serv
 | `DASHBOARD_TOKEN` | all | read-only token for the Collector and Gateway |
 | `SESSION_COOKIE_SECURE` | all | `true` on HTTPS (Vercel, CloudFront) |
 | `CLOUD_APP_URL`, `HOME_APP_URL` | all | the other app's address for links (`/`, `/home` on one host; under `next dev`: the local ports above) |
+| `HOME_APP_ORIGIN` | cloud, **build time** | the phone app's origin; when set, Agent Cloud serves it at `/home` on its own host (one site, one login) |
 
 Locally, `npm run dev` needs no variables if you open everything on `127.0.0.1` (the cookie is per host).
 
@@ -79,7 +80,9 @@ npx vercel@latest deploy --prod --project swe-phone-app
 | `CLOUD_APP_URL` | `https://<cloud>.vercel.app` | 같음 |
 | `HOME_APP_URL` | `https://<phone>.vercel.app/home` | 같음 |
 
-앱마다 도메인이 달라서 로그인도 앱마다 따로다(쿠키는 도메인별).
+**한 사이트:** Agent Cloud 프로젝트에 `HOME_APP_ORIGIN=https://<phone>.vercel.app`(빌드 때 읽음)을 두면 Agent Cloud가 `/home`을
+폰 앱으로 이어 준다(Next.js 멀티존, `apps/cloud/next.config.ts`). 사람들은 `https://<cloud>.vercel.app/home` 하나만 쓰고, 로그인도
+한 번이다. 이때 두 프로젝트의 `CLOUD_APP_URL`은 `/`, `HOME_APP_URL`은 `/home`으로 둔다.
 
 **Google 계정 연결(OAuth):** Google Cloud 콘솔의 OAuth 클라이언트(웹 애플리케이션)에 승인된 리디렉션 URI로
 `https://<cloud>.vercel.app/api/oauth/google/callback`(로컬은 `http://127.0.0.1:3000/api/oauth/google/callback`)을 넣고,

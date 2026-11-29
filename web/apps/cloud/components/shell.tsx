@@ -40,7 +40,7 @@ function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="rounded-full" aria-label="내 계정">
-          <Avatar className="size-8"><AvatarFallback className="bg-gradient-to-br from-blue-400 to-primary font-bold text-white">{initial}</AvatarFallback></Avatar>
+          <Avatar className="size-8"><AvatarFallback className="bg-muted text-sm">{initial}</AvatarFallback></Avatar>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
@@ -110,11 +110,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const links = useLinks()
   return (
-    <div className="flex min-h-svh flex-col bg-[radial-gradient(70%_40%_at_10%_0%,color-mix(in_oklch,var(--primary)_9%,transparent),transparent)]">
-      <header className="sticky top-0 z-30 border-b bg-background/75 backdrop-blur-xl">
+    <div className="flex min-h-svh flex-col bg-background">
+      <header className="sticky top-0 z-30 border-b bg-background">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 sm:gap-4">
-          <Link href="/" className="flex items-center gap-2.5 font-bold tracking-tight">
-            <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-blue-400 to-primary text-white shadow-md shadow-primary/30"><Network className="size-4" /></span>
+          <Link href="/" className="flex items-center gap-2.5 font-medium">
+            <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary"><Network className="size-4" strokeWidth={1.5} /></span>
             <span className="hidden sm:inline">Agent Cloud</span>
           </Link>
           <nav aria-label="Main navigation" className="flex min-w-0 flex-1 justify-start sm:justify-center">

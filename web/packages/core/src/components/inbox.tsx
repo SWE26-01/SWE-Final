@@ -6,7 +6,7 @@
 // the Markdown component renders no links and no HTML. The smart home app shows it as a phone chat,
 // Agent Cloud as the scenario's transcript.
 import { Check, CircleAlert, Hourglass, Loader2, MessageCircle, RefreshCw, ShieldCheck, X, type LucideIcon } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Badge } from "@workspace/ui/components/badge"
@@ -55,10 +55,7 @@ function ResultLine({ result }: { result: NonNullable<Proposal["result"]> }) {
   return (
     <p className={cn("flex items-start gap-1.5 text-sm", ok ? "text-primary" : declined ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
       {ok ? <Check className="mt-0.5 size-4 shrink-0" /> : <CircleAlert className="mt-0.5 size-4 shrink-0" />}
-      <span>
-        <strong className="font-semibold">{head}</strong>
-        {result.message && <span className="text-foreground/80"> · {result.message}</span>}
-      </span>
+      <span className="font-medium">{head}</span>
     </p>
   )
 }
@@ -84,31 +81,38 @@ function Answered({ proposal }: { proposal: Proposal }) {
   )
 }
 
-function ProposalCard({ item, busy, onAnswer }: { item: InboxItem; busy?: Decision; onAnswer: (item: InboxItem, decision: Decision) => void }) {
+export function ProposalCard({ item, busy, onAnswer }: { item: InboxItem; busy?: Decision; onAnswer: (item: InboxItem, decision: Decision) => void }) {
   const p = item.proposal!
   const pending = p.status === "pending"
   return (
     <section
       aria-label={`제안: ${p.title}`}
       className={cn(
-        "grid max-w-md gap-2 rounded-2xl border bg-card p-3",
-        pending ? "border-primary/40 shadow-sm ring-4 ring-primary/5" : "border-border",
+        "grid max-w-md gap-3 rounded-xl border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.05)]",
+        pending && "border-primary/30",
         p.status === "expired" && "opacity-60",
       )}
     >
-      <span className="text-[11px] font-bold tracking-wide text-primary">제안</span>
-      <strong className="text-[15px] leading-snug">{p.title}</strong>
+      <div className="grid gap-1">
+        <span className="text-xs text-muted-foreground">{pending ? "수락하면 바로 실행해요" : "제안"}</span>
+        <strong className="text-[15px] leading-snug font-medium">{p.title}</strong>
+      </div>
       {p.steps.length > 0 && (
-        <ol className="grid list-decimal gap-0.5 pl-5 text-sm text-foreground/80">
-          {p.steps.map((step, i) => <li key={i}>{step}</li>)}
+        <ol className="grid gap-1.5 text-sm text-foreground/85">
+          {p.steps.map((step, i) => (
+            <li key={i} className="grid grid-cols-[20px_1fr] items-baseline gap-2">
+              <span className="text-xs text-muted-foreground tabular-nums">{i + 1}</span>
+              <span>{step}</span>
+            </li>
+          ))}
         </ol>
       )}
       {pending ? (
-        <div className="flex gap-2 pt-1">
-          <Button className="h-9 flex-1" disabled={Boolean(busy)} onClick={() => onAnswer(item, "accept")}>
+        <div className="flex gap-2">
+          <Button className="h-10 flex-1" disabled={Boolean(busy)} onClick={() => onAnswer(item, "accept")}>
             {busy === "accept" ? <Loader2 className="animate-spin" /> : <Check />}수락
           </Button>
-          <Button variant="outline" className="h-9 flex-1" disabled={Boolean(busy)} onClick={() => onAnswer(item, "decline")}>
+          <Button variant="outline" className="h-10 flex-1" disabled={Boolean(busy)} onClick={() => onAnswer(item, "decline")}>
             {busy === "decline" ? <Loader2 className="animate-spin" /> : <X />}거절
           </Button>
         </div>
@@ -126,16 +130,16 @@ function Message({ item, agents, compact, busy, onAnswer }: {
   const time = item.clock ?? clockText(item.ts)
   return (
     <li className="flex items-start gap-2.5">
-      <span className={cn("grid shrink-0 place-items-center rounded-xl", compact ? "size-8" : "size-9", agentTone(item.from))} aria-hidden="true">
-        <Icon className="size-4" />
+      <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", agentTone(item.from))} aria-hidden="true">
+        <Icon className="size-4" strokeWidth={1.5} />
       </span>
       <div className="grid min-w-0 flex-1 gap-1.5">
         <p className="flex items-baseline gap-2">
-          <strong className="truncate text-sm">{nameOf(item.from, agents)}</strong>
+          <span className="truncate text-sm font-medium">{nameOf(item.from, agents)}</span>
           {time && <time dateTime={item.ts} className="text-xs text-muted-foreground tabular-nums">{time}</time>}
         </p>
         {item.text && (
-          <div className={cn("w-fit max-w-full rounded-2xl rounded-tl-md bg-muted/70 px-3 py-2", compact && "[&_.text-sm]:text-[13px]")}>
+          <div className={cn("w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3 py-2", compact && "[&_.text-sm]:text-[13px]")}>
             <Markdown text={item.text} />
           </div>
         )}
@@ -157,47 +161,12 @@ function Note({ icon: Icon, title, children, action }: { icon: LucideIcon; title
 }
 
 /**
- * The conversation. `run` keeps one scenario run (Agent Cloud's transcript); without it, everything,
- * with a line where a new run starts. `feed` reuses a poll the page already makes (useInbox).
+ * Accept or decline a proposal (Hub POST /inbox/{id}/accept|decline). The Hub's answer shows at once,
+ * so a poll that has not caught up yet does not undo it; `merge` lays those answers over a feed.
  */
-export function Inbox({ variant = "phone", run, feed, agents, className }: {
-  variant?: "phone" | "panel"
-  run?: string | null
-  feed?: InboxFeed
-  agents?: Agent[] | null
-  className?: string
-}) {
-  const own = useInbox(run, { enabled: !feed })
-  const { data, error, reload } = feed ?? own
+export function useProposalAnswers(reload: () => unknown) {
   const [answers, setAnswers] = useState<Record<string, InboxItem>>({})
   const [busy, setBusy] = useState<Record<string, Decision>>({})
-  const list = useRef<HTMLDivElement>(null)
-  const stick = useRef(true) // follow new messages while the person is at the bottom
-  const loaded = useRef(false)
-  const compact = variant === "panel"
-
-  // The Hub's answer to a click shows at once; a poll that has not caught up yet does not undo it.
-  const items = useMemo(
-    () =>
-      [...(data ?? [])]
-        .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))
-        .map((it) => (answers[it.id] && it.proposal?.status === "pending" ? answers[it.id]! : it)),
-    [data, answers],
-  )
-
-  useEffect(() => {
-    const el = list.current
-    if (!el || !stick.current || items.length === 0) return
-    const smooth = loaded.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" })
-    loaded.current = true
-  }, [items])
-
-  const onScroll = () => {
-    const el = list.current
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  }
-
   const answer = async (item: InboxItem, decision: Decision) => {
     if (busy[item.id]) return
     setBusy((b) => ({ ...b, [item.id]: decision }))
@@ -218,6 +187,50 @@ export function Inbox({ variant = "phone", run, feed, agents, className }: {
       })
       void reload()
     }
+  }
+  const merge = useCallback((it: InboxItem) => (answers[it.id] && it.proposal?.status === "pending" ? answers[it.id]! : it), [answers])
+  return { busy, answer, merge }
+}
+
+/**
+ * The conversation. `run` keeps one scenario run (Agent Cloud's transcript); without it, everything,
+ * with a line where a new run starts. `feed` reuses a poll the page already makes (useInbox).
+ */
+export function Inbox({ variant = "phone", run, feed, agents, className }: {
+  variant?: "phone" | "panel"
+  run?: string | null
+  feed?: InboxFeed
+  agents?: Agent[] | null
+  className?: string
+}) {
+  const own = useInbox(run, { enabled: !feed })
+  const { data, error, reload } = feed ?? own
+  const { busy, answer, merge } = useProposalAnswers(reload)
+  const list = useRef<HTMLDivElement>(null)
+  const stick = useRef(true) // follow new messages while the person is at the bottom
+  const loaded = useRef(false)
+  const compact = variant === "panel"
+
+  // The Hub's answer to a click shows at once; a poll that has not caught up yet does not undo it.
+  const items = useMemo(
+    () =>
+      [...(data ?? [])]
+        .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))
+        .map(merge),
+    [data, merge],
+  )
+
+  useEffect(() => {
+    const el = list.current
+    if (!el || !stick.current || items.length === 0) return
+    const smooth = loaded.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" })
+    loaded.current = true
+  }, [items])
+
+  const onScroll = () => {
+    const el = list.current
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
   let body: React.ReactNode

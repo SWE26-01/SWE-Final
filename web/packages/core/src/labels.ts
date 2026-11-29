@@ -52,6 +52,10 @@ export const HOME_NAMES: Record<string, string> = {
   diet: "식단 에이전트",
   health: "건강 에이전트",
   "google-calendar": "캘린더 에이전트",
+  "google-calendar-agent": "캘린더 에이전트",
+  "n8n-agent": "워크플로 에이전트",
+  "documentation-agent": "문서 검색 에이전트",
+  "mock-agent": "테스트 에이전트",
   browser: "브라우저 에이전트",
   n8n: "워크플로 에이전트",
   documentation: "문서 검색 에이전트",
@@ -67,6 +71,15 @@ export const HOME_NAMES: Record<string, string> = {
 export const displayName = (a: Pick<Agent, "id" | "name">) => HOME_NAMES[a.id] ?? a.name
 export const nameOf = (id: string | null | undefined, agents?: Agent[] | null) =>
   !id ? "?" : HOME_NAMES[id] ?? agents?.find((a) => a.id === id)?.name ?? id
+
+/** A partner's inbox event appears as a collaboration status in the home conversation. */
+export function collaborationStatus(sender: string, agents?: Agent[] | null): string | null {
+  if (sender === "root" || sender === "user") return null
+  const name = nameOf(sender, agents)
+  const last = name.charCodeAt(name.length - 1)
+  const particle = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 !== 0 ? "과" : "와"
+  return `${name}${particle} 대화 중…`
+}
 
 const REASONS: Record<string, string> = {
   OWNERSHIP_CONFLICT: "기기마다 주인은 하나예요",
