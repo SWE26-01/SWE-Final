@@ -23,10 +23,28 @@ python -m partners health    # :9103
 
 - 기기 이름은 카드와 메시지에서 entity id 전체다(예: `request:input_select.living_music`). 파트너 쪽에서 기기 id는
   `config.yaml`에만 있다.
-- 가상 원본 데이터는 `feeds/evening.yaml`에만 있고, 각 에이전트는 자기 부분만 읽는다. 결론은 `partners/rules.py`가 만든다
+- 가상 인물의 원본 기록은 `data/<agent>/`의 CSV·JSON 파일("내 기록")에만 있고, 각 에이전트는 자기 폴더만 읽는다.
+  시작할 때와 `/sim/reset` 때 작업 폴더(`/tmp`, `PARTNERS_WORK`)로 복사하고 쓰기는 거기에만 하므로 레포 파일은 바뀌지
+  않는다. 결론은 `partners/rules.py`가 만든다
   (예: 탄수화물 에너지 비율 60% 이상 → `carb_heavy`, 20분 동안 10분당 15 mg/dL 이상 상승 → `rising_fast`).
 - 카드는 권한이 아니다. 실제 허용은 사람이 Agent Cloud에서 연결할 때 승인한 `context:`·`request:` 권한이다.
   필드는 Hub의 `GET /runtime/acl/<자기 id>`로, 기기는 LG Home Agent가 Hub로 확인한다.
+
+## 내 기록 읽기·쓰기 (`records.*`)
+
+카드에 스킬이 두 개 더 있다: `<agent>.records.read`, `<agent>.records.write`(태그 `records:read`/`records:write`와 기록
+종류, 입력은 `text/plain`과 Home A2A DataPart). 원본 기록은 **그 사람에게만** 간다: Hub가 이 에이전트의 `hub_key`로
+보낸 요청만 받고, 다른 에이전트 토큰이면 `FIELD_NOT_ALLOWED`다.
+
+| 방식 | 예 | 답 |
+|---|---|---|
+| DataPart | `{"type":"records.read","kind":"glucose","since":"2026-11-30","limit":20}` | `records` 목록(최신순, 시나리오 시계까지) |
+| DataPart | `{"type":"records.write","kind":"meals","record":{"food":"라면"}}` | 저장한 `record`(음식표에서 영양 성분을 채움) |
+| 대화(TextPart) | "내 혈당 기록 보여줘", "이번 주 운동 기록", "저녁에 라면이랑 김밥 먹었어", "혈당 150 쟀어" | 한국어 답 + 결과 DataPart |
+
+폰 앱의 외부 에이전트 대화 탭에서 말하면 Hub(`POST /agents/{id}/chat`)가 `hub_key`로 전달한다. 대화 이해는 키워드 규칙
+(`chat.py`, LLM 없음)이고, 기록 값은 LLM·로그·Collector로 가지 않는다. 걷기 20분이 끝나면 운동 에이전트가 운동 기록에
+스스로 적는다. 새 실행(`reset`)은 그동안 쓴 기록을 잊는다.
 
 ## 장면별로 하는 일
 
@@ -111,7 +129,7 @@ python -m partners health    # :9103
 | `SCENARIO_TOKEN` | 비어 있음(`/sim` 503) | 시나리오 실행기 → `/sim/*` |
 | `PARTNER_LLM` | `on` | `off`면 고정 문장만 |
 | `OPENROUTER_API_KEY`, `PARTNER_LLM_MODEL` | —, `anthropic/claude-haiku-5.5` | 대화 문장 |
-| `PARTNERS_CONFIG`, `PARTNERS_FEED` | `config.yaml`, `feeds/evening.yaml` | 다른 설정·데이터 파일 |
+| `PARTNERS_CONFIG`, `PARTNERS_DATA`, `PARTNERS_WORK` | `config.yaml`, `data/`, 임시 폴더 | 다른 설정, 기록 원본, 쓰기용 작업 폴더 |
 
 ## 로컬에서 돌리기
 
@@ -134,7 +152,8 @@ PARTNER_LLM=off /tmp/venv-partners/bin/python -m partners diet --port 9102
 
 ```
 config.yaml          에이전트·기기·장면·권한·단계 (docs/evening-scenario.md와 같게)
-feeds/evening.yaml   가상 원본 기록 (여기에만)
+data/<agent>/        가상 인물의 기록 (여기에만): health 혈당·심박·수면·스트레스, diet 식사·음식표·아침 계획,
+                     workout 운동·인바디·계획
 partners/
   __main__.py        python -m partners <id>
   server.py          HTTP: 카드, /a2a/v1(인증 + SDK 요청 처리기), /hub/connection, /sim/*, /health

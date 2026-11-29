@@ -10,10 +10,13 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import socket
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -284,9 +287,15 @@ class FakeRoot:
 
 
 def partner_settings(
-    agent_id: str, urls: dict[str, str], *, llm: bool = False, llm_base_url: str | None = None
+    agent_id: str,
+    urls: dict[str, str],
+    *,
+    llm: bool = False,
+    llm_base_url: str | None = None,
+    work: Path | None = None,
 ) -> Settings:
     return Settings(
+        work_dir=(work or Path(tempfile.mkdtemp(prefix="partners-test-"))) / agent_id,
         agent_id=agent_id,
         config=CONFIG,
         public_url=urls[agent_id],
@@ -309,6 +318,7 @@ class Stack:
     urls: dict[str, str]
     http: httpx.AsyncClient
     ports: list[Port]
+    work: Path  # the partners' working copies of their records
 
     async def settle(self) -> None:
         for p in self.partners.values():
@@ -360,10 +370,21 @@ class Stack:
     def token(self, agent: str) -> str:
         return self.cloud.connections[agent].token
 
+    async def chat(self, agent: str, text: str, context_id: str = "ctx-person") -> dict[str, Any]:
+        """The Hub relaying the person's words: one TextPart, the hub_key, one contextId."""
+        message = {
+            "messageId": str(uuid.uuid4()),
+            "role": "ROLE_USER",
+            "contextId": context_id,
+            "parts": [{"text": text}],
+        }
+        return await self.a2a(agent, self.cloud.connections[agent].hub_key, {"message": message})
+
     async def close(self) -> None:
         for port in reversed(self.ports):
             await port.stop()
         await self.http.aclose()
+        shutil.rmtree(self.work, ignore_errors=True)
 
 
 async def start_stack(
@@ -376,13 +397,14 @@ async def start_stack(
     await ports["cloud"].serve(cloud.app())
     await ports["root"].serve(root.app())
     partners = {}
+    work = Path(tempfile.mkdtemp(prefix="partners-test-"))
     for agent in AGENT_IDS:
-        settings = partner_settings(agent, urls, llm=llm is not None)
+        settings = partner_settings(agent, urls, llm=llm is not None, work=work)
         transport = LlmRouter(llm) if llm is not None else None
         partners[agent] = make_partner(settings, transport)
         await ports[agent].serve(build_app(settings, partners[agent]))
     http = httpx.AsyncClient(timeout=30)
-    stack = Stack(cloud, root, partners, urls, http, list(ports.values()))
+    stack = Stack(cloud, root, partners, urls, http, list(ports.values()), work)
     for agent in AGENT_IDS:
         res = await cloud.connect(http, agent, urls[agent])
         assert res.status_code == 200, res.text

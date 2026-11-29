@@ -10,7 +10,9 @@ from __future__ import annotations
 import math
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
+from datetime import date
 from functools import cache
 from pathlib import Path
 from typing import Literal
@@ -18,9 +20,11 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .records import KINDS
+
 HOME = Path(__file__).resolve().parent.parent  # partners/
 CONFIG_PATH = HOME / "config.yaml"
-FEED_PATH = HOME / "feeds" / "evening.yaml"
+DATA_DIR = HOME / "data"  # the person's records, one folder per agent (copied, never changed)
 
 AGENT_IDS = ("workout", "diet", "health")
 OPTION = re.compile(r"^[a-z0-9_.-]{1,32}$")
@@ -95,6 +99,16 @@ class ProposalText(_Model):
     step: str  # the device step it runs when accepted
 
 
+class RecordsText(_Model):
+    """The person's own records (records.py): the card's records.read / records.write skills."""
+
+    kinds: tuple[str, ...]
+    read: str
+    write: str
+    read_examples: tuple[str, ...]
+    write_examples: tuple[str, ...]
+
+
 class AgentConf(_Model):
     port: int
     display: str
@@ -107,10 +121,12 @@ class AgentConf(_Model):
     reset: tuple[Action, ...] = ()
     steps: dict[str, tuple[Action, ...]] = {}
     proposals: dict[str, ProposalText] = {}
+    records: RecordsText
 
 
 class Config(_Model):
     subject: str
+    scenario_date: date  # day 1 of the timeline (the evening); day 2 is the next morning
     context_ttl_sec: int = Field(gt=0)
     proposal_ttl_sec: int = Field(gt=0)
     devices: dict[str, Device]
@@ -133,6 +149,8 @@ class Config(_Model):
         return self
 
     def _check_agent(self, agent_id: str, agent: AgentConf) -> None:
+        if set(agent.records.kinds) != set(KINDS[agent_id]):
+            raise ValueError(f"{agent_id}: records.kinds must be {tuple(KINDS[agent_id])}")
         unknown = [d for d in agent.requests if d not in self.devices]
         if unknown:
             raise ValueError(f"{agent_id}: unknown devices {unknown}")
@@ -142,7 +160,8 @@ class Config(_Model):
                 raise ValueError(f"{agent_id}.{field_name}: initial {initial!r} not a value")
         for read in agent.reads:
             owner, _, field_name = read.partition(".")
-            if owner == agent_id or field_name not in self.agents.get(owner, _EMPTY).fields:
+            other = self.agents.get(owner)
+            if owner == agent_id or other is None or field_name not in other.fields:
                 raise ValueError(f"{agent_id}: reads unknown field {read}")
         for label, actions in [("reset", agent.reset), *agent.steps.items()]:
             for a in actions:
@@ -157,9 +176,6 @@ class Config(_Model):
 
     def entity(self, device: str) -> str:
         return self.devices[device].entity
-
-
-_EMPTY = AgentConf(port=0, display="", description="", skill=Skill(id="", name=""), fields={})
 
 
 @cache
@@ -186,13 +202,18 @@ class Settings:
     llm_model: str = "anthropic/claude-haiku-5.5"
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_timeout: float = 4.0
-    feed_path: Path = FEED_PATH
+    data_dir: Path = DATA_DIR  # seed files: data/<agent>/
+    work_dir: Path | None = None  # working copy that writes go to (default: a temp folder)
     a2a_timeout: float = 10.0
     subscribe_on_connect: bool = True  # one background context.subscribe round after the handoff
 
     @property
     def agent(self) -> AgentConf:
         return self.config.agents[self.agent_id]
+
+    @property
+    def records_dir(self) -> Path:
+        return self.work_dir or Path(tempfile.gettempdir()) / "swe-partners" / self.agent_id
 
     @property
     def port(self) -> int:
@@ -227,5 +248,6 @@ class Settings:
             openrouter_key=env.get("OPENROUTER_API_KEY") or None,
             llm_model=env.get("PARTNER_LLM_MODEL") or "anthropic/claude-haiku-5.5",
             llm_base_url=url("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-            feed_path=Path(env.get("PARTNERS_FEED") or FEED_PATH),
+            data_dir=Path(env.get("PARTNERS_DATA") or DATA_DIR),
+            work_dir=Path(env["PARTNERS_WORK"]) / agent_id if env.get("PARTNERS_WORK") else None,
         )

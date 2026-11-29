@@ -41,6 +41,20 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"body_state": b, "plan": "lower_body_strength", "minutes": 30, "at": "07:00"}
         for b in ("ok", "caution", None)
     ],
+    "chat.help": [
+        {
+            "agent": "식단 에이전트",
+            "kinds": "식사",
+            "read_example": "최근 식사 기록",
+            "write_example": "점심에 비빔밥 먹었어",
+        },
+        {
+            "agent": "운동 에이전트",
+            "kinds": "운동·인바디",
+            "read_example": "이번 주 운동 기록",
+            "write_example": "오늘 걸었어",
+        },
+    ],
     "decision.declined": [{}],
     "decision.expired": [{}],
 }

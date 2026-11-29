@@ -3,6 +3,8 @@
 What the agent shares and asks for is told in the standard `skills[].tags`: `external`,
 `field:<name>`, `context:<agent>.<field>` and `request:<entity id>`. The card is not a permission:
 the person approves `context:` and `request:` grants when connecting the agent in the Hub.
+Two more skills, `<agent>.records.read` and `<agent>.records.write` (tags `records:read` /
+`records:write` and the record kinds), let the person read and add their own records.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from a2a.utils.constants import PROTOCOL_VERSION_1_0
 from .codec import MEDIA_TYPE
 from .config import Settings
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+TEXT = "text/plain"
 
 
 def card_tags(settings: Settings) -> list[str]:
@@ -67,6 +70,33 @@ def build_card(settings: Settings) -> AgentCard:
                 tags=card_tags(settings),
                 input_modes=[MEDIA_TYPE],
                 output_modes=[MEDIA_TYPE],
-            )
+            ),
+            *record_skills(settings),
         ],
     )
+
+
+def record_skills(settings: Settings) -> list[AgentSkill]:
+    """The person's own records (spec §3 records.*): read and write, only for that person."""
+    agent, records = settings.agent_id, settings.agent.records
+    modes = [TEXT, MEDIA_TYPE]
+    return [
+        AgentSkill(
+            id=f"{agent}.records.read",
+            name="Read my records",
+            description=records.read,
+            tags=["records:read", *records.kinds],
+            examples=list(records.read_examples),
+            input_modes=modes,
+            output_modes=modes,
+        ),
+        AgentSkill(
+            id=f"{agent}.records.write",
+            name="Add to my records",
+            description=records.write,
+            tags=["records:write", *records.kinds],
+            examples=list(records.write_examples),
+            input_modes=modes,
+            output_modes=modes,
+        ),
+    ]

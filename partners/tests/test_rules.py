@@ -1,16 +1,23 @@
-"""The deterministic rules on the simulated records: one assertion per timeline conclusion."""
+"""The deterministic rules on the person's records: one assertion per timeline conclusion."""
 
 from __future__ import annotations
+
+import tempfile
+from pathlib import Path
 
 import pytest
 
 from partners import rules
-from partners.config import FEED_PATH
+from partners.config import DATA_DIR, load_config
 from partners.feed import Meal, MealItem, clock_of, day_of, load_feed, sim_time
+from partners.records import RecordBook
 
-DIET = load_feed("diet", FEED_PATH)
-HEALTH = load_feed("health", FEED_PATH)
-WORKOUT = load_feed("workout", FEED_PATH)
+DAY1 = load_config().scenario_date
+WORK = Path(tempfile.mkdtemp(prefix="partners-rules-"))
+BOOKS = {a: RecordBook(a, DATA_DIR, WORK / a) for a in ("diet", "health", "workout")}
+DIET = load_feed("diet", BOOKS["diet"], DAY1)
+HEALTH = load_feed("health", BOOKS["health"], DAY1)
+WORKOUT = load_feed("workout", BOOKS["workout"], DAY1)
 
 
 def at(clock: str, day: int = 1) -> int:
@@ -23,15 +30,17 @@ def test_sim_time_round_trip() -> None:
     assert (clock_of(at("19:35")), day_of(at("19:35"))) == ("19:35", 1)
 
 
-def test_each_agent_reads_only_its_own_section() -> None:
+def test_each_agent_reads_only_its_own_records() -> None:
     assert not hasattr(DIET, "glucose") and not hasattr(HEALTH, "meals")
     with pytest.raises(ValueError):
-        load_feed("root", FEED_PATH)
+        load_feed("root", BOOKS["diet"], DAY1)
 
 
 def test_meal_balance_from_energy_shares() -> None:
-    assert rules.meal_balance(DIET.meals[-1]) == "carb_heavy"  # 19:10 ramen and gimbap
-    assert rules.meal_balance(DIET.meals[0]) == "balanced"  # lunch
+    meals = {m.t: m for m in DIET.meals}
+    assert rules.meal_balance(meals[at("19:10")]) == "carb_heavy"  # ramen and gimbap
+    assert rules.meal_balance(meals[at("12:30")]) == "balanced"  # lunch
+    assert rules.meal_balance(meals[at("19:20", 0)]) == "protein_rich"  # yesterday's salad
     assert rules.meal_balance(DIET.breakfast_plan) == "protein_rich"
     assert rules.meal_balance(Meal(0, ())) == "balanced"
     fish = Meal(0, (MealItem("x", carb_g=10, protein_g=40, fat_g=5),))
@@ -44,7 +53,8 @@ def test_diet_fields_at_the_scenes() -> None:
         "minutes_since_meal": 20,
     }
     assert rules.diet_fields(DIET, at("19:35"))["minutes_since_meal"] == 25
-    assert rules.diet_fields(DIET, at("08:00"))["meal_balance"] is None  # before any meal
+    assert rules.diet_fields(DIET, at("07:00"))["minutes_since_meal"] == 700  # since last night
+    assert rules.diet_fields(DIET, at("08:00", -2))["meal_balance"] is None  # before any meal
 
 
 def test_glucose_trend() -> None:
@@ -53,7 +63,7 @@ def test_glucose_trend() -> None:
     assert rules.glucose_trend(HEALTH, at("20:00")) == "stable"
     assert rules.glucose_trend(HEALTH, at("20:10")) == "falling"
     assert rules.glucose_trend(HEALTH, at("07:00", 2)) == "stable"
-    assert rules.glucose_trend(HEALTH, at("18:00")) is None
+    assert rules.glucose_trend(HEALTH, at("00:00", -3)) is None  # before any reading
 
 
 def test_heart_rate_zone_against_the_walking_target() -> None:

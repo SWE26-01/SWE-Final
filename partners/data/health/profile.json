@@ -1,0 +1,9 @@
+{
+  "person": "가상의 인물 (시연용, 실제 사람이 아님)",
+  "targets": {
+    "walking_heart_rate_bpm": {"low": 100, "high": 125},
+    "stress_high_from": 70,
+    "glucose_fast_mg_dl_per_10min": 15
+  },
+  "sleep_window": {"bed": "22:30", "wake": "06:30"}
+}

@@ -1,11 +1,12 @@
 # The cloud partner agents of the evening scenario: workout, diet, health.
 # Mirrors docs/evening-scenario.md (change that document first, then this file).
 #
-# On the partner side the home's device ids live only here. The simulated raw records (meals,
-# glucose, heart rate, stress, InBody, plan) live only in feeds/evening.yaml.
+# On the partner side the home's device ids live only here. The fictional person's own records
+# (meals, glucose, heart rate, sleep, stress, workouts, InBody, plans) live only in data/<agent>/.
 # Option names never use on/off/yes/no (YAML would read them as booleans).
 
 subject: user1          # whose context the shared fields describe (spec/home-a2a.md §3)
+scenario_date: "2026-11-30"  # day 1 of the timeline (a Monday); the records in data/ are dated around it
 context_ttl_sec: 3600   # expires_at of published context
 proposal_ttl_sec: 7200  # expires_at of a user.proposal, in real time
 
@@ -42,6 +43,8 @@ scenes:
 #   reset     what /sim/reset puts back (one device.control per device)
 #   steps     device requests of one step of a scene (one device.control per device, same request_id)
 #   proposals what it asks the person before a step (spec §5); Korean text shown in the phone chat
+#   records   the person's own records in data/<agent>/ (spec §3 records.*): the card's
+#             <agent>.records.read / <agent>.records.write skills and their example chat lines
 agents:
   workout:
     port: 9101
@@ -83,6 +86,16 @@ agents:
           - 경쾌한 음악을 틀어요
           - 하체 근력 운동은 내일 07:00에 30분으로 옮겨요
         step: walk
+    records:
+      kinds: [workouts, inbody]
+      read: >-
+        Shows the person their own workout log and InBody measurements (records.read, or a Korean
+        chat line). Only the person, through the Hub, sees raw records. 본인에게만 운동·인바디 기록을 보여 줍니다.
+      write: >-
+        Adds a workout or an InBody measurement the person reports (records.write, or a Korean
+        chat line). 본인이 말한 운동·인바디 기록을 더합니다.
+      read_examples: [이번 주 운동 기록, 내 인바디 기록 보여줘]
+      write_examples: [오늘 30분 걸었어, 체중 81.9kg 쟀어]
 
   diet:
     port: 9102
@@ -102,6 +115,16 @@ agents:
         - {device: living_announcement, command: SET, value: meal_warning}
       morning_tip:
         - {device: living_announcement, command: SET, value: morning_tip}
+    records:
+      kinds: [meals]
+      read: >-
+        Shows the person their own meal log (records.read, or a Korean chat line). Only the person,
+        through the Hub, sees raw records. 본인에게만 식사 기록을 보여 줍니다.
+      write: >-
+        Adds a meal the person reports, with nutrients from its food table (records.write, or a
+        Korean chat line). 본인이 말한 식사를 기록합니다.
+      read_examples: [최근 식사 기록, 오늘 뭐 먹었는지 보여줘]
+      write_examples: [저녁에 라면이랑 김밥 먹었어, 점심에 비빔밥 먹었어]
 
   health:
     port: 9103
@@ -147,3 +170,12 @@ agents:
           - 차분한 음악을 틀어요
           - 거실 TV에 호흡 가이드를 틀어요
         step: relax
+    records:
+      kinds: [glucose, heart_rate, sleep, stress]
+      read: >-
+        Shows the person their own glucose, heart rate, sleep and stress records (records.read, or
+        a Korean chat line). Only the person, through the Hub, sees raw records. 본인에게만 혈당·심박·수면·스트레스 기록을 보여 줍니다.
+      write: >-
+        Adds a measurement the person reports (records.write, or a Korean chat line). 본인이 잰 혈당·심박·수면·스트레스를 기록합니다.
+      read_examples: [내 혈당 기록 보여줘, 최근 수면 기록]
+      write_examples: [혈당 150 쟀어, 어젯밤 6시간 잤어]

@@ -6,7 +6,7 @@ the only place that looks at the raw numbers.
 
 from __future__ import annotations
 
-from .feed import DietFeed, HealthFeed, Meal, Reading
+from .feed import DAY, DietFeed, HealthFeed, Meal, Reading
 
 KCAL_PER_G = {"carb": 4, "protein": 4, "fat": 9}
 CARB_HEAVY_FROM = 0.60  # share of energy from carbohydrate
@@ -92,8 +92,9 @@ def body_state(feed: HealthFeed, t: int, session_state: str | None) -> str:
         return "caution"
     if session_state in ACTIVE and heart_rate_zone(feed, t) == "above_target":
         return "caution"
-    night_from, night_to = feed.night
-    if stress(feed, t) == "high" or night_from <= t < night_to:
+    bed, wake = feed.night  # minutes of the day
+    minute = t % DAY
+    if stress(feed, t) == "high" or minute >= bed or minute < wake:
         return "rest"
     return "ok"
 

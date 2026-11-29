@@ -40,7 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .agent import RUN, Busy, Partner, make_partner
 from .card import build_card
-from .codec import data_part, first_data
+from .codec import data_part, first_data, first_text
 from .config import CLOCK, Settings
 from .hub import HubError
 from .tasks import HUB_CALLER
@@ -104,7 +104,8 @@ async def _deny(send: Send, status: int, detail: str) -> None:
 
 
 class PartnerExecutor(AgentExecutor):
-    """One Home A2A message in, one Task out (its result in artifacts[0].parts[0].data)."""
+    """One message in, one Task out. A DataPart request's result is artifacts[0].parts[0].data;
+    the person's chat (TextPart from the Hub) gets the reply as parts[0].text, the result after."""
 
     RESULT = "a2a-result"  # one artifact id: a later answer on the same Task replaces it
 
@@ -115,12 +116,18 @@ class PartnerExecutor(AgentExecutor):
         user = context.call_context.user if context.call_context else None
         caller = user.user_name if user is not None and user.is_authenticated else ""
         data = first_data(context.message.parts) if context.message else None
+        text = first_text(context.message.parts) if context.message else None
         stored = context.current_task
         if stored is None:
             task = _new_task(context)
             await event_queue.enqueue_event(task)
             updater = TaskUpdater(event_queue, task.id, task.context_id)
-            answer = await self.partner.handle(caller, data)
+            answer, reply = await self.partner.handle(caller, data, text)
+            if reply is not None:  # the person's chat: the reply text first, then the result
+                parts = [new_text_part(reply), data_part(answer)]
+                await updater.add_artifact(parts, self.RESULT, self.RESULT)
+                await updater.complete(updater.new_agent_message([new_text_part(reply)]))
+                return
             await updater.add_artifact([data_part(answer)], self.RESULT, self.RESULT)
             if answer.get("accepted"):
                 await updater.complete()

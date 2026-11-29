@@ -1,0 +1,10 @@
+{
+  "breakfast": {
+    "time": "2026-12-01 07:00",
+    "items": [
+      {"food": "삶은 달걀 2개", "carb_g": 1, "protein_g": 13, "fat_g": 10},
+      {"food": "그릭요거트", "carb_g": 6, "protein_g": 15, "fat_g": 4},
+      {"food": "통밀빵 한 쪽", "carb_g": 15, "protein_g": 4, "fat_g": 1}
+    ]
+  }
+}

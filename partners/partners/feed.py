@@ -1,18 +1,17 @@
-"""The simulated raw records (feeds/evening.yaml) and the scenario clock.
+"""The person's records (records.py) as the rules see them, and the scenario clock.
 
-Each agent loads only its own section. Nothing here is ever sent anywhere: the agents turn these
-records into conclusion labels (rules.py) and share only those.
-
-Simulated time is minutes since 00:00 of day 1, so day 2 07:00 is 1860.
+Simulated time is minutes since 00:00 of the scenario's day 1 (config.yaml `scenario_date`), so
+day 2 07:00 is 1860 and earlier days are negative. Each agent builds only its own feed, from its
+own records, every time it decides (records written by the person count at once).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import date, datetime, timedelta
 from typing import Any
 
-import yaml
+from .records import STAMP, RecordBook
 
 DAY = 24 * 60
 
@@ -31,8 +30,14 @@ def day_of(t: int) -> int:
     return t // DAY + 1
 
 
-def _t(entry: dict[str, Any]) -> int:
-    return sim_time(str(entry["at"]), int(entry.get("day", 1)))
+def sim_of(stamp: str, day1: date) -> int:
+    """'2026-11-30 19:10' -> minutes since day 1 00:00."""
+    when = datetime.strptime(stamp, STAMP)
+    return int((when - datetime.combine(day1, datetime.min.time())).total_seconds() // 60)
+
+
+def when_of(t: int, day1: date) -> datetime:
+    return datetime.combine(day1, datetime.min.time()) + timedelta(minutes=t)
 
 
 @dataclass(frozen=True)
@@ -66,7 +71,7 @@ class HealthFeed:
     glucose: tuple[Reading, ...]
     heart_rate: tuple[Reading, ...]
     stress: tuple[Reading, ...]
-    night: tuple[int, int]
+    night: tuple[int, int]  # minutes of the day: bedtime, wake-up
     walking_hr: tuple[float, float]
     stress_high_from: float
     glucose_fast_per_10min: float
@@ -86,44 +91,52 @@ class WorkoutFeed:
     inbody: dict[str, Any]
 
 
-def _meal(entry: dict[str, Any]) -> Meal:
-    return Meal(t=_t(entry), items=tuple(MealItem(**item) for item in entry["items"]))
+def _item(row: dict[str, Any]) -> MealItem:
+    return MealItem(
+        name=row["food"],
+        carb_g=float(row.get("carb_g") or 0),
+        protein_g=float(row.get("protein_g") or 0),
+        fat_g=float(row.get("fat_g") or 0),
+    )
 
 
-def _series(entries: list[dict[str, Any]]) -> tuple[Reading, ...]:
-    return tuple(sorted((Reading(_t(e), float(e["value"])) for e in entries), key=lambda r: r.t))
+def _series(rows: list[dict[str, Any]], value: str, day1: date) -> tuple[Reading, ...]:
+    return tuple(Reading(sim_of(r["time"], day1), float(r[value])) for r in rows)
 
 
-def _session(entry: dict[str, Any]) -> Session:
-    return Session(_t(entry), str(entry["kind"]), int(entry["minutes"]))
+def _session(entry: dict[str, Any], day1: date) -> Session:
+    return Session(sim_of(entry["time"], day1), str(entry["kind"]), int(entry["minutes"]))
 
 
-def load_feed(agent_id: str, path: Path) -> DietFeed | HealthFeed | WorkoutFeed:
+def load_feed(agent_id: str, book: RecordBook, day1: date) -> DietFeed | HealthFeed | WorkoutFeed:
     """Only `agent_id`'s own records."""
-    if agent_id not in ("diet", "health", "workout"):
-        raise ValueError(f"no feed for {agent_id!r}")
-    with open(path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f)[agent_id]
     if agent_id == "diet":
-        meals = tuple(sorted((_meal(m) for m in raw["meals"]), key=lambda m: m.t))
-        return DietFeed(meals=meals, breakfast_plan=_meal(raw["breakfast_plan"]))
+        groups: dict[str, list[MealItem]] = {}
+        for row in book.all("meals"):
+            groups.setdefault(row["time"], []).append(_item(row))
+        meals = tuple(Meal(sim_of(t, day1), tuple(items)) for t, items in sorted(groups.items()))
+        plan = book.document("plan.json")["breakfast"]
+        breakfast = Meal(sim_of(plan["time"], day1), tuple(_item(i) for i in plan["items"]))
+        return DietFeed(meals=meals, breakfast_plan=breakfast)
     if agent_id == "health":
-        targets, night = raw["targets"], raw["sleep"]["night"]
+        profile = book.document("profile.json")
+        targets, window = profile["targets"], profile["sleep_window"]
         hr = targets["walking_heart_rate_bpm"]
         return HealthFeed(
-            glucose=_series(raw["glucose_mg_dl"]),
-            heart_rate=_series(raw["heart_rate_bpm"]),
-            stress=_series(raw["stress_index"]),
-            night=(_t(night["from"]), _t(night["to"])),
+            glucose=_series(book.all("glucose"), "mg_dl", day1),
+            heart_rate=_series(book.all("heart_rate"), "bpm", day1),
+            stress=_series(book.all("stress"), "index", day1),
+            night=(sim_time(window["bed"]), sim_time(window["wake"])),
             walking_hr=(float(hr["low"]), float(hr["high"])),
             stress_high_from=float(targets["stress_high_from"]),
             glucose_fast_per_10min=float(targets["glucose_fast_mg_dl_per_10min"]),
         )
     if agent_id == "workout":
-        plan = raw["plan"]
+        plan = book.document("plan.json")
+        measurements = book.all("inbody")
         return WorkoutFeed(
-            today=_session(plan["today"]),
-            next_slot=_session(plan["next_slot"]),
-            inbody=dict(raw["inbody"]),
+            today=_session(plan["today"], day1),
+            next_slot=_session(plan["spare_slot"], day1),
+            inbody=dict(measurements[-1]) if measurements else {},
         )
-    raise AssertionError(agent_id)
+    raise ValueError(f"no feed for {agent_id!r}")
