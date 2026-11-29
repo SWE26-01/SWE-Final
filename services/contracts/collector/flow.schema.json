@@ -41,7 +41,7 @@
               "type": "number"
             },
             {
-              "maxLength": 64,
+              "pattern": "^[a-z0-9_.-]{1,32}$",
               "type": "string"
             },
             {
@@ -49,6 +49,7 @@
             }
           ],
           "default": null,
+          "description": "boolean, finite number or option name; anything else: null",
           "title": "Value"
         },
         "macro": {
@@ -153,7 +154,7 @@
           "type": "null"
         }
       ],
-      "description": "final answer to the requester",
+      "description": "final answer to the requester (several answers of the entry agent to it: true only if every one was accepted)",
       "title": "Accepted"
     },
     "reason_code": {
@@ -166,6 +167,7 @@
         }
       ],
       "default": null,
+      "description": "OK, PARTIAL (some accepted) or the first refusal's code",
       "title": "Reason Code"
     }
   },

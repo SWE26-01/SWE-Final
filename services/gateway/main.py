@@ -23,8 +23,10 @@ from fastapi import FastAPI, Request, WebSocket, status
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
+from common import edge
 from common.auth import ws_caller
 from common.cors import allow_dashboards
+from common.edge import guard_edge
 from common.hub import Hub, push
 from common.hublink import HubDown, HubLink, agent_auth, hub_link
 from common.logs import hide_tokens_in_server_logs
@@ -146,6 +148,7 @@ def create_app(config: HomeConfig, hub: HubLink | None = None) -> FastAPI:
     hide_tokens_in_server_logs()
     app.state.devices = devices
     allow_dashboards(app, config)
+    guard_edge(app, edge.GATEWAY)  # requests through the cloud edge: allowed routes only
 
     @app.get("/health")
     async def health() -> dict:

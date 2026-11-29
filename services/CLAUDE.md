@@ -24,8 +24,11 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
 - Service modules that declare FastAPI routes with `common.auth` types must not use
   `from __future__ import annotations` (FastAPI reads those annotations at runtime).
 - Agent Hub (`agenthub/`): every device has one owner among active connections; `POST /connections`
-  refuses a device another connected agent holds. Store only the sha256 of a Hub-issued token and
-  show the token once. Platform agents (config/agents.yaml) can be disconnected, never removed.
+  refuses a device another connected agent holds, except that a Studio agent takes just the devices
+  it asks for from LG Home Agent (audit `handover`; they go back when it leaves). At startup
+  `agenthub/reconcile.py` brings platform agents and their connections in line with config.
+  Store only the sha256 of a Hub-issued token and show the token once. Platform agents
+  (config/agents.yaml) can be disconnected, never removed.
   Studio agents run in the runtime at `HUB_LAUNCHER_URL` (`../agents/runner`, on AWS the cloud
   runtime; `agenthub/runtime_client.py`): the Hub deploys an agent when Studio registers it with
   its files (`POST /deploy`), hands the token, the person's settings and the connection id on
@@ -64,4 +67,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   made at startup if missing) and SQLite elsewhere (`common/db.py`). `create_all` never changes a
   table: a new column must be nullable or have a server default, and `add_missing_columns` adds it
   to older databases at startup.
-
+- Evening scenario (`../docs/evening-scenario.md`): Hub-issued tokens are agent callers
+  (`agenthub/callers.py`); agents on `HUB_PARTNER_HOSTS` get their token from the Hub
+  (`agenthub/partners.py`, never shown on a screen); the inbox (`agenthub/inbox.py`) never logs a
+  text; the scenario runner (`agenthub/scenario.py`, `config/scenarios/`) only calls the agents'
+  `/sim/*` and never commands a device. Requests from the cloud edge (`X-Swe-Edge`) reach only the
+  routes in `common/edge.py`: add a route there only when a screen or an agent needs it.

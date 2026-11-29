@@ -7,104 +7,154 @@
       "owner": "root",
       "state": "off",
       "attributes": {
-        "friendly_name": "거실 조명"
+        "friendly_name": "거실 조명",
+        "kind": "light"
       },
-      "last_changed": "2026-10-18T04:37:55.274175Z"
+      "last_changed": "2026-11-29T08:42:11.225864Z"
+    },
+    {
+      "entity": "input_select.living_light_scene",
+      "space": "living_room",
+      "owner": "root",
+      "state": "normal",
+      "attributes": {
+        "friendly_name": "거실 조명 장면",
+        "kind": "light_scene",
+        "options": [
+          "normal",
+          "bright",
+          "soft",
+          "indirect"
+        ]
+      },
+      "last_changed": "2026-11-29T08:42:11.225864Z"
     },
     {
       "entity": "input_boolean.living_tv",
       "space": "living_room",
       "owner": "root",
-      "state": "off",
+      "state": "on",
       "attributes": {
-        "friendly_name": "거실 TV"
+        "friendly_name": "거실 TV",
+        "kind": "tv"
       },
-      "last_changed": "2026-10-18T04:37:55.274209Z"
+      "last_changed": "2026-11-29T08:42:11.262186Z"
     },
     {
-      "entity": "input_boolean.living_tv_muted",
+      "entity": "input_select.living_tv_content",
       "space": "living_room",
       "owner": "root",
-      "state": "on",
+      "state": "walking",
       "attributes": {
-        "friendly_name": "거실 TV 음소거"
+        "friendly_name": "거실 TV 콘텐츠",
+        "kind": "tv_content",
+        "options": [
+          "none",
+          "walking",
+          "stretching",
+          "breathing"
+        ]
       },
-      "last_changed": "2026-10-18T05:58:14.839402Z"
+      "last_changed": "2026-11-29T08:42:11.263044Z"
     },
     {
-      "entity": "input_boolean.room1_light",
-      "space": "my_room",
-      "owner": "room1",
-      "state": "off",
-      "attributes": {
-        "friendly_name": "내 방 조명"
-      },
-      "last_changed": "2026-10-18T05:57:35.906223Z"
-    },
-    {
-      "entity": "input_select.room1_light_mode",
-      "space": "my_room",
-      "owner": "room1",
+      "entity": "input_select.living_tv_speed",
+      "space": "living_room",
+      "owner": "root",
       "state": "normal",
       "attributes": {
+        "friendly_name": "거실 TV 재생 속도",
+        "kind": "playback_speed",
         "options": [
           "normal",
-          "meeting",
-          "eco"
-        ],
-        "friendly_name": "내 방 조명 모드"
+          "slow",
+          "slower"
+        ]
       },
-      "last_changed": "2026-10-18T07:52:20.696635Z"
+      "last_changed": "2026-11-29T08:42:11.225864Z"
     },
     {
-      "entity": "input_boolean.room1_ac",
-      "space": "my_room",
-      "owner": "room1",
+      "entity": "input_select.living_music",
+      "space": "living_room",
+      "owner": "root",
+      "state": "silent",
+      "attributes": {
+        "friendly_name": "거실 음악",
+        "kind": "music",
+        "options": [
+          "silent",
+          "upbeat",
+          "moderate",
+          "calm"
+        ]
+      },
+      "last_changed": "2026-11-29T08:42:11.225864Z"
+    },
+    {
+      "entity": "input_select.living_announcement",
+      "space": "living_room",
+      "owner": "root",
+      "state": "none",
+      "attributes": {
+        "friendly_name": "거실 안내 방송",
+        "kind": "announcement",
+        "options": [
+          "none",
+          "meal_warning",
+          "workout_start",
+          "bedtime",
+          "morning_tip"
+        ]
+      },
+      "last_changed": "2026-11-29T08:42:11.225864Z"
+    },
+    {
+      "entity": "input_boolean.bedroom_light",
+      "space": "bedroom",
+      "owner": "root",
       "state": "off",
       "attributes": {
-        "friendly_name": "내 방 에어컨"
+        "friendly_name": "침실 조명",
+        "kind": "light"
       },
-      "last_changed": "2026-10-18T05:57:35.913468Z"
+      "last_changed": "2026-11-29T08:42:11.225864Z"
     },
     {
-      "entity": "input_boolean.room1_occupied",
-      "space": "my_room",
-      "owner": "room1",
+      "entity": "input_boolean.bedroom_ac",
+      "space": "bedroom",
+      "owner": "root",
       "state": "off",
       "attributes": {
-        "friendly_name": "내 방 재실"
+        "friendly_name": "침실 에어컨",
+        "kind": "ac"
       },
-      "last_changed": "2026-10-18T04:37:55.274313Z"
+      "last_changed": "2026-11-29T08:42:11.225864Z"
     },
     {
-      "entity": "input_boolean.room2_light",
-      "space": "protected_room",
-      "owner": "room2",
+      "entity": "input_number.bedroom_ac_temperature",
+      "space": "bedroom",
+      "owner": "root",
+      "state": "26.0",
+      "attributes": {
+        "friendly_name": "침실 에어컨 온도",
+        "kind": "ac_temperature",
+        "min": 18.0,
+        "max": 28.0,
+        "step": 0.5,
+        "unit_of_measurement": "°C"
+      },
+      "last_changed": "2026-11-29T08:42:11.264465Z"
+    },
+    {
+      "entity": "input_boolean.bedroom_sleep_mode",
+      "space": "bedroom",
+      "owner": "root",
       "state": "off",
       "attributes": {
-        "friendly_name": "보호 방 조명"
+        "friendly_name": "침실 수면 모드",
+        "kind": "sleep_mode"
       },
-      "last_changed": "2026-10-18T04:37:55.274334Z"
-    },
-    {
-      "entity": "input_boolean.room2_ac",
-      "space": "protected_room",
-      "owner": "room2",
-      "state": "on",
-      "attributes": {
-        "friendly_name": "보호 방 에어컨"
-      },
-      "last_changed": "2026-10-18T05:00:02.472259Z"
-    },
-    {
-      "entity": "input_boolean.room2_sleep_mode",
-      "space": "protected_room",
-      "owner": "room2",
-      "state": "on",
-      "attributes": {
-        "friendly_name": "보호 방 수면 모드"
-      },
-      "last_changed": "2026-10-18T05:00:02.461522Z"
+      "last_changed": "2026-11-29T08:42:11.225864Z"
     }
   ]
 }

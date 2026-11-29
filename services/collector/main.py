@@ -28,9 +28,11 @@ from collector.agents import AgentStatus, AgentWatcher
 from collector.events import AgentEvent
 from collector.flows import Flow, StoredEvent, in_time_order, summarize
 from collector.store import EventStore
+from common import edge
 from common.auth import make_auth, ws_caller
 from common.cors import allow_dashboards
 from common.db import database_url
+from common.edge import guard_edge
 from common.hub import Hub, push
 from common.hublink import HubLink, agent_auth, hub_link
 from common.logs import hide_tokens_in_server_logs
@@ -99,6 +101,7 @@ def create_app(
     app = FastAPI(title="Event Collector", lifespan=lifespan)
     hide_tokens_in_server_logs()
     allow_dashboards(app, config)
+    guard_edge(app, edge.COLLECTOR)  # requests through the cloud edge: allowed routes only
 
     @app.get("/health")
     def health() -> dict:
@@ -128,10 +131,14 @@ def create_app(
 
     @app.get("/flows")
     async def list_flows(
-        _: auth.operator, limit: Annotated[int, Query(ge=1, le=MAX_FLOWS)] = 20
+        _: auth.operator,
+        limit: Annotated[int, Query(ge=1, le=MAX_FLOWS)] = 20,
+        prefix: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")] = None,
     ) -> list[Flow]:
-        """Recent requests, most recently active first, each followed across agents."""
-        return [summarize(f, store.flow_events(f)) for f in store.recent_flows(limit)]
+        """Recent requests, most recently active first, each followed across agents. `prefix`
+        keeps the flows whose id starts with it (one scenario run: `<run>-`)."""
+        flows = store.recent_flows(limit, prefix)
+        return [summarize(f, store.flow_events(f)) for f in flows]
 
     @app.get("/flows/{flow}")
     async def get_flow(flow: str, _: auth.operator) -> dict:

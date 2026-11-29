@@ -6,8 +6,9 @@
 # The home has one agent: LG Home Agent (`root`), the owner of every device (devices.yaml). The
 # cloud agents (workout, diet, health; docs/evening-scenario.md) and the agents made in Studio are
 # not listed here: people connect them in the Agent Hub, which issues their tokens.
+# `name` is what screens show (the Hub keeps it in line with this file at startup).
 agents:
-  root: {token_env: AGENT_TOKEN_ROOT, url: "http://127.0.0.1:19040/plugins/a2a"}
+  root: {token_env: AGENT_TOKEN_ROOT, url: "http://127.0.0.1:19040/plugins/a2a", name: LG Home Agent}
 
 # Dashboards: read device states and events, command nothing.
 operators:

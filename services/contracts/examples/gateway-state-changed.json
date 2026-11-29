@@ -1,20 +1,22 @@
 {
   "type": "device.state_changed",
-  "at": "2026-10-18T07:53:35.584982Z",
+  "at": "2026-11-29T08:42:11.263050Z",
   "device": {
-    "entity": "input_select.room1_light_mode",
-    "space": "my_room",
-    "owner": "room1",
-    "state": "meeting",
+    "entity": "input_select.living_tv_content",
+    "space": "living_room",
+    "owner": "root",
+    "state": "walking",
     "attributes": {
+      "friendly_name": "거실 TV 콘텐츠",
+      "kind": "tv_content",
       "options": [
-        "normal",
-        "meeting",
-        "eco"
-      ],
-      "friendly_name": "내 방 조명 모드"
+        "none",
+        "walking",
+        "stretching",
+        "breathing"
+      ]
     },
-    "last_changed": "2026-10-18T07:53:35.584982Z"
+    "last_changed": "2026-11-29T08:42:11.263044Z"
   },
-  "previous": "normal"
+  "previous": "none"
 }

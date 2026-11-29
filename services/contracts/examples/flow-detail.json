@@ -1,106 +1,143 @@
 {
   "flow": {
-    "flow": "demo-meeting",
-    "first_id": 95,
-    "last_id": 99,
-    "started_at": "2026-10-18T07:53:35.546000Z",
-    "ended_at": "2026-10-18T07:53:35.605000Z",
+    "flow": "evc0ffee-1935",
+    "first_id": 5,
+    "last_id": 12,
+    "started_at": "2026-11-29T10:35:00.412000Z",
+    "ended_at": "2026-11-29T10:50:01.120000Z",
     "agents": [
-      "root",
-      "room1"
+      "health",
+      "workout",
+      "root"
     ],
-    "events": 5,
-    "requester": "desktop",
-    "entry": "root",
-    "action": {
-      "device": "input_select.room1_light_mode",
-      "command": "SET",
-      "value": "meeting",
-      "macro": null
-    },
+    "events": 8,
+    "requester": "workout",
+    "entry": "workout",
+    "action": null,
     "accepted": true,
     "reason_code": "OK"
   },
   "events": [
     {
-      "id": 95,
-      "ts": "2026-10-18T07:53:35.546000Z",
-      "agent": "root",
+      "id": 5,
+      "ts": "2026-11-29T10:35:00.412000Z",
+      "agent": "health",
+      "dir": "in",
+      "from": "workout",
+      "type": "context.query",
+      "request_id": "evc0ffee-1935/ask",
+      "fields": [
+        "body_state",
+        "heart_rate_zone"
+      ],
+      "accepted": true,
+      "reason_code": "OK",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.308839+00:00"
+    },
+    {
+      "id": 6,
+      "ts": "2026-11-29T10:35:01.870000Z",
+      "agent": "workout",
       "dir": "out",
-      "to": "room1",
-      "type": "device.control",
-      "request_id": "demo-meeting",
-      "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "meeting"
-      },
-      "flow": "demo-meeting"
+      "to": "user",
+      "type": "user.proposal",
+      "request_id": "evc0ffee-1935/propose",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.309880+00:00"
     },
     {
-      "id": 96,
-      "ts": "2026-10-18T07:53:35.594000Z",
-      "agent": "room1",
+      "id": 7,
+      "ts": "2026-11-29T10:35:01.902000Z",
+      "agent": "workout",
+      "dir": "rule",
+      "request_id": "evc0ffee-1935",
+      "accepted": true,
+      "reason_code": "OK",
+      "rule": "scene=plan",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.310929+00:00"
+    },
+    {
+      "id": 8,
+      "ts": "2026-11-29T10:50:00.231000Z",
+      "agent": "root",
       "dir": "exec",
-      "request_id": "demo-meeting",
+      "request_id": "evc0ffee-1935/accept",
       "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "meeting"
+        "device": "input_boolean.living_tv",
+        "command": "TURN_ON"
       },
       "accepted": true,
       "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=meeting",
-      "flow": "demo-meeting"
+      "message": "TURN_ON input_boolean.living_tv",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.311887+00:00"
     },
     {
-      "id": 99,
-      "ts": "2026-10-18T07:53:35.598000Z",
-      "agent": "room1",
-      "dir": "in",
-      "from": "root",
-      "type": "device.control",
-      "request_id": "demo-meeting",
-      "on_behalf_of": "desktop",
-      "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "meeting"
-      },
-      "accepted": true,
-      "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=meeting",
-      "flow": "demo-meeting"
-    },
-    {
-      "id": 97,
-      "ts": "2026-10-18T07:53:35.604000Z",
-      "agent": "root",
-      "dir": "out-result",
-      "to": "room1",
-      "type": "device.control",
-      "request_id": "demo-meeting",
-      "accepted": true,
-      "reason_code": "OK",
-      "flow": "demo-meeting"
-    },
-    {
-      "id": 98,
-      "ts": "2026-10-18T07:53:35.605000Z",
+      "id": 9,
+      "ts": "2026-11-29T10:50:00.236000Z",
       "agent": "root",
       "dir": "in",
-      "from": "desktop",
+      "from": "workout",
       "type": "device.control",
-      "request_id": "demo-meeting",
+      "request_id": "evc0ffee-1935/accept",
       "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "meeting"
+        "device": "input_boolean.living_tv",
+        "command": "TURN_ON"
       },
       "accepted": true,
       "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=meeting",
-      "flow": "demo-meeting"
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.312815+00:00"
+    },
+    {
+      "id": 10,
+      "ts": "2026-11-29T10:50:00.301000Z",
+      "agent": "root",
+      "dir": "exec",
+      "request_id": "evc0ffee-1935/accept",
+      "action": {
+        "device": "input_select.living_tv_content",
+        "command": "SET",
+        "value": "walking"
+      },
+      "accepted": true,
+      "reason_code": "OK",
+      "message": "SET input_select.living_tv_content=walking",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.313762+00:00"
+    },
+    {
+      "id": 11,
+      "ts": "2026-11-29T10:50:00.305000Z",
+      "agent": "root",
+      "dir": "in",
+      "from": "workout",
+      "type": "device.control",
+      "request_id": "evc0ffee-1935/accept",
+      "action": {
+        "device": "input_select.living_tv_content",
+        "command": "SET",
+        "value": "walking"
+      },
+      "accepted": true,
+      "reason_code": "OK",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.314661+00:00"
+    },
+    {
+      "id": 12,
+      "ts": "2026-11-29T10:50:01.120000Z",
+      "agent": "workout",
+      "dir": "in",
+      "from": "user",
+      "type": "user.decision",
+      "request_id": "evc0ffee-1935/accept",
+      "accepted": true,
+      "reason_code": "OK",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.315457+00:00"
     }
   ]
 }

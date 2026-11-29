@@ -27,6 +27,7 @@ from homeconfig.models import (
     Skill,
     SkillsFile,
 )
+from homeconfig.scenarios import Scenario
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
@@ -52,6 +53,8 @@ class HomeConfig:
     # Collector; the Hub and Studio report them.
     optional_problems: list[str]
     _by_token: dict[str, str] = field(repr=False)
+    # Timelines the Agent Hub's scenario runner plays (config/scenarios/<id>.yaml), by id.
+    scenarios: dict[str, Scenario] = field(default_factory=dict)
 
     def caller_by_token(self, token: str) -> Caller | None:
         caller_id = self._by_token.get(token)
@@ -138,7 +141,7 @@ _OPTIONAL = {Role.USER, Role.SERVICE}
 def load_config(
     config_dir: Path | str | None = None, env: Mapping[str, str] | None = None
 ) -> HomeConfig:
-    """Read agents.yaml, devices.yaml and (if present) skills.yaml from
+    """Read agents.yaml, devices.yaml and (if present) skills.yaml and scenarios/*.yaml from
     `config_dir`, resolve tokens from `env` (default: the process environment) and check everything.
     Raises ConfigError."""
     base = Path(config_dir) if config_dir is not None else DEFAULT_CONFIG_DIR
@@ -176,7 +179,12 @@ def load_config(
             continue
         url = _on_host(entry.url, env.get("AGENTS_HOST") or None)
         callers[caller_id] = Caller(
-            id=caller_id, role=role, token=token, url=url, token_env=entry.token_env
+            id=caller_id,
+            role=role,
+            token=token,
+            url=url,
+            token_env=entry.token_env,
+            name=entry.name,
         )
         by_token[token] = caller_id
 
@@ -206,6 +214,17 @@ def load_config(
                 problems.append(f"skill {s.id!r}: subscribes to {peer!r}, which is not an agent")
         skills[s.id] = s
 
+    scenarios: dict[str, Scenario] = {}
+    for path in sorted((base / "scenarios").glob("*.yaml")):
+        scenario = _read(path, Scenario, problems)
+        if scenario is None:
+            continue
+        if scenario.id != path.stem:
+            problems.append(f"{path.name}: id {scenario.id!r} must match the file name")
+        if scenario.home not in agents_f.agents:
+            problems.append(f"{path.name}: home {scenario.home!r} is not an agent")
+        scenarios[scenario.id] = scenario
+
     cors_origins = [o.strip() for o in env.get("CORS_ORIGINS", "").split(",") if o.strip()]
     for origin in cors_origins:
         if not re.fullmatch(r"https?://[^/\s]+", origin):
@@ -221,4 +240,5 @@ def load_config(
         cors_origins=cors_origins,
         optional_problems=optional_problems,
         _by_token=by_token,
+        scenarios=scenarios,
     )

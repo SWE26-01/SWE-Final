@@ -24,27 +24,38 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
 - Service modules that declare FastAPI routes with `common.auth` types must not use
   `from __future__ import annotations` (FastAPI reads those annotations at runtime).
 - Agent Hub (`agenthub/`): every device has one owner among active connections; `POST /connections`
-  refuses a device another connected agent holds. Store only the sha256 of a Hub-issued token and
-  show the token once. Platform agents (config/agents.yaml) can be disconnected, never removed.
-  Connecting a Studio agent hands its token once to the launcher (`HUB_LAUNCHER_URL`,
-  `../scripts/launcher.mjs`), which starts it; disconnecting or removing stops it. A launcher
-  failure never undoes the connection; it is reported in `launch`.
+  refuses a device another connected agent holds, except that a Studio agent takes just the devices
+  it asks for from LG Home Agent (audit `handover`; they go back when it leaves). At startup
+  `agenthub/reconcile.py` brings platform agents and their connections in line with config.
+  Store only the sha256 of a Hub-issued token and show the token once. Platform agents
+  (config/agents.yaml) can be disconnected, never removed.
+  Studio agents run in the runtime at `HUB_LAUNCHER_URL` (`../agents/runner`, on AWS the cloud
+  runtime; `agenthub/runtime_client.py`): the Hub deploys an agent when Studio registers it with
+  its files (`POST /deploy`), hands the token, the person's settings and the connection id on
+  connect (`POST /launch`), stops it on disconnect and removes it with the agent. A runtime
+  failure never undoes the Hub's decision; it is reported (`deploy`, `launch`). Per-install
+  settings (`agenthub/settings.py`) are sealed with a key from `HUB_SECRET` and reported only as
+  `settings_status` (`saved`); a Google login (`agenthub/oauth.py`) keeps its refresh token in the
+  Hub and agents borrow access tokens with their own Hub token. People talk to connected agents
+  only through `POST /agents/{id}/chat` (`agenthub/chat.py`: root via `HUB_HOME_RUNNER_URL`,
+  Studio agents via their runtime, external agents over A2A v1.0); chat text is never stored or
+  logged by the Hub.
 - Studio (`studio/`): the LLM only fills the slot form (`studio/slots.py`, enums from the catalogs).
-  It never writes rules, device ids, tools or paths: rules come from `config/skills.yaml` through
-  `studio/compile.py`. Requests that are not about this home's devices become an
-  `assistant_agent`: no device, no permission, and the LLM's one-line `instructions` (at most 10,
-  each through `harness.check_text`) go into its AGENTS.md. People talk to connected agents only
-  through Hub `POST /agents/{id}/chat` → the launcher (which alone holds the gateway token); chat
-  text is never stored or logged by the Hub. Requests with a time of day and a device become a
-  `routine_agent`: it owns nothing and gets only `request:<entity>` permissions; at its time it
-  asks the Root Agent. Assistant and routine agents are "light": Studio writes `agent.json` and
-  AGENTS.md only (`harness.check_light`), and the launcher runs them without an OpenClaw gateway
-  (OpenRouter for chats, one A2A call per approved device for routines). In every case the runtime's capability lock (`studio/runtime.py`; for OpenClaw
-  `harness.check_rendered`) must pass before an agent is written or registered. Generated agents get
-  only the home-a2a plugin tools, and read their own token only from `${AGENT_SELF_TOKEN:-}`. There is no Skill Marketplace: users pick a room, never skills.
-  A new runtime (e.g. Python) is one class in `runtime.RUNTIMES`; AgentSpec and the Hub stay as
-  they are. New dangerous patterns go in
-  `harness._RULES` with a test in `tests/test_studio_harness.py`.
+  It never writes device ids, permissions, settings, tools or paths: `studio/compile.py` does.
+  Studio never makes an agent that owns devices (LG Home Agent owns them all; such a request is
+  `unsupported`). Requests with a time of day and an on/off device become a `routine_agent`: it
+  owns nothing and gets only `request:<entity>` permissions; at its time it asks LG Home Agent.
+  Everything else becomes an `assistant_agent`: no device, no permission, and the LLM's one-line
+  `instructions` (at most 10, each through `harness.check_text`) go into its AGENTS.md. Only a
+  code rule on the request (`compile.wants_calendar`) gives an assistant the Google login setting
+  and the read-only `google_calendar_events` tool; the LLM may add text settings from a fixed
+  list only. Studio writes `agent.json` and AGENTS.md, and the capability lock
+  (`harness.check_agent`) must pass before an agent is registered: settings only from the
+  catalog, no tool but that calendar tool. Approving registers it at
+  `RUNTIME_PUBLIC_BASE_URL/agents/<id>` with its files (the Hub deploys them); the runtime may
+  fetch them again with `GET /drafts/{id}/files`. There is no Skill Marketplace. A new runtime is
+  one class in `runtime.RUNTIMES`; AgentSpec and the Hub stay as they are. New dangerous patterns
+  go in `harness._RULES` with a test in `tests/test_studio_harness.py`.
 - People are Hub accounts (`agenthub/accounts.py`): scrypt password hashes, and login sessions stored
   as sha256 only, like agent tokens. A session is a `user` caller everywhere: the Hub checks it itself,
   Studio asks the Hub (`GET /auth/me`, cached briefly). An account sees the platform agents, its own,
@@ -56,4 +67,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   made at startup if missing) and SQLite elsewhere (`common/db.py`). `create_all` never changes a
   table: a new column must be nullable or have a server default, and `add_missing_columns` adds it
   to older databases at startup.
-
+- Evening scenario (`../docs/evening-scenario.md`): Hub-issued tokens are agent callers
+  (`agenthub/callers.py`); agents on `HUB_PARTNER_HOSTS` get their token from the Hub
+  (`agenthub/partners.py`, never shown on a screen); the inbox (`agenthub/inbox.py`) never logs a
+  text; the scenario runner (`agenthub/scenario.py`, `config/scenarios/`) only calls the agents'
+  `/sim/*` and never commands a device. Requests from the cloud edge (`X-Swe-Edge`) reach only the
+  routes in `common/edge.py`: add a route there only when a screen or an agent needs it.

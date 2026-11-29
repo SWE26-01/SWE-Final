@@ -46,6 +46,7 @@ class Role(StrEnum):
 class CallerEntry(_Cfg):
     token_env: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
     url: str | None = None  # A2A base URL; the Agent Card is at <url>/.well-known/agent-card.json
+    name: Annotated[str, Field(min_length=1, max_length=80)] | None = None  # shown on screens
 
 
 class AgentsFile(_Cfg):
@@ -61,6 +62,7 @@ class Caller(_Cfg):
     token: str
     url: str | None = None
     token_env: str | None = None  # the environment variable the token came from
+    name: str | None = None  # agents: the name screens show (config/agents.yaml `name`)
 
 
 # --- devices.yaml -------------------------------------------------------------
