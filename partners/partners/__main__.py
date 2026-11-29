@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 
 import uvicorn
 
@@ -19,8 +18,8 @@ from .server import build_app
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m partners", description=__doc__.splitlines()[0])
     parser.add_argument("agent", choices=AGENT_IDS)
-    parser.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"))
-    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=None, help="default: the agent's port")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -32,7 +31,7 @@ def main(argv: list[str] | None = None) -> None:
     uvicorn.run(
         build_app(settings),
         host=args.host,
-        port=args.port or int(os.environ.get("PORT") or settings.port),
+        port=args.port or settings.port,
         access_log=False,
         log_level="info",
     )
