@@ -8,4 +8,5 @@ export function proxy(request: NextRequest) {
 }
 
 // /home is the smart home app's zone (next.config.ts rewrites it there): that app checks its own login.
-export const config = { matcher: ["/((?!login|api|_next|favicon.ico|home(?:/|$)).*)"] }
+// The app's icons (app/favicon.ico, icon.svg, apple-icon.png) are for the login page too.
+export const config = { matcher: ["/((?!login|api|_next|favicon.ico|icon.svg|apple-icon.png|home(?:/|$)).*)"] }
