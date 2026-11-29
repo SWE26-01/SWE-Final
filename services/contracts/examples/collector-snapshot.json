@@ -2,101 +2,110 @@
   "type": "snapshot",
   "events": [
     {
-      "id": 89,
-      "ts": "2026-10-18T06:40:06.750000Z",
-      "agent": "root",
-      "dir": "in",
-      "from": "desktop",
-      "type": "device.control",
-      "request_id": "live-deny",
-      "action": {
-        "device": "input_boolean.room2_ac",
-        "command": "TURN_OFF"
-      },
-      "accepted": false,
-      "reason_code": "UNAUTHORIZED",
-      "message": "desktop may not request TURN_OFF input_boolean.room2_ac",
-      "flow": "live-deny"
+      "id": 7,
+      "ts": "2026-11-29T10:35:01.902000Z",
+      "agent": "workout",
+      "dir": "rule",
+      "request_id": "evc0ffee-1935",
+      "accepted": true,
+      "reason_code": "OK",
+      "rule": "scene=plan",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.310929+00:00"
     },
     {
-      "id": 90,
-      "ts": "2026-10-18T07:52:20.660000Z",
+      "id": 8,
+      "ts": "2026-11-29T10:50:00.231000Z",
       "agent": "root",
-      "dir": "out",
-      "to": "room1",
-      "type": "device.control",
-      "request_id": "order-1792309940",
-      "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "normal"
-      },
-      "flow": "order-1792309940"
-    },
-    {
-      "id": 91,
-      "ts": "2026-10-18T07:52:20.702000Z",
-      "agent": "room1",
       "dir": "exec",
-      "request_id": "order-1792309940",
+      "request_id": "evc0ffee-1935/accept",
       "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "normal"
+        "device": "input_boolean.living_tv",
+        "command": "TURN_ON"
       },
       "accepted": true,
       "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=normal",
-      "flow": "order-1792309940"
+      "message": "TURN_ON input_boolean.living_tv",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.311887+00:00"
     },
     {
-      "id": 92,
-      "ts": "2026-10-18T07:52:20.705000Z",
-      "agent": "room1",
-      "dir": "in",
-      "from": "root",
-      "type": "device.control",
-      "request_id": "order-1792309940",
-      "on_behalf_of": "desktop",
-      "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "normal"
-      },
-      "accepted": true,
-      "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=normal",
-      "flow": "order-1792309940"
-    },
-    {
-      "id": 93,
-      "ts": "2026-10-18T07:52:20.711000Z",
+      "id": 9,
+      "ts": "2026-11-29T10:50:00.236000Z",
       "agent": "root",
       "dir": "in",
-      "from": "desktop",
+      "from": "workout",
       "type": "device.control",
-      "request_id": "order-1792309940",
+      "request_id": "evc0ffee-1935/accept",
       "action": {
-        "device": "input_select.room1_light_mode",
-        "command": "SET",
-        "value": "normal"
+        "device": "input_boolean.living_tv",
+        "command": "TURN_ON"
       },
       "accepted": true,
       "reason_code": "OK",
-      "message": "SET input_select.room1_light_mode=normal",
-      "flow": "order-1792309940"
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.312815+00:00"
     },
     {
-      "id": 94,
-      "ts": "2026-10-18T07:52:20.710000Z",
+      "id": 10,
+      "ts": "2026-11-29T10:50:00.301000Z",
       "agent": "root",
-      "dir": "out-result",
-      "to": "room1",
-      "type": "device.control",
-      "request_id": "order-1792309940",
+      "dir": "exec",
+      "request_id": "evc0ffee-1935/accept",
+      "action": {
+        "device": "input_select.living_tv_content",
+        "command": "SET",
+        "value": "walking"
+      },
       "accepted": true,
       "reason_code": "OK",
-      "flow": "order-1792309940"
+      "message": "SET input_select.living_tv_content=walking",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.313762+00:00"
+    },
+    {
+      "id": 11,
+      "ts": "2026-11-29T10:50:00.305000Z",
+      "agent": "root",
+      "dir": "in",
+      "from": "workout",
+      "type": "device.control",
+      "request_id": "evc0ffee-1935/accept",
+      "action": {
+        "device": "input_select.living_tv_content",
+        "command": "SET",
+        "value": "walking"
+      },
+      "accepted": true,
+      "reason_code": "OK",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.314661+00:00"
+    },
+    {
+      "id": 12,
+      "ts": "2026-11-29T10:50:01.120000Z",
+      "agent": "workout",
+      "dir": "in",
+      "from": "user",
+      "type": "user.decision",
+      "request_id": "evc0ffee-1935/accept",
+      "accepted": true,
+      "reason_code": "OK",
+      "flow": "evc0ffee-1935",
+      "received_at": "2026-11-29T08:42:11.315457+00:00"
+    }
+  ],
+  "agents": [
+    {
+      "id": "root",
+      "online": false,
+      "checked_at": null,
+      "role": null,
+      "space": null,
+      "owned_devices": [],
+      "provided_fields": [],
+      "last_event_at": "2026-11-29T10:50:00.305000Z",
+      "events": 6
     }
   ]
 }

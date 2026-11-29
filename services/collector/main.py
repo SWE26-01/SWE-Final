@@ -131,10 +131,14 @@ def create_app(
 
     @app.get("/flows")
     async def list_flows(
-        _: auth.operator, limit: Annotated[int, Query(ge=1, le=MAX_FLOWS)] = 20
+        _: auth.operator,
+        limit: Annotated[int, Query(ge=1, le=MAX_FLOWS)] = 20,
+        prefix: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")] = None,
     ) -> list[Flow]:
-        """Recent requests, most recently active first, each followed across agents."""
-        return [summarize(f, store.flow_events(f)) for f in store.recent_flows(limit)]
+        """Recent requests, most recently active first, each followed across agents. `prefix`
+        keeps the flows whose id starts with it (one scenario run: `<run>-`)."""
+        flows = store.recent_flows(limit, prefix)
+        return [summarize(f, store.flow_events(f)) for f in flows]
 
     @app.get("/flows/{flow}")
     async def get_flow(flow: str, _: auth.operator) -> dict:

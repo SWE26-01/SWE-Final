@@ -11,7 +11,13 @@ consuming team reviewing.
 | `collector/flow.schema.json` | Event Collector → dashboards (`GET /flows`, `GET /flows/{flow}`): one request followed across agents | `collector/flows.py` |
 | `collector/event.schema.json` | agents → Event Collector (`POST /events`), Collector → dashboards (`GET /events`, WebSocket `/ws`) | `collector/events.py` |
 
-`examples/` holds real messages captured on 2026-10-18 (Gateway examples trimmed to the virtual home's fields).
+`examples/` holds messages of the in-process Gateway and Collector, made on 2026-11-29 with the evening
+scenario's devices and request ids (`<run>-<HHMM>[/<step>]`, docs/evening-scenario.md). What an agent
+exchanges with a person is logged with `to`/`from` `"user"` (types `user.message`, `user.proposal`,
+`user.decision`) and no text; scene starts and resets are `rule` events (`scene=meal`, `reset`).
+`GET /flows?prefix=<run>-` lists one run's flows. A flow's `accepted`/`reason_code` combine the entry
+agent's answers to its requester: OK if all were accepted, PARTIAL if some, else the first refusal.
+An action's `value` is kept only as a boolean, a finite number or an option name (else dropped).
 
 Agents call the Gateway in Home Assistant's REST API shape (`GET /api/states/<entity>`,
 `POST /api/services/<domain>/<service>`); the Gateway keeps the virtual devices itself. Stored events come

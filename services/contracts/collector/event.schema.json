@@ -41,7 +41,7 @@
               "type": "number"
             },
             {
-              "maxLength": 64,
+              "pattern": "^[a-z0-9_.-]{1,32}$",
               "type": "string"
             },
             {
@@ -49,6 +49,7 @@
             }
           ],
           "default": null,
+          "description": "boolean, finite number or option name; anything else: null",
           "title": "Value"
         },
         "macro": {
@@ -109,7 +110,7 @@
         }
       ],
       "default": null,
-      "description": "peer of an out* event",
+      "description": "peer of an out* event; 'user' for a person (Hub inbox)",
       "title": "To"
     },
     "from": {
@@ -124,7 +125,7 @@
         }
       ],
       "default": null,
-      "description": "peer of an `in` event ('?' if unknown token)",
+      "description": "peer of an `in` event ('?' if unknown token, 'user' for a person's decision)",
       "title": "From"
     },
     "type": {
@@ -138,7 +139,7 @@
         }
       ],
       "default": null,
-      "description": "message type, e.g. device.control",
+      "description": "message type, e.g. device.control, user.proposal",
       "title": "Type"
     },
     "request_id": {

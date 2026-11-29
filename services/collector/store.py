@@ -143,15 +143,12 @@ class EventStore:
             )
         return {agent: (ts[last_id], count) for agent, last_id, count in rows}
 
-    def recent_flows(self, limit: int) -> list[str]:
-        """Flows with the most recent activity first."""
-        query = (
-            select(events.c.flow)
-            .where(events.c.flow.is_not(None))
-            .group_by(events.c.flow)
-            .order_by(func.max(events.c.id).desc())
-            .limit(limit)
-        )
+    def recent_flows(self, limit: int, prefix: str | None = None) -> list[str]:
+        """Flows with the most recent activity first; only those starting with `prefix` if given."""
+        query = select(events.c.flow).where(events.c.flow.is_not(None))
+        if prefix:
+            query = query.where(events.c.flow.startswith(prefix, autoescape=True))
+        query = query.group_by(events.c.flow).order_by(func.max(events.c.id).desc()).limit(limit)
         with self._db.connect() as db:
             return [r[0] for r in db.execute(query)]
 
