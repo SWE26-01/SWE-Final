@@ -158,6 +158,29 @@ def test_a_failed_handoff_keeps_the_connection(hub, partners):
     assert partners.calls[-1][0] == "DELETE"
 
 
+def test_a_partner_cards_bearer_scheme_is_not_a_setting(partners):
+    """The real partner card says callers send a Bearer token: the one the Hub hands the agent.
+    On a partner host that is not something a person types in when connecting."""
+    secured = card("diet") | {
+        "securitySchemes": {
+            "bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer", "description": "Hub token"}}
+        },
+        "securityRequirements": [{"schemes": {"bearer": {"list": []}}}],
+    }
+    served = cards() | {f"{base('diet')}/.well-known/agent-card.json": secured}
+    opts = HubOptions(**{**OPTIONS.__dict__, "agent_transport": partners})
+    app = create_app(
+        CONFIG, "sqlite://", sync_cards=False, card_transport=serve(served), hub_options=opts
+    )
+    with TestClient(app) as hub:
+        discover_all(hub)
+        assert not hub.get("/agents/diet", headers=USER).json().get("settings_schema")
+        assert hub.post("/agents/diet/refresh", headers=USER).status_code == 200
+        assert not hub.get("/agents/diet", headers=USER).json().get("settings_schema")
+        conn = connect(hub, "diet")
+        assert conn["token"] is None and conn["launch"] == "handed_over"
+
+
 def test_other_agents_see_their_token_once(partners):
     with hub_with(partners, partner_hosts=frozenset({"partners.internal"})) as hub:
         discover_all(hub)

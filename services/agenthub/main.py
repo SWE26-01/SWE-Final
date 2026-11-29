@@ -523,6 +523,12 @@ def create_app(
     hub_options = hub_options or HubOptions()  # evening scenario settings (agenthub/options.py)
     partners = Partners(hub_options, agents_host)
 
+    def _hub_issued(row: AgentRow) -> None:
+        """A partner agent (HUB_PARTNER_HOSTS) authenticates its callers with the token the Hub
+        hands it on connect: the bearer scheme on its card is not a setting a person fills in."""
+        if partners.is_partner(row):
+            row.settings_schema = None
+
     def launch(row: AgentRow, token: str | None, conn: ConnectionRow | None = None) -> str | None:
         """Start (token, with the connection's settings) or stop (None) a Studio-made agent in its
         runtime. A runtime that lost the agent (404) gets its files again from Studio first."""
@@ -905,6 +911,7 @@ def create_app(
             created_by=who.id,
         )
         apply_external_card(row, card, body.card_url)  # card_url, a2a_url, settings_schema
+        _hub_issued(row)
         row = add_agent(db, row)  # takes over a removed registration's row (registry.py)
         audit(db, who.id, "discover", agent_id, detail=info.base_url)
         db.commit()
@@ -925,6 +932,7 @@ def create_app(
         except CardError as e:
             raise _problem(502, "CARD_UNAVAILABLE", str(e)) from e
         _apply_card(row, info, card)
+        _hub_issued(row)
         audit(db, who.id, "refresh", agent_id)
         db.commit()
         return _agent_out(row, active_connection(db, agent_id), viewing(db, who))
