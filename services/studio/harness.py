@@ -3,30 +3,25 @@
 1. Input guard (`scan`): a request with shell commands (rm -rf ~/, sudo, curl | sh ...) or prompt
    injection is refused before any LLM call.
 2. Form, not code: the LLM only fills slots whose choices come from the catalogs (studio/slots.py);
-   rules and device ids are compiled by code (studio/compile.py).
+   device ids, permissions, settings and tools are compiled by code (studio/compile.py).
 3. Output guard (`check_text`): the few free-text slots (name, description, question) are scanned
    like the input, and must be one plain line.
-4. Capability lock (`check_rendered`): the rendered OpenClaw profile must keep the fixed tool
-   allowlist (only the home-a2a plugin; no shell, file or web tools), the fixed workspace and
-   plugin paths, ASCII-only config, and devices limited to what the agent owns.
-5. The user approves the draft before anything is written or registered (studio/main.py).
+4. Capability lock (`check_agent`): the rendered agent.json may only be an assistant or a routine
+   that owns nothing; a routine asks LG Home Agent (root) to turn on or off exactly the devices it
+   asks permission for; settings come only from Studio's catalog; the one tool is the read-only
+   Google calendar, for an assistant with the Google login. The guide is scanned like the input.
+5. The user approves the draft before anything is registered or deployed (studio/main.py).
 """
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any
 
+from studio.templates import CALENDAR_TOOL, GOOGLE_SETTING, TEXT_SETTINGS
+
 REQUEST_LIMIT = 500  # characters of one Studio request
-PORT_RANGE = range(19400, 25000)  # generated agents' OpenClaw gateway ports
-HOME_PLUGIN_PATH = "${AGENT_HOME}/app/agents/home-a2a-plugin"
-TOOLS = {"profile": "minimal", "alsoAllow": ["home-a2a"], "toolSearch": False}
-SKILLS = {"allowBundled": []}
-# A generated agent's own token: issued by the Hub when the user connects it, handed to the
-# launcher, and exported by ../scripts/oc.sh from the agent's state directory. Never in the files.
-AGENT_TOKEN = "${AGENT_SELF_TOKEN:-}"
 
 
 @dataclass(frozen=True)
@@ -115,67 +110,40 @@ def _walk(value: Any, path: str = "") -> list[tuple[str, Any]]:
     return [(path, value)]
 
 
-def check_rendered(
-    profile: dict[str, Any], agent_id: str, owned: list[str], agents_md: str
-) -> list[str]:
-    """Capability lock on the rendered OpenClaw profile. The renderer is code, so this never fails
-    unless that code (or a hand-edited draft) breaks a rule; it is the last line before disk."""
+AGENT_KEYS = {"id", "kind", "name", "description", "draft", "settings", "tools", "routine"}
+# Every setting a Studio agent may declare, exactly as Studio's catalog writes it.
+CATALOG_SETTINGS = [GOOGLE_SETTING, *TEXT_SETTINGS.values()]
+
+
+def check_agent(agent: dict[str, Any], agent_id: str, asked: list[str], guide: str) -> list[str]:
+    """Capability lock on the rendered agent.json (and its guide) before it is registered or
+    deployed. The renderer is code, so this fails only when that code (or a hand-edited draft)
+    breaks a rule. A Studio agent owns no device and runs no command: an assistant chats (with the
+    read-only Google calendar if it has the Google login); a routine sends, at its time, one
+    device.control per device the person approved as `request:<entity>` to LG Home Agent (root)."""
     problems: list[str] = []
-    if profile.get("tools") != TOOLS:
-        problems.append(f"tools must be exactly {TOOLS} (no shell, file or web tools)")
-    if profile.get("skills") != SKILLS:
-        problems.append("bundled OpenClaw skills must stay off")
-    defaults = profile.get("agents", {}).get("defaults", {})
-    if defaults.get("workspace") != f"${{AGENT_HOME}}/state/{agent_id}/workspace":
-        problems.append("workspace must be the agent's own state directory")
-    plugins = profile.get("plugins", {})
-    if plugins.get("load") != {"paths": [HOME_PLUGIN_PATH]}:
-        problems.append("only the home-a2a plugin may be loaded")
-    if set(plugins.get("entries", {})) != {"home-a2a"}:
-        problems.append("only the home-a2a plugin entry is allowed")
-    gateway = profile.get("gateway", {})
-    if gateway.get("$include") != "../../gateway.json5" or gateway.get("port") not in PORT_RANGE:
-        problems.append("gateway must include ../../gateway.json5 and use a generated-agent port")
-    config = plugins.get("entries", {}).get("home-a2a", {}).get("config", {})
-    if config.get("agentId") != agent_id or config.get("$include") != "../../shared.json5":
-        problems.append("plugin config must be this agent's and include ../../shared.json5")
-    if config.get("token") != AGENT_TOKEN:
-        problems.append(f"the agent's token must come from the environment ({AGENT_TOKEN})")
-    used = {a.get("device") for r in config.get("rules", []) for a in r.get("actions", [])}
-    used |= {a.get("device") for a in config.get("energySaving", [])}
-    used |= {d for p in config.get("policies", []) for d in p.get("deny", {}).get("devices", [])}
-    if not used <= set(owned) or set(config.get("owned", [])) != set(owned):
-        problems.append("the agent may only act on the devices it owns")
-    for path, value in _walk(profile):
-        if not isinstance(value, str):
-            continue
-        if not value.isascii():
-            problems.append(f"{path}: config must be ASCII (OpenClaw rejects non-ASCII paths)")
-        problems += [f"{path}: {f.text()}" for f in scan(value)]
-    problems += [f"AGENTS.md: {f.text()}" for f in scan(agents_md)]
-    text = json.dumps(profile)
-    for word in ("elevated", '"exec"', '"bash"', '"shell"', '"process"'):
-        if word in text:
-            problems.append(f"forbidden capability {word} in the profile")
-    return problems
-
-
-LIGHT_KEYS = {"id", "kind", "name", "description", "draft", "routine"}
-
-
-def check_light(
-    light: dict[str, Any], agent_id: str, asked: list[str], agents_md: str
-) -> list[str]:
-    """Capability lock for an agent the launcher runs itself: it has no tools at all (an LLM call
-    for chats, and for a routine one device.control request per device the user approved as
-    `request:<entity>`, sent to LG Home Agent (root) at the given time)."""
-    problems: list[str] = []
-    if set(light) - LIGHT_KEYS:
-        problems.append(f"agent.json may only have {sorted(LIGHT_KEYS)}")
-    if light.get("id") != agent_id or light.get("kind") not in ("assistant", "routine"):
+    if set(agent) - AGENT_KEYS:
+        problems.append(f"agent.json may only have {sorted(AGENT_KEYS)}")
+    kind = agent.get("kind")
+    if agent.get("id") != agent_id or kind not in ("assistant", "routine"):
         problems.append("agent.json must name this agent and kind assistant or routine")
-    routine = light.get("routine")
-    if light.get("kind") == "routine":
+    settings = agent.get("settings")
+    if not isinstance(settings, list) or any(s not in CATALOG_SETTINGS for s in settings):
+        problems.append("settings may only come from Studio's catalog (Google login, 호칭, 목표)")
+        settings = []
+    names = [s["name"] for s in settings]
+    if len(names) != len(set(names)):
+        problems.append("each setting may appear once")
+    if kind == "routine" and settings:
+        problems.append("a routine has no settings")
+    tools = [CALENDAR_TOOL] if GOOGLE_SETTING in settings and kind == "assistant" else []
+    if agent.get("tools") != tools:
+        problems.append(
+            f"tools must be exactly {tools}: only an assistant with the Google login gets "
+            f"{CALENDAR_TOOL}, and no agent gets a shell, file, web or device tool"
+        )
+    routine = agent.get("routine")
+    if kind == "routine":
         if not isinstance(routine, dict) or not re.fullmatch(
             r"([01]\d|2[0-3]):[0-5]\d", str(routine.get("at"))
         ):
@@ -194,8 +162,8 @@ def check_light(
                 problems.append("a routine may only ask to turn devices on or off")
     elif routine is not None or asked:
         problems.append("an assistant has no routine and asks for no device")
-    for path, value in _walk(light):
+    for path, value in _walk(agent):
         if isinstance(value, str):
             problems += [f"agent.json{path}: {f.text()}" for f in scan(value)]
-    problems += [f"AGENTS.md: {f.text()}" for f in scan(agents_md)]
+    problems += [f"AGENTS.md: {f.text()}" for f in scan(guide)]
     return problems

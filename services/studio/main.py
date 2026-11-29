@@ -1,15 +1,19 @@
 """Agent Studio (Main 2): a natural-language request becomes a checked agent, which the user
-approves and Studio registers in the Agent Hub.
+approves and Studio registers in the Agent Hub, which deploys it to the runtime.
 
 POST /drafts runs "structure first, then fill in" (each step is in its own module):
 1. input guard (harness.check_request): dangerous commands or injection -> `blocked`, no LLM call
 2. fill the slots (filler.py): LangChain structured output, or the offline keyword filler
-3. compile (compile.py): built-in skills -> a runtime-neutral AgentSpec for the chosen space
-4. build for the runtime (runtime.py; today OpenClaw: render.py + harness.check_rendered)
+3. compile (compile.py): a runtime-neutral AgentSpec, a routine or an assistant. Studio agents own
+   no device; a request that needs one is `unsupported` (LG Home Agent owns every device).
+4. build for the runtime (runtime.py: agent.json + AGENTS.md, harness.check_agent)
    Problems from 2-4 go back to the filler, at most MAX_REPAIRS more times, then `invalid`.
 5. the user reviews the summary and files; POST /drafts/{id}/approve registers the agent in the
-   Hub and writes agents/generated/<agent_id>/. Connecting it (permissions, token) is the Hub's job.
-STUDIO_RUNTIME picks the runtime (runtime.py). No Skill Marketplace: users pick a room only.
+   Hub with its files and settings schema, and the Hub deploys it to the runtime (on AWS the cloud
+   runtime): its card is live at once under `link`. Connecting it (permissions, settings, token) is
+   the Hub's job. With STUDIO_GENERATED_DIR the files are also written there (a home runner that
+   shares the folder, as in the local docker compose).
+STUDIO_RUNTIME picks the runtime (runtime.py). No Skill Marketplace and no room agents.
 
 Run: uvicorn studio.main:build --factory --port 8500 --env-file ../.env
      (database: PostgreSQL with POSTGRES_HOST, else studio.sqlite; see common/db.py)
@@ -43,7 +47,7 @@ from studio.compile import AgentSpec, Picks, apply_picks, compile_spec, summariz
 from studio.filler import Filler, LangChainFiller, RuleFiller
 from studio.harness import REQUEST_LIMIT, check_request, check_text
 from studio.hubclient import HubClient, HubError
-from studio.runtime import OpenClawRuntime, Runtime, choose_runtime
+from studio.runtime import CARD_PATH, RunnerRuntime, Runtime, choose_runtime
 from studio.slots import Slots
 from studio.store import Base, DraftRow, now
 from studio.templates import TEMPLATES
@@ -52,7 +56,6 @@ log = logging.getLogger("studio")
 
 SESSION_CACHE_SECONDS = 30  # how long a person's session answer from the Hub is reused
 MAX_REPAIRS = 2  # extra attempts after the first, with the problems fed back to the filler
-DEFAULT_GENERATED_DIR = Path(__file__).resolve().parents[2] / "agents" / "generated"
 
 
 class _In(BaseModel):
@@ -61,7 +64,7 @@ class _In(BaseModel):
 
 class DraftRequest(_In):
     request: Annotated[str, Field(max_length=2000)]  # the harness enforces 500
-    space: str | None = Field(default=None, description="room picked on screen")
+    space: str | None = Field(default=None, description="room picked on screen (routines)")
 
 
 class Answer(_In):
@@ -99,6 +102,9 @@ class DraftOut(BaseModel):
     warnings: list[str]
     summary: list[str]
     permissions: list[str]
+    settings: list[dict[str, Any]] = Field(
+        default_factory=list, description="what the person fills in when connecting it"
+    )
     agent_id: str | None
     port: int | None
     spec: dict[str, Any] | None
@@ -107,6 +113,18 @@ class DraftOut(BaseModel):
     updated_at: datetime
     registered_at: datetime | None
     owner: str | None = None
+    link: str | None = Field(default=None, description="approved: the agent's public A2A base")
+    card_url: str | None = Field(default=None, description="approved: its public Agent Card")
+    a2a_url: str | None = Field(default=None, description="approved: its public A2A endpoint")
+    deploy: str | None = Field(
+        default=None, description="approved: deployed to the runtime, or why not"
+    )
+
+
+class DraftFiles(BaseModel):
+    draft_id: str
+    agent_id: str
+    files: dict[str, str]
 
 
 def _out(row: DraftRow) -> DraftOut:
@@ -124,6 +142,7 @@ def _out(row: DraftRow) -> DraftOut:
         warnings=row.warnings,
         summary=row.summary,
         permissions=(row.spec or {}).get("permissions", []),
+        settings=(row.spec or {}).get("settings", []),
         agent_id=row.agent_id,
         port=row.port,
         spec=row.spec,
@@ -132,6 +151,10 @@ def _out(row: DraftRow) -> DraftOut:
         updated_at=row.updated_at,
         registered_at=row.registered_at,
         owner=row.owner,
+        link=row.link,
+        card_url=f"{row.link}{CARD_PATH}" if row.link else None,
+        a2a_url=f"{row.link}/a2a/v1" if row.link else None,
+        deploy=row.deploy,
     )
 
 
@@ -144,10 +167,11 @@ def create_app(
     filler: Filler,
     hub: HubClient,
     db_url: URL | str = "sqlite://",
-    generated_dir: Path = DEFAULT_GENERATED_DIR,
+    generated_dir: Path | None = None,
     runtime: Runtime | None = None,
 ) -> FastAPI:
-    runtime = runtime or OpenClawRuntime(config)
+    """`generated_dir`: also write approved agents' files there (a runner sharing the folder)."""
+    runtime = runtime or RunnerRuntime()
     engine = make_engine(db_url)
     sessions = sessionmaker(engine, expire_on_commit=False)
     sessions_seen: dict[str, tuple[float, Caller]] = {}  # sha256(token) -> (until, caller)
@@ -212,35 +236,23 @@ def create_app(
             raise HTTPException(status.HTTP_403_FORBIDDEN, "user or operator only")
         return who
 
+    def files_reader(who: Annotated[Caller, Depends(caller)]) -> Caller:
+        """People and operators (like `reader`), and the runtime service, which deploys the files
+        again after a restart (no disk is shared in the cloud)."""
+        if who.role in (Role.USER, Role.OPERATOR) or (
+            who.role is Role.SERVICE and who.id == "runtime"
+        ):
+            return who
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "user, operator or runtime only")
+
     DB = Annotated[Session, Depends(get_db)]
     User = Annotated[Caller, Depends(a_user)]
     Reader = Annotated[Caller, Depends(reader)]
+    FilesReader = Annotated[Caller, Depends(files_reader)]
 
     def member(who: Caller) -> bool:
         """A Hub account: sees only its own drafts. Config callers see all of them."""
         return who.id not in config.callers
-
-    def next_port(db: Session) -> int:
-        used = set(db.scalars(select(DraftRow.port).where(DraftRow.status == "registered")).all())
-        for port in runtime.ports:
-            if port not in used:
-                return port
-        raise _problem(507, "NO_PORT", "no free port for another generated agent")
-
-    def ownership_warnings(spec: AgentSpec) -> list[str]:
-        try:
-            owned_now = hub.ownership()
-        except HubError as e:
-            return [f"device ownership not checked: {e.detail}"]
-        held: dict[str, list[str]] = {}
-        for entity in spec.owned:
-            owner = owned_now.get(entity)
-            if owner and owner != spec.agent_id:
-                held.setdefault(owner, []).append(entity)
-        return [
-            f"{owner} owns {', '.join(es)} now; disconnect {owner} in the Hub before connecting"
-            for owner, es in held.items()
-        ]
 
     def run_pipeline(db: Session, row: DraftRow) -> None:
         row.findings = [asdict(f) for f in check_request(row.request)]
@@ -269,24 +281,24 @@ def create_app(
             problems = check_text("question", slots.question) + check_text("reason", slots.reason)
             if not problems and slots.outcome == "clarify":
                 row.status = "clarify"
-                row.question = slots.question or "어느 공간의 에이전트인지 알려 주세요."
+                row.question = slots.question or "어느 공간의 기기인지 알려 주세요."
                 return
             if not problems and slots.outcome == "unsupported":
                 row.status = "unsupported"
                 row.reason = slots.reason or "지금 지원하지 않는 요청이에요."
                 return
             spec, problems = (
-                (None, problems) if problems else compile_spec(slots, config, row.suffix)
+                (None, problems)
+                if problems
+                else compile_spec(slots, config, row.suffix, row.request)
             )
             if spec is not None:
-                port = next_port(db)
-                files, problems = runtime.build(spec, port, row.id)
+                files, problems = runtime.build(spec, row.id)
                 if not problems:
                     row.status = "ready"
-                    row.spec, row.files, row.port = spec.model_dump(), files, port
+                    row.spec, row.files = spec.model_dump(), files
                     row.agent_id = spec.agent_id
-                    row.summary = summarize(spec, config)
-                    row.warnings = ownership_warnings(spec)
+                    row.summary = summarize(spec)
                     return
             feedback = problems
         row.status, row.errors = "invalid", feedback
@@ -348,6 +360,15 @@ def create_app(
     def get_draft(draft_id: str, db: DB, who: Reader) -> DraftOut:
         return _out(find_draft(db, draft_id, who))
 
+    @app.get("/drafts/{draft_id}/files")
+    def draft_files(draft_id: str, db: DB, who: FilesReader) -> DraftFiles:
+        """The files of an approved agent as they were registered (agent.json, AGENTS.md), for
+        the runtime that runs it: a Studio in the cloud shares no disk with it."""
+        row = find_draft(db, draft_id, who)
+        if row.status != "registered" or not row.agent_id:
+            raise _problem(409, "NOT_REGISTERED", f"draft {draft_id} is {row.status}")
+        return DraftFiles(draft_id=row.id, agent_id=row.agent_id, files=row.files)
+
     @app.post("/drafts/{draft_id}/answer")
     def answer_draft(draft_id: str, body: Answer, db: DB, who: User) -> DraftOut:
         """Answer Studio's question (status `clarify`); the request is run again with it."""
@@ -361,47 +382,57 @@ def create_app(
 
     @app.post("/drafts/{draft_id}/approve")
     def approve_draft(draft_id: str, db: DB, who: User) -> DraftOut:
-        """The user approves: register in the Hub (as made by them), then write the runtime's
-        files. The agent starts private to its maker; they can share it in the Hub."""
+        """The user approves: register in the Hub (as made by them) with the files, which the Hub
+        deploys to the runtime. The agent starts private to its maker; they can share it in the
+        Hub, and it acts only once someone connects it there."""
         row = find_draft(db, draft_id, who)
         if row.status != "ready" or row.spec is None:
             raise _problem(409, "NOT_READY", f"draft {draft_id} is {row.status}, not ready")
         spec = AgentSpec.model_validate(row.spec)
-        port = next_port(db)  # another draft may have taken the previewed port meanwhile
-        files, problems = runtime.build(spec, port, row.id)
+        if spec.template not in TEMPLATES:  # a draft from before room agents were dropped
+            raise _problem(
+                409, "OUTDATED", "이 초안은 예전 방식으로 만들어졌어요. 요청을 다시 보내 주세요"
+            )
+        files, problems = runtime.build(spec, row.id)
         if problems:
             raise _problem(
                 422, "HARNESS", "the rendered agent breaks a harness rule", problems=problems
             )
-        base = generated_dir.resolve()
-        target = (base / spec.agent_id).resolve()
-        if target.parent != base:
-            raise _problem(422, "BAD_ID", f"agent id {spec.agent_id!r} leaves {base}")
-        if target.exists():
-            raise _problem(409, "EXISTS", f"{target} already exists")
+        target = None
+        if generated_dir is not None:
+            base = generated_dir.resolve()
+            target = (base / spec.agent_id).resolve()
+            if target.parent != base:
+                raise _problem(422, "BAD_ID", f"agent id {spec.agent_id!r} leaves {base}")
+            if target.exists():
+                raise _problem(409, "EXISTS", f"{target} already exists")
+        link = runtime.url(spec)
         try:
-            hub.register(
+            registered = hub.register(
                 {
                     "id": spec.agent_id,
                     "name": spec.display_name,
                     "description": spec.description,
                     "role": spec.role,
                     "space": spec.space,
-                    "url": runtime.url(spec, port),
-                    "skills": spec.skills,
-                    "owned_devices": spec.owned,
+                    "url": link,
                     "permissions": spec.permissions,
+                    "settings_schema": spec.settings,
                     "spec_id": row.id,
                     "created_by": row.owner or who.id,
+                    "files": files,
                 }
             )
         except HubError as e:
             code = e.status if e.status in (409, 422) else 502
             raise _problem(code, "HUB", "the Hub did not register the agent", hub=e.detail) from e
-        target.mkdir(parents=True)
-        for name, text in files.items():
-            (target / name).write_text(text, encoding="utf-8")
-        row.status, row.port, row.files = "registered", port, files
+        if target is not None:
+            target.mkdir(parents=True)
+            for name, text in files.items():
+                (target / name).write_text(text, encoding="utf-8")
+        row.status, row.files, row.port = "registered", files, None
+        row.link = link
+        row.deploy = str(registered.get("deploy") or "")[:120] or None
         row.registered_at = row.updated_at = now()
         db.commit()
         return _out(row)
@@ -429,6 +460,13 @@ def build() -> FastAPI:
     studio = config.callers.get("studio")
     token = studio.token if studio and studio.role is Role.SERVICE else None
     hub = HubClient.connect(os.environ.get("STUDIO_HUB_URL", "http://127.0.0.1:8400"), token)
-    generated = Path(os.environ.get("STUDIO_GENERATED_DIR") or DEFAULT_GENERATED_DIR)
+    folder = os.environ.get("STUDIO_GENERATED_DIR")
     db_url = database_url("studio")
-    return create_app(config, choose_filler(config), hub, db_url, generated, choose_runtime(config))
+    return create_app(
+        config,
+        choose_filler(config),
+        hub,
+        db_url,
+        Path(folder) if folder else None,
+        choose_runtime(),
+    )

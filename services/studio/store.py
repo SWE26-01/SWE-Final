@@ -23,7 +23,7 @@ class DraftRow(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     request: Mapped[str] = mapped_column(Text)
     # blocked (input guard), clarify, unsupported, invalid (harness after repairs), ready,
-    # registered (approved: files written, agent in the Hub)
+    # registered (approved: agent in the Hub, files deployed to the runtime)
     status: Mapped[str] = mapped_column(String(16), index=True)
     filler: Mapped[str] = mapped_column(String(120))  # langchain:<model> or rules
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -41,7 +41,11 @@ class DraftRow(Base):
     agent_id: Mapped[str | None] = mapped_column(String(64), index=True)
     # The account that wrote the request (a Hub login id) or the config user (home_user).
     owner: Mapped[str | None] = mapped_column(String(64), index=True)
-    port: Mapped[int | None] = mapped_column(Integer)
+    port: Mapped[int | None] = mapped_column(Integer)  # only drafts of the OpenClaw room agents
+    # Approved: the agent's public A2A base (its card is under it) and what the Hub answered when it
+    # deployed the files to the runtime (deployed, or why not).
+    link: Mapped[str | None] = mapped_column(String(300))
+    deploy: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

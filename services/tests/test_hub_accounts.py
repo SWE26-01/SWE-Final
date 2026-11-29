@@ -153,7 +153,7 @@ def test_studio_keeps_drafts_per_account_and_registers_them_as_theirs(hub, tmp_p
     as_studio = HubClient(TestClient(hub.app, headers=STUDIO))
     app = create_studio(CONFIG, RuleFiller(CONFIG), as_studio, "sqlite://", tmp_path / "gen")
     with TestClient(app) as studio:
-        request = {"request": "수면 중에는 에어컨이 꺼지지 않게 지켜 줘", "space": "bedroom"}
+        request = {"request": "밤 10시 반에 조명 꺼 줘", "space": "bedroom"}
         d = studio.post("/drafts", json=request, headers=alice).json()
         assert d["owner"] == "alice" and d["status"] == "ready", d
         assert [x["id"] for x in studio.get("/drafts", headers=alice).json()] == [d["id"]]

@@ -36,15 +36,14 @@ class HubClient:
             raise HubError(r.status_code, detail)
         return r.json()
 
-    def ownership(self) -> dict[str, str | None]:
-        return self._call("GET", "/ownership")
-
     def me(self, token: str) -> dict[str, Any]:
         """Who a Bearer token belongs to (Hub GET /auth/me): a person's login session, mostly."""
         return self._call("GET", "/auth/me", headers={"Authorization": f"Bearer {token}"})
 
     def register(self, registration: dict[str, Any]) -> dict[str, Any]:
-        return self._call("POST", "/agents", json=registration)
+        """Register an approved agent; with its `files` the Hub also deploys it to the runtime and
+        answers how that went in `deploy`."""
+        return self._call("POST", "/agents", json=registration, timeout=30)
 
     def close(self) -> None:
         self._client.close()

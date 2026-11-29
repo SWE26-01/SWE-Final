@@ -1,7 +1,8 @@
 """The form the LLM fills. Every choice is an enum built from the catalogs (templates, spaces,
-device kinds, built-in skills), so the LLM cannot name a device, a tool or a rule that does not
-exist. The free text is a short name, a description, a question or reason, and for an assistant
-agent a few one-line instructions; every line goes through the harness (studio/harness.py)."""
+device kinds, the fixed text settings), so the LLM cannot name a device, a tool, a setting or a rule
+that does not exist. The free text is a short name, a description, a question or reason, and for an
+assistant agent a few one-line instructions; every line goes through the harness
+(studio/harness.py)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from homeconfig import HomeConfig
-from studio.templates import TEMPLATES
+from studio.templates import TEMPLATES, TEXT_SETTINGS
 
 Outcome = Literal["draft", "clarify", "unsupported"]
 Line = Annotated[str, Field(max_length=200)]
@@ -28,16 +29,16 @@ def switch_kinds(config: HomeConfig, space: str | None = None) -> list[str]:
 
 
 def slot_model(config: HomeConfig) -> type[BaseModel]:
-    if not config.skills:
-        raise ValueError("no skills in config/skills.yaml: Studio has nothing to build agents from")
+    if not config.devices:
+        raise ValueError("no devices in config/devices.yaml: routines have nothing to ask for")
     templates = Literal[tuple(TEMPLATES)]  # type: ignore[valid-type]
     spaces = Literal[tuple(config.spaces)]  # type: ignore[valid-type]
-    skills = Literal[tuple(config.skills)]  # type: ignore[valid-type]
     kinds = Literal[tuple(device_kinds(config))]  # type: ignore[valid-type]
+    settings = Literal[tuple(TEXT_SETTINGS)]  # type: ignore[valid-type]
     return create_model(
         "AgentSlots",
         __config__=ConfigDict(extra="forbid"),
-        __doc__="Choices for one smart-home agent. Studio's code builds the agent from them.",
+        __doc__="Choices for one agent. Studio's code builds the agent from them.",
         outcome=(
             Outcome,
             Field(description="draft: buildable; clarify: ask the user; unsupported: refuse"),
@@ -51,14 +52,17 @@ def slot_model(config: HomeConfig) -> type[BaseModel]:
             Line | None,
             Field(default=None, description="one Korean sentence: what the agent does"),
         ),
-        space=(spaces | None, Field(default=None, description="the room the agent manages")),
-        skills=(
-            list[skills],
-            Field(default_factory=list, max_length=5, description="skill ids from the catalog"),
+        space=(
+            spaces | None,
+            Field(default=None, description="routine_agent only: the room of its devices"),
         ),
         devices=(
             list[kinds],
-            Field(default_factory=list, max_length=10, description="device kinds the user named"),
+            Field(
+                default_factory=list,
+                max_length=10,
+                description="routine_agent only: the on/off device kinds the user named",
+            ),
         ),
         instructions=(
             list[Line],
@@ -66,6 +70,17 @@ def slot_model(config: HomeConfig) -> type[BaseModel]:
                 default_factory=list,
                 max_length=10,
                 description="assistant_agent only: 3-10 short Korean lines on how the agent helps",
+            ),
+        ),
+        settings=(
+            list[settings],
+            Field(
+                default_factory=list,
+                max_length=len(TEXT_SETTINGS),
+                description=(
+                    "assistant_agent only, optional: what the person fills in when installing it "
+                    "(nickname: how to address them, goal: what they want to achieve)"
+                ),
             ),
         ),
         at=(
@@ -90,9 +105,9 @@ class Slots(BaseModel):
     display_name: str | None = None
     description: str | None = None
     space: str | None = None
-    skills: list[str] = []
     devices: list[str] = []
     instructions: list[str] = []
+    settings: list[str] = []
     at: str | None = None
     command: str | None = None
     question: str | None = None
