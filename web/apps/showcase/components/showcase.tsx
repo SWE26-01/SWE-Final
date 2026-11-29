@@ -1,27 +1,24 @@
-import Image from "next/image"
-
-import { FloorPlan } from "@/components/floor-plan"
-import { AgentHub } from "@/components/agent-hub"
 import { DesktopBranch } from "@/components/desktop-branch"
+import { LiveAgentHub, LiveFloorPlan, LiveProvider, LiveSceneStrip } from "@/components/live"
+import { PhoneFrame } from "@/components/phone-frame"
+import { PhoneQr } from "@/components/phone-qr"
 
-const homeUrl = process.env.NEXT_PUBLIC_HOME_URL || "http://localhost:3001"
-
-export function Showcase() {
+/** The page: live from the services once someone is logged in (components/live.tsx), static until then. */
+export function Showcase({ frameSrc, qrUrl }: { frameSrc: string; qrUrl: string }) {
   return (
-    <main className="showcase">
-      <div className="showcase__left">
-        <AgentHub />
-        <div className="floor-plan-wrap">
-          <FloorPlan />
-          <DesktopBranch />
+    <LiveProvider>
+      <main className="showcase">
+        <div className="showcase__left">
+          <LiveSceneStrip />
+          <LiveAgentHub />
+          <div className="floor-plan-wrap">
+            <LiveFloorPlan />
+            <DesktopBranch />
+          </div>
         </div>
-      </div>
-      <section className="phone" aria-label="스마트홈 모바일 미리보기">
-        <div className="phone__screen">
-          <iframe className="phone__app" src={homeUrl} title="스마트홈 앱" />
-        </div>
-        <Image className="phone__frame" src="/dark-navy-phone-frame.png" alt="" fill priority sizes="430px" aria-hidden="true" />
-      </section>
-    </main>
+        <PhoneFrame src={frameSrc} />
+      </main>
+      <PhoneQr url={qrUrl} />
+    </LiveProvider>
   )
 }

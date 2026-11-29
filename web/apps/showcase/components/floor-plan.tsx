@@ -1,6 +1,38 @@
-export function FloorPlan() {
+/** A room's devices by kind (light, light_scene, tv_content …): the raw state and its words. */
+export type RoomLive = Record<string, { state: string; text: string; on: boolean }>
+export type RoomsLive = { living_room?: RoomLive; bedroom?: RoomLive }
+
+/** data-light="on", data-light-scene="bright", data-ac-temperature="26.0" …, for styling a room by its devices. */
+const dataOf = (room?: RoomLive) =>
+  room ? Object.fromEntries(Object.entries(room).map(([kind, v]) => [`data-${kind.replace(/_/g, "-")}`, v.state])) : {}
+
+/** The live words of a room, one line each (empty lines dropped). */
+function livingLines(r: RoomLive) {
+  const tv = r.tv?.on ? `TV ${r.tv_content?.on ? r.tv_content.text : "켜짐"}${r.playback_speed?.on ? ` · ${r.playback_speed.text}` : ""}` : "TV 꺼짐"
+  const light = r.light?.on ? `조명 ${r.light_scene?.text ?? "켜짐"}` : "조명 꺼짐"
+  return [tv, r.music ? `음악 ${r.music.text}` : "", light]
+}
+function bedroomLines(r: RoomLive) {
+  return [
+    r.light ? `조명 ${r.light.text}` : "",
+    r.ac ? (r.ac.on ? `에어컨 ${r.ac_temperature?.text ?? "켜짐"}` : "에어컨 꺼짐") : "",
+    r.sleep_mode ? (r.sleep_mode.on ? "수면 중" : "수면 모드 꺼짐") : "",
+  ]
+}
+
+function Badges({ x, y, lines, room }: { x: number; y: number; lines: string[]; room: string }) {
   return (
-    <section className="floor-plan" aria-label="파스텔톤 아파트 평면도">
+    <g className="live-badges" data-room={room}>
+      {lines.filter(Boolean).map((line, i) => (
+        <text key={line} className="live-badge" x={x} y={y + i * 17} textAnchor="middle">{line}</text>
+      ))}
+    </g>
+  )
+}
+
+export function FloorPlan({ rooms }: { rooms?: RoomsLive }) {
+  return (
+    <section className="floor-plan" aria-label="파스텔톤 아파트 평면도" data-live={rooms ? "true" : undefined}>
       <svg viewBox="0 0 1200 610" role="img" aria-labelledby="plan-title plan-desc">
         <title id="plan-title">파스텔톤 아파트 평면도</title>
         <desc id="plan-desc">침실, 욕실, 아이방, 거실, 서재, 주방, 세탁실과 발코니로 구성된 아파트 평면도</desc>
@@ -18,10 +50,10 @@ export function FloorPlan() {
         </defs>
 
         <g className="room-fills" aria-hidden="true">
-          <path className="room-fill room-fill--bedroom" d="M30 30H380V250H30Z" />
+          <path className="room-fill room-fill--bedroom" d="M30 30H380V250H30Z" {...dataOf(rooms?.bedroom)} />
           <path className="room-fill room-fill--neutral" d="M380 30H620V250H380Z" />
           <path className="room-fill room-fill--kids" d="M620 30H840V250H620Z" />
-          <path className="room-fill room-fill--living" d="M840 30H1170V330H840Z" />
+          <path className="room-fill room-fill--living" d="M840 30H1170V330H840Z" {...dataOf(rooms?.living_room)} />
           <path className="room-fill room-fill--study" d="M30 250H250V390H30Z" />
           <path className="room-fill room-fill--hall" d="M250 250H840V390H250Z" />
           <path className="room-fill room-fill--kitchen" d="M250 390H590V570H250Z" />
@@ -123,6 +155,10 @@ export function FloorPlan() {
             <path d="M1132 432c-22-18-16-47 2-57M1132 432c22-18 16-47-2-57M1132 432v26" />
           </g>
         </g>
+
+        {/* Live state of the evening's devices (only with live data): living room under the sofa and TV, bedroom beside the bed. */}
+        {rooms?.living_room && <Badges room="living_room" x={1005} y={243} lines={livingLines(rooms.living_room)} />}
+        {rooms?.bedroom && <Badges room="bedroom" x={328} y={86} lines={bedroomLines(rooms.bedroom)} />}
       </svg>
     </section>
   )
