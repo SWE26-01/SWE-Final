@@ -56,7 +56,7 @@ async def test_cards_are_plain_a2a_v1(stack: Stack) -> None:
 async def test_card_tags_say_what_the_agent_shares_and_asks_for(stack: Stack) -> None:
     async with httpx.AsyncClient() as http:
         card = await A2ACardResolver(http, stack.urls["workout"]).get_agent_card()
-    assert card.skills[0].id == "workout.plan"
+    assert card.skills[-1].id == "workout.plan"  # sharing with agents comes after the person's
     tags = {
         a: card_tags((await stack.http.get(f"{u}/.well-known/agent-card.json")).json())
         for a, u in stack.urls.items()
@@ -90,3 +90,17 @@ async def test_card_tags_say_what_the_agent_shares_and_asks_for(stack: Stack) ->
     # Every context: tag names a field another agent shares.
     shared = {f"{a}.{f}" for a, t in tags.items() for f in t["provided_fields"]}
     assert {c for t in tags.values() for c in t["contexts"]} <= shared
+
+
+async def test_the_person_reads_what_they_can_do_first(stack: Stack) -> None:
+    """The 기능 tab lists the card's skills in order: the diet agent's demo goes goal, logging by
+    words or photo, today's food; reading records and sharing with other agents come after."""
+    card = (await stack.http.get(f"{stack.urls['diet']}/.well-known/agent-card.json")).json()
+    assert [s["name"] for s in card["skills"]] == [
+        "목표 칼로리·영양소 설정",
+        "사진·대화로 칼로리 계산하고 기록",
+        "오늘 먹을 음식 추천",
+        "오늘 먹은 것 보기 (목표 대비)",
+        "식사 균형 공유",
+    ]
+    assert any(m.startswith("image/") for m in card["skills"][1]["inputModes"])

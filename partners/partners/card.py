@@ -8,6 +8,11 @@ Two more skills, `<agent>.records.read` and `<agent>.records.write` (tags `recor
 (`diet.recommend`, `workout.recommend`, `health.summary`; config.yaml `recommend`) answers the
 person's request for advice in chat. Its examples are what the Hub's router matches a message
 against when the person talks to LG Home Agent.
+
+People read the skills in the card's order (the agent's 기능 tab in the screens), so the ones they
+use come first: the agent's own (config.yaml `skills`), adding records, advice, reading records;
+the skill that shares conclusions with other agents comes last. The Hub and LG Home Agent read the
+tags of every skill, whatever the order.
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ def card_tags(settings: Settings) -> list[str]:
 
 def build_card(settings: Settings) -> AgentCard:
     conf = settings.agent
+    records_read, records_write = record_skills(settings)
     return AgentCard(
         name=settings.agent_id,  # the Hub registers an external agent under its lowercased name
         description=conf.description,
@@ -67,16 +73,6 @@ def build_card(settings: Settings) -> AgentCard:
         default_input_modes=[MEDIA_TYPE],
         default_output_modes=[MEDIA_TYPE],
         skills=[
-            AgentSkill(
-                id=conf.skill.id,
-                name=conf.skill.name,
-                description=conf.skill.description or conf.description,
-                tags=card_tags(settings),
-                input_modes=[MEDIA_TYPE],
-                output_modes=[MEDIA_TYPE],
-            ),
-            *record_skills(settings),
-            recommend_skill(settings),
             *[
                 AgentSkill(
                     id=s.id,
@@ -89,6 +85,17 @@ def build_card(settings: Settings) -> AgentCard:
                 )
                 for s in conf.skills
             ],
+            records_write,
+            recommend_skill(settings),
+            records_read,
+            AgentSkill(
+                id=conf.skill.id,
+                name=conf.skill.name,
+                description=conf.skill.description or conf.description,
+                tags=card_tags(settings),
+                input_modes=[MEDIA_TYPE],
+                output_modes=[MEDIA_TYPE],
+            ),
         ],
     )
 
