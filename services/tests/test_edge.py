@@ -33,6 +33,8 @@ def outside(headers: dict[str, str]) -> dict[str, str]:
         (edge.HUB, "POST", "/auth/signup", True),
         (edge.HUB, "GET", "/agents/workout/activity", True),
         (edge.HUB, "POST", "/agents/workout/chat", True),
+        (edge.HUB, "POST", "/agents/root/route", True),
+        (edge.HUB, "POST", "/agents/workout/route", False),
         (edge.HUB, "DELETE", "/connections/0a1b2c", True),
         (edge.HUB, "PUT", "/connections/0a1b2c/settings", True),
         (edge.HUB, "GET", "/connections/0a1b2c/oauth/google/token", True),

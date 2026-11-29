@@ -2,6 +2,10 @@
 
 Each template takes only conclusion labels (the same labels the LLM sees), so the fallback text
 can never carry a raw record. `PURPOSES` tells the LLM what the message is for.
+
+The advice a person asks for in chat (chat.py `menu`, `workout_advice`, `health_summary`) is built
+from that person's own records, so it is never worded by the LLM; `DISCLAIMER` closes every health
+summary, as in the phone app.
 """
 
 from __future__ import annotations
@@ -10,6 +14,8 @@ from collections.abc import Callable
 from typing import Any
 
 Labels = dict[str, Any]
+
+DISCLAIMER = "건강 안내는 참고용이고 진단·약 조절은 의료진과 상의하세요."
 
 
 def _meal(labels: Labels) -> str:
@@ -104,11 +110,14 @@ def _morning_workout(labels: Labels) -> str:
 
 
 def _help(labels: Labels) -> str:
-    return (
+    text = (
         f"저는 {labels['agent']}예요. {labels['kinds']} 기록을 보여 드리거나 "
         "새로 적어 둘 수 있어요. "
         f"예를 들어 '{labels['read_example']}' 또는 '{labels['write_example']}'라고 말해 보세요."
     )
+    if labels.get("ask_example"):
+        text += f" '{labels['ask_example']}'처럼 물어보면 추천도 해 드려요."
+    return text
 
 
 TEMPLATES: dict[str, Callable[[Labels], str]] = {
@@ -135,7 +144,7 @@ TEMPLATES: dict[str, Callable[[Labels], str]] = {
 
 PURPOSES: dict[str, str] = {
     "chat.help": (
-        "사람이 에이전트에게 말을 걸었지만 기록 보기·적기 요청이 아닐 때, "
+        "사람이 에이전트에게 말을 걸었지만 기록 보기·적기·추천 요청이 아닐 때, "
         "할 수 있는 일을 알려 주는 답"
     ),
     "meal.notice": "저녁 식사 직후 식단 에이전트가 보내는 식사 알림",

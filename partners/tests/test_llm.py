@@ -53,6 +53,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
             "kinds": "운동·인바디",
             "read_example": "이번 주 운동 기록",
             "write_example": "오늘 걸었어",
+            "ask_example": "오늘 운동 뭐 할까",
         },
     ],
     "decision.declined": [{}],

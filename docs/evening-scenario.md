@@ -23,6 +23,11 @@
 가진 데이터는 가상의 사람 한 명의 기록 파일(`partners/data/<agent>/`의 CSV·JSON)이다. 사람은 Hub를 통해 자기 기록을 읽고 쓸 수 있고
 (카드 스킬 `<agent>.records.read`·`<agent>.records.write`, spec 3절 `records.*`, 또는 "내 혈당 기록 보여줘" 같은 대화),
 다른 에이전트에게는 결론 필드만 간다. 시나리오 중 쓴 기록은 `/sim/reset`이 처음 파일로 되돌린다.
+사람이 대화로 조언을 물으면 각자 정해진 규칙으로 답한다(카드 스킬 `diet.recommend` 메뉴 추천, `workout.recommend` 운동 추천,
+`health.summary` 건강 상태 요약; 예시 문장이 Hub 라우터의 근거다). 식단은 건강에게 `glucose_trend`를, 운동은 건강에게
+`body_state`와 식단에게 `minutes_since_meal`을 그 자리에서 `context.query`로 묻고(3초, 못 받으면 앞서 받은 값), 건강은 자기 기록만
+쓴다. 답 끝에는 "건강 에이전트에게 혈당 추세를 A2A로 물어보고 … 정리한 추천이에요"처럼 과정을 한 문장으로 말하고, 결과 DataPart의
+`trace`(5.1 `TraceStep`)에 그 단계를 라벨로만 담는다. 조언은 LLM을 거치지 않고 그 사람에게만 간다(요청 id는 `chat-<hex>/advice`).
 
 ## 2. 집 기기 (모두 `root` 소유, `services/config/devices.yaml`)
 
@@ -92,6 +97,8 @@
 | GET | `/inbox?run=&limit=50` | 사람 | `InboxItem[]`, 오래된 것부터 |
 | POST | `/inbox/{id}/accept` \| `decline` | 사람 | `InboxItem`. 409 `ALREADY_DECIDED`, 410 `PROPOSAL_EXPIRED`, 502 `AGENT_UNREACHABLE`(대기 상태 유지) |
 | POST | `/inbox` | 에이전트(Hub 토큰) | spec 5절의 메시지·제안 올리기 → 201 `InboxItem` |
+| POST | `/agents/{id}/chat {message, agent_id?}` | 사람 | 연결된 에이전트와 대화 한 턴 → `ChatReply`. `id`가 `root`이면 Hub가 메시지마다 답할 에이전트를 고른다(아래). `agent_id`(`/route`가 알려 준 값)를 주면 그 사람이 볼 수 있는 에이전트일 때 다시 고르지 않는다 |
+| POST | `/agents/root/route {message}` | 사람 | `RouteOut`: 이 메시지에 누가 답할지(채팅과 같은 판단). 연결·전송·기억은 하지 않는다. 화면은 이것을 먼저 불러 "식단 에이전트와 대화 중…"을 보여 주고 채팅을 부른다 |
 
 ```ts
 type ScenarioState = {
@@ -111,7 +118,47 @@ type InboxItem = {
                decided_by: string | null; decided_at: string | null;
                result: { accepted: boolean; reason_code: string; message: string } | null };
 }
+type ChatReply = {
+  reply: string; state: string | null /* 외부 에이전트: A2A Task 상태 TASK_STATE_... */;
+  agent_id: string | null; agent_name: string | null;  // 누가 답했나
+  routed: boolean;          // root에게 말했는데 Hub가 다른 에이전트에게 넘겼나
+  reason: string | null;    // 라우터가 그 에이전트를 고른 짧은 이유(한국어), 없으면 null
+  connected: { id: string; name: string; permissions: string[] }[];  // 이번 턴에 Hub가 연결한 에이전트
+  trace: TraceStep[];       // /agents/root/chat만: 답이 나온 과정(순서대로). 다른 대화는 []
+}
+type TraceStep = {
+  from: string; to: string;  // 에이전트 id 또는 "hub" | "root" | "user"
+  kind: string;              // route | catalog | connect | a2a | chat | records | context | rule ...
+  label: string;             // 한국어 한 줄(80자 이하). 원본 값·대화 문장은 넣지 않는다
+}
+type RouteOut = {
+  agent_id: string; agent_name: string; reason: string | null;
+  will_connect: boolean;     // 채팅하면 Hub가 먼저 연결한다
+  needs_setup: boolean;      // 설정이 필요해서 LG Home Agent가 그렇게 답하게 된다
+}
 ```
+
+**LG Home Agent와의 대화는 Hub가 이어 준다(`POST /agents/root/chat`).** 폰 앱의 대화는 LG Home Agent에게 하지만, Hub가
+메시지마다 답할 에이전트를 고른다: `root`(집 기기·장면·집 전반·인사와 잡담) 또는 그 사람이 Hub에서 볼 수 있는 다른 에이전트
+하나다. 고르는 근거는 Agent Card(이름, 설명, 스킬의 이름·설명·예시·태그. `request:`·`context:`·`field:` 태그는 빼고)이고,
+Claude Haiku(OpenRouter `HUB_ROUTER_MODEL`, temperature 0, 8초)가 `{"agent": "<id>|root", "reason": "<짧은 한국어>"}`로 답한다.
+키가 없거나 `HUB_ROUTER=off`이거나 LLM이 실패·엉뚱한 id를 내면 키워드로 정한다(카드 단어와 주제 표: 먹·밥·메뉴 → 식단,
+운동·걷기 → 운동, 혈당·수면 → 건강, 일정·약속 → 캘린더류; 조명·TV·에어컨 같은 집 말과 인사만 있는 말은 `root`). 사람마다
+마지막으로 답한 에이전트를 15분 기억해서, 다른 쪽이 분명하지 않은 다음 질문("다른 건?")은 같은 에이전트에게 간다.
+고른 에이전트가 연결되어 있지 않으면 Hub가 그 사람 이름으로 연결한다(`POST /connections`와 같은 과정, 감사 기록 `connect`의
+detail `auto: chat`, 클라우드 에이전트에는 토큰 전달, Studio 에이전트는 실행). 이때는 카드의 `context:` 권한만 주고 기기 권한
+(`request:`, `device:`)은 주지 않는다: 기기는 사람이 Hub에서 직접 승인해야 한다. 설정이 필요한 에이전트(필수 설정 칸)나
+연결이 실패한 에이전트는 연결하지 않고, LG Home Agent 이름으로 "이 질문은 ○○ 에이전트가 답할 수 있는데, Agent Cloud(Hub)에서
+먼저 설정해야 해요"라고 답한다. 그 밖의 `/agents/{id}/chat`은 지금처럼 그 에이전트와 바로 대화한다(`routed: false`).
+대화 문장과 라우터의 이유는 Hub가 저장하지도 로그에 남기지도 않는다(로그에는 에이전트 id와 판단 방식 `llm`·`keywords`·`hint`·`given`만).
+
+**답이 나온 과정(`trace`).** Hub가 자기 단계를 적고 답한 에이전트의 단계를 끼워 넣는다. 예(식단):
+`hub → diet catalog "Agent Card에서 '메뉴 추천' 스킬을 찾음"`, (연결했으면) `hub → diet connect "우리 집에 연결 (기기 권한 없음)"`,
+`root → diet a2a "A2A SendMessage로 질문 전달"`, 에이전트의 단계(`diet → health a2a "context.query: 혈당 추세"`,
+`health → diet a2a "혈당 추세: 빠르게 오르는 중"` …), `diet → root a2a "답 (TASK_STATE_COMPLETED)"`. 에이전트의 단계는 그 에이전트가
+결과 DataPart에 담은 `trace`(같은 모양)에서 오고, Hub는 `from`·`to`가 Hub가 아는 에이전트 id(또는 `hub`·`root`·`user`)이고
+`kind`가 짧은 소문자 이름인 것만, 네 문자열만(라벨은 한 줄 80자까지) 최대 8개 옮긴다. LG Home Agent가 직접 답하면
+`hub → root route` 한 단계다.
 
 ### 5.2 Hub (에이전트 연결)
 
@@ -222,3 +269,5 @@ type InboxItem = {
 | `HUB_HOME_RUNNER_URL` | Hub | LG Home Agent와의 대화를 받는 집 실행기(AWS `http://home.swe.internal:18700`, 비면 `HUB_LAUNCHER_URL`) |
 | `HUB_STUDIO_URL` | Hub | 실행기가 잃은 에이전트의 파일을 Studio에서 다시 받을 때(로컬 `http://studio:8500`) |
 | `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |
+| `HUB_ROUTER` | Hub | `off`면 LG Home Agent 대화의 라우팅을 키워드로만 한다(기본: `OPENROUTER_API_KEY`가 있으면 Claude Haiku, 실패하면 키워드) |
+| `HUB_ROUTER_MODEL` | Hub | 라우팅 모델(기본 `anthropic/claude-haiku-5.5`). 주소는 `OPENROUTER_BASE_URL`(기본 `https://openrouter.ai/api/v1`) |

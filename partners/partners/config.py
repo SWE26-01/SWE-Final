@@ -109,6 +109,15 @@ class RecordsText(_Model):
     write_examples: tuple[str, ...]
 
 
+class RecommendText(_Model):
+    """The card's recommend skill: what the person may ask for advice (chat.py `recommend`)."""
+
+    id: str
+    name: str
+    description: str
+    examples: tuple[str, ...]
+
+
 class AgentConf(_Model):
     port: int
     display: str
@@ -122,6 +131,7 @@ class AgentConf(_Model):
     steps: dict[str, tuple[Action, ...]] = {}
     proposals: dict[str, ProposalText] = {}
     records: RecordsText
+    recommend: RecommendText
 
 
 class Config(_Model):

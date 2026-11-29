@@ -87,7 +87,10 @@ class Proposal:
 
 
 class Partner:
-    """One agent process. Subclasses implement `fields_at`, `lead` and optionally `on_update`."""
+    """One agent process. Subclasses implement `fields_at`, `lead`, `recommend` and optionally
+    `on_update`."""
+
+    ADVICE_TIMEOUT = 3.0  # seconds for a peer's conclusion while the person waits in chat
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
@@ -152,6 +155,43 @@ class Partner:
 
     async def on_accepted(self, proposal: Proposal, request_id: str) -> None:
         """After the devices of an accepted proposal were requested."""
+
+    async def recommend(self, kind: str | None) -> tuple[str, list[dict[str, str]]]:
+        """Advice the person asked for in chat (config.yaml `recommend`): (reply, trace). From
+        this agent's own records and the conclusions it asks its peers for (`consult`); only for
+        that person, never for the LLM or a log. The trace has labels only, never a value."""
+        raise NotImplementedError
+
+    def step(self, to: str, kind: str, label: str, sender: str | None = None) -> dict[str, str]:
+        """One trace step of the advice (the Hub shows it in LG Home Agent's chat)."""
+        return {"from": sender or self.id, "to": to, "kind": kind, "label": label}
+
+    async def consult(
+        self, peer: str, field_name: str, trace: list[dict[str, str]]
+    ) -> tuple[Any, tuple[str, str, str]]:
+        """A live context.query for one conclusion the advice needs, within ADVICE_TIMEOUT; else
+        what the peer shared before (ContextStore). (value or None, (peer's name, field, asked |
+        stored | none)) for `chat.process`; the steps go into `trace`."""
+        name = chat.FIELD_NAMES[field_name]
+        trace.append(self.step(peer, "a2a", f"context.query: {name}"))
+        request_id = f"chat-{uuid.uuid4().hex[:8]}/advice"  # not a scene's id: moves no clock
+        try:
+            values = await asyncio.wait_for(
+                self.ask(peer, [field_name], request_id), self.ADVICE_TIMEOUT
+            )
+        except TimeoutError:
+            values = {}
+        display = self.settings.config.agents[peer].display
+        value = values.get(field_name)
+        if value is not None:
+            trace.append(self.step(self.id, "a2a", chat.heard(field_name, value), sender=peer))
+            return value, (display, field_name, "asked")
+        trace.append(self.step(self.id, "a2a", f"{name}: 답 없음", sender=peer))
+        stored = self.store.get(f"{peer}.{field_name}")
+        if stored is not None:
+            trace.append(self.step(self.id, "context", f"앞서 받은 {name} 사용"))
+            return stored, (display, field_name, "stored")
+        return None, (display, field_name, "none")
 
     def reset_state(self) -> None:
         self.publisher.state.clear()
@@ -325,11 +365,19 @@ class Partner:
                 return result(False, "BAD_REQUEST", "bad value", kind=intent.kind), reply
             answer = result(True, "OK", "saved", kind=intent.kind, records=rows)
             return answer, chat.saved(intent.kind, rows)
+        if intent.action == "recommend":
+            reply, trace = await self.recommend(intent.kind)
+            extra = {"kind": intent.kind} if intent.kind else {}
+            return result(True, "OK", "advice", **extra, trace=trace), reply
         if intent.action == "elsewhere" and intent.kind:
             owner = next(a for a, kinds in chat.KINDS.items() if intent.kind in kinds)
             name = self.settings.config.agents[owner].display
             label = chat.KINDS[owner][intent.kind].label
-            reply = f"{label} 기록은 {name}가 가지고 있어요. 그쪽에 물어봐 주세요."
+            reply = (
+                f"{label} 이야기는 {name}가 맡고 있어요. 그쪽에 물어봐 주세요."
+                if intent.advice
+                else f"{label} 기록은 {name}가 가지고 있어요. 그쪽에 물어봐 주세요."
+            )
             return result(False, "FIELD_NOT_ALLOWED", "kept by another agent"), reply
         records_conf = self.conf.records
         labels = {
@@ -337,6 +385,7 @@ class Partner:
             "kinds": "·".join(self.book.kinds[k].label for k in records_conf.kinds),
             "read_example": records_conf.read_examples[0],
             "write_example": records_conf.write_examples[0],
+            "ask_example": self.conf.recommend.examples[0],
         }
         reply = await self.llm.compose("chat.help", labels, self.conf.display)
         return result(True, "OK", "help"), reply
@@ -613,6 +662,18 @@ class Diet(Partner):
     def fields_at(self, t: int) -> dict[str, Any]:
         return rules.diet_fields(self.feed, t)
 
+    async def recommend(self, kind: str | None) -> tuple[str, list[dict[str, str]]]:
+        """The next meal from the food table: today's meals so far, the health agent's
+        glucose_trend (asked now over A2A), and the time of day."""
+        trace: list[dict[str, str]] = []
+        trend, how = await self.consult("health", "glucose_trend", trace)
+        now = self.now_at
+        today = self.book.read("meals", now.strftime("%Y-%m-%d"), 200, now)
+        trace.append(self.step(self.id, "records", "오늘 식사 기록 확인"))
+        trace.append(self.step(self.id, "rule", "음식표에서 규칙으로 메뉴 고름"))
+        text = chat.menu(self.book.foods, today, now, trend)
+        return f"{text}\n{chat.process([how], '오늘 식사 기록')}", trace
+
     async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
         if scene == "meal":
             return await self._meal(request_id)
@@ -657,6 +718,21 @@ class Health(Partner):
 
     def fields_at(self, t: int) -> dict[str, Any]:
         return rules.health_fields(self.feed, t, self.session())
+
+    async def recommend(self, kind: str | None) -> tuple[str, list[dict[str, str]]]:
+        """The latest readings up to the scenario clock with the trend labels: its own records
+        only (it asks nobody)."""
+        latest = {
+            k: next(iter(self.book.read(k, None, 1, self.now_at)), None)
+            for k in ("glucose", "heart_rate", "stress", "sleep")
+        }
+        trace = [
+            self.step(self.id, "records", "최근 혈당·심박·스트레스·수면 기록 확인"),
+            self.step(self.id, "rule", "규칙으로 추세와 몸 상태 판단"),
+        ]
+        text = chat.health_summary(kind, latest, self.fields_at(self.now))
+        body, disclaimer = text.rsplit("\n", 1)
+        return f"{body}\n{chat.process([], '건강 에이전트가 가진 기록')}\n{disclaimer}", trace
 
     async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
         if source == "diet" and "meal_balance" in data and request_id:
@@ -713,6 +789,28 @@ class Workout(Partner):
             "plan_today": self.plan,
             "session_state": rules.session_state_at(self.session, self.session_since, t),
         }
+
+    async def recommend(self, kind: str | None) -> tuple[str, list[dict[str, str]]]:
+        """Today's plan, the session in progress, the health agent's body_state and the diet
+        agent's minutes_since_meal (both asked now over A2A)."""
+        trace: list[dict[str, str]] = []
+        body, body_how = await self.consult("health", "body_state", trace)
+        minutes, meal_how = await self.consult("diet", "minutes_since_meal", trace)
+        trace.append(self.step(self.id, "records", "오늘 운동 계획 확인"))
+        trace.append(self.step(self.id, "rule", "몸 상태를 계획보다 먼저 보는 규칙으로 고름"))
+        feed = self.feed
+        text = chat.workout_advice(
+            self.plan,
+            self.session_now(),
+            body,
+            feed.today,
+            feed.next_slot,
+            self.now,
+            self.WALK_MIN,
+            rules.STRETCH_MIN,
+            minutes,
+        )
+        return f"{text}\n{chat.process([body_how, meal_how], '오늘 운동 계획')}", trace
 
     async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
         if (

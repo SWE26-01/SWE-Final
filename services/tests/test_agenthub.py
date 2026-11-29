@@ -475,7 +475,9 @@ def test_chat_goes_to_a_connected_agent_through_the_launcher():
         connected = hub.post("/connections", json={"agent_id": BEDROOM_AGENT}, headers=USER)
         assert connected.status_code == 201
         r = hub.post(f"/agents/{BEDROOM_AGENT}/chat", json={"message": "안녕"}, headers=USER)
-        assert r.status_code == 200 and r.json() == {"reply": "안녕하세요", "state": None}
+        assert r.status_code == 200
+        assert r.json()["reply"] == "안녕하세요" and r.json()["state"] is None
+        assert r.json()["agent_id"] == BEDROOM_AGENT and r.json()["routed"] is False
         _, path, body = launcher.calls[-1]
         assert path == "/chat"
         assert body == {

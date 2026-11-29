@@ -41,10 +41,17 @@ python -m partners health    # :9103
 | DataPart | `{"type":"records.read","kind":"glucose","since":"2026-11-30","limit":20}` | `records` 목록(최신순, 시나리오 시계까지) |
 | DataPart | `{"type":"records.write","kind":"meals","record":{"food":"라면"}}` | 저장한 `record`(음식표에서 영양 성분을 채움) |
 | 대화(TextPart) | "내 혈당 기록 보여줘", "이번 주 운동 기록", "저녁에 라면이랑 김밥 먹었어", "혈당 150 쟀어" | 한국어 답 + 결과 DataPart |
+| 대화: 조언 | "뭘 먹으면 될까", "오늘 운동 뭐 할까", "요즘 혈당 어때" (카드 스킬 `diet.recommend`·`workout.recommend`·`health.summary`) | 규칙으로 만든 한국어 답 + 결과 DataPart의 `trace` |
 
 폰 앱의 외부 에이전트 대화 탭에서 말하면 Hub(`POST /agents/{id}/chat`)가 `hub_key`로 전달한다. 대화 이해는 키워드 규칙
 (`chat.py`, LLM 없음)이고, 기록 값은 LLM·로그·Collector로 가지 않는다. 걷기 20분이 끝나면 운동 에이전트가 운동 기록에
 스스로 적는다. 새 실행(`reset`)은 그동안 쓴 기록을 잊는다.
+
+조언(`recommend`)은 LLM 없이 규칙으로 만든다. 식단은 오늘 식사의 탄수화물 비율, 건강 에이전트의 `glucose_trend`, 시간대로
+음식표(`data/diet/foods.csv`)에서 2~3가지를 고르고, 운동은 오늘 계획·진행 중인 운동·건강의 `body_state`·식단의
+`minutes_since_meal`로, 건강은 자기 최근 기록과 추세 라벨로 답한다(끝에 "건강 안내는 참고용이고 진단·약 조절은 의료진과
+상의하세요."). 필요한 결론은 그 자리에서 `context.query`로 묻고(`ADVICE_TIMEOUT` 3초, 못 받으면 앞서 받은 값), 답 끝에 그 과정을
+한 문장으로 말하며, 결과 DataPart의 `trace`에 단계를 라벨로만 담는다(Hub가 LG Home Agent 대화에 보여 준다).
 
 ## 장면별로 하는 일
 

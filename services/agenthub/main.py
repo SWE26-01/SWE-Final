@@ -16,7 +16,10 @@
 - Settings and Google (agenthub/settings.py, agenthub/oauth.py): what an agent needs per install,
   sealed with a key from HUB_SECRET; a Google login whose refresh token never leaves the Hub.
 - Chats (agenthub/chat.py): POST /agents/{id}/chat reaches any connected agent, external ones
-  over A2A v1.0; nothing of the conversation is stored or logged.
+  over A2A v1.0; nothing of the conversation is stored or logged. POST /agents/root/chat is the
+  home's main conversation: the Hub picks who answers each message (agenthub/router.py), LG Home
+  Agent or another agent the person can see, and connects that one first if it is not yet (its
+  context: grants only, never a device).
 - People: anyone can sign up (POST /auth/signup) and log in (POST /auth/login); the session token
   is a Bearer token like the config callers' (agenthub/accounts.py). An account sees the home's own
   agents, its own, the shared ones (the catalog: GET /agents?shared=true) and whatever is connected
@@ -52,13 +55,15 @@ from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
 from agenthub.callers import make_callers
 from agenthub.cards import CARD_PATH, CardError, CardInfo, fetch_card, read_card
-from agenthub.chat import Chats, apply_external_card
+from agenthub.chat import Chats, a2a_endpoint, agent_steps, apply_external_card
 from agenthub.context import Options, Routes
 from agenthub.inbox import register_inbox
 from agenthub.options import HubOptions
 from agenthub.partners import Partners
 from agenthub.reconcile import hand_back, hand_over, seed_platform_agents
 from agenthub.registry import add_agent
+from agenthub.router import ROOT as HOME_AGENT
+from agenthub.router import Candidate, Decision, Router, agent_words, best_skill, candidate
 from agenthub.runtime_client import NOT_DEPLOYED, RuntimeClient, StudioFiles
 from agenthub.scenario import register_scenarios
 from agenthub.settings import (
@@ -69,6 +74,7 @@ from agenthub.settings import (
     SettingValue,
     dump_schema,
     google_entry,
+    schema_of,
 )
 from agenthub.store import (
     AgentRow,
@@ -137,14 +143,67 @@ class StarRequest(_In):
     starred: bool
 
 
-class ChatRequest(_In):
+class RouteRequest(_In):
     message: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class ChatRequest(RouteRequest):
+    agent_id: AgentId | None = Field(
+        default=None,
+        description="POST /agents/root/chat: who answers, as POST /agents/root/route said "
+        "(skips routing when the caller may see that agent)",
+    )
+
+
+class RouteOut(BaseModel):
+    agent_id: str = Field(description="who will answer: root or another agent")
+    agent_name: str
+    reason: str | None = Field(default=None, description="the router's short reason (Korean)")
+    will_connect: bool = Field(description="the Hub will connect it for the person first")
+    needs_setup: bool = Field(
+        default=False,
+        description="it needs settings in the Hub first: LG Home Agent will say so instead",
+    )
+
+
+class ConnectedAgent(BaseModel):
+    id: str
+    name: str
+    permissions: list[str] = Field(description="what was granted: context: fields only")
+
+
+class TraceStep(BaseModel):
+    """One step of how the answer came about (Korean label; never a value or chat text)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from", description="agent id, or hub, root, user")
+    to: str
+    kind: str = Field(description="route, catalog, connect, a2a, chat, records, context, rule ...")
+    label: str
 
 
 class ChatReply(BaseModel):
     reply: str
     state: str | None = Field(
         default=None, description="external agents: the A2A task state (TASK_STATE_...)"
+    )
+    agent_id: str | None = Field(default=None, description="who answered")
+    agent_name: str | None = Field(default=None, description="its name in the Hub")
+    routed: bool = Field(
+        default=False,
+        description="POST /agents/root/chat: the Hub passed the message to another agent",
+    )
+    reason: str | None = Field(
+        default=None, description="why the router picked that agent (short Korean), or null"
+    )
+    connected: list[ConnectedAgent] = Field(
+        default_factory=list, description="agents the Hub connected for this turn"
+    )
+    trace: list[TraceStep] = Field(
+        default_factory=list,
+        description="POST /agents/root/chat: how the answer came about, in order (the Hub's "
+        "steps and the answering agent's own)",
     )
 
 
@@ -311,6 +370,10 @@ class DeviceOut(BaseModel):
 class SpaceOut(BaseModel):
     id: str
     devices: list[DeviceOut]
+
+
+def step(sender: str, to: str, kind: str, label: str) -> TraceStep:
+    return TraceStep.model_validate({"from": sender, "to": to, "kind": kind, "label": label})
 
 
 def _problem(code: int, reason_code: str, message: str, **extra: object) -> HTTPException:
@@ -522,6 +585,7 @@ def create_app(
     auth = make_auth(config)
     hub_options = hub_options or HubOptions()  # evening scenario settings (agenthub/options.py)
     partners = Partners(hub_options, agents_host)
+    router = Router.from_options(hub_options)  # who answers in LG Home Agent's chat
 
     def _hub_issued(row: AgentRow) -> None:
         """A partner agent (HUB_PARTNER_HOSTS) authenticates its callers with the token the Hub
@@ -582,7 +646,7 @@ def create_app(
             cards.close()
             if collector is not None:
                 collector.close()
-            for client in (launcher, home_runner, studio_files, a2a):
+            for client in (launcher, home_runner, studio_files, a2a, router):
                 if client is not None:
                     client.close()
             engine.dispose()
@@ -994,13 +1058,212 @@ def create_app(
     def chat_with_agent(agent_id: str, body: ChatRequest, db: DB, who: User) -> ChatReply:
         """One chat turn with a connected agent, as this person (their own conversation with it):
         the home's agents through the home runner, Studio's through their runtime, external ones
-        over A2A (chat.py). The message and the reply are not stored or logged here."""
+        over A2A (chat.py). POST /agents/root/chat is routed: the Hub picks who answers
+        (`routed_chat`). The message and the reply are not stored or logged here."""
         row = seen_agent(db, agent_id, who)
+        if row.id == HOME_AGENT:
+            return routed_chat(db, row, who, body.message, body.agent_id)
         conn = active_connection(db, agent_id)
         if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {agent_id} first")
-        reply, state = chats.turn(db, row, conn, who.id, body.message)
-        return ChatReply(reply=reply, state=state)
+        reply, state, _ = chats.turn(db, row, conn, who.id, body.message)
+        return ChatReply(reply=reply, state=state, agent_id=row.id, agent_name=row.name)
+
+    # --- the routed chat of LG Home Agent (agenthub/router.py) -------------------------------
+
+    @app.post("/agents/root/route")
+    def route_chat(body: RouteRequest, db: DB, who: User) -> RouteOut:
+        """Who will answer this message in LG Home Agent's chat: the decision POST
+        /agents/root/chat would make (LLM, keywords, the person's hint), so the screen can say
+        "식단 에이전트와 대화 중…" while it waits and then pass `agent_id` to the chat. Nothing is
+        connected, sent or remembered here."""
+        home = seen_agent(db, HOME_AGENT, who)
+        found = chat_candidates(db, who)
+        decision = router.route(body.message, [c for _, c in found.values()], who.id)
+        log.info("route: %s (%s)", decision.agent, decision.kind)  # ids only
+        if decision.agent not in found:
+            return RouteOut(agent_id=home.id, agent_name=home.name, will_connect=False)
+        row = found[decision.agent][0]
+        conn = active_connection(db, row.id)
+        if conn is None:
+            setup = needs_settings(row)
+        else:
+            setup = row.origin == "external" and bool(conn_settings.missing(row, conn))
+        return RouteOut(
+            agent_id=row.id,
+            agent_name=row.name,
+            reason=decision.reason,
+            will_connect=conn is None and not setup,
+            needs_setup=setup,
+        )
+
+    def can_chat(row: AgentRow) -> bool:
+        if row.origin == "external":
+            return bool(row.a2a_url or a2a_endpoint(row.card))
+        return (launcher if row.origin == "studio" else home_runner) is not None
+
+    def needs_settings(row: AgentRow) -> bool:
+        """It cannot work before its person fills in a required setting (or a Google login)."""
+        return any(s.required and not s.unsupported for s in schema_of(row))
+
+    def chat_candidates(db: Session, who: Caller) -> dict[str, tuple[AgentRow, Candidate]]:
+        """Every agent but LG Home Agent the person may see and the Hub can talk to, the
+        connected ones first, as the router sees them (their cards)."""
+        conns = {c.agent_id for c in db.scalars(select(ConnectionRow).where(ConnectionRow.active))}
+        rows = [
+            r
+            for r in db.scalars(select(AgentRow).order_by(AgentRow.created_at, AgentRow.id))
+            if r.id != HOME_AGENT
+            and not r.removed
+            and visible(r, who, r.id in conns)
+            and can_chat(r)
+        ]
+        rows.sort(key=lambda r: r.id not in conns)
+        found = {}
+        for r in rows:
+            builtin = [
+                (config.skills[s].name, config.skills[s].description)
+                for s in r.skills
+                if s in config.skills
+            ]
+            found[r.id] = (r, candidate(r.id, r.name, r.description, r.card, builtin))
+        return found
+
+    def routed_chat(
+        db: Session, home: AgentRow, who: Caller, message: str, given: str | None = None
+    ) -> ChatReply:
+        """The home's main conversation: LG Home Agent answers, or the agent the router picks
+        (or `given`, what POST /agents/root/route told the screen, if the person may see it),
+        connected for the person first if it is not yet (`auto_connect`). `trace` says how."""
+        found = chat_candidates(db, who)
+        if given is not None and (given == home.id or given in found):
+            decision = Decision(given, "given")
+        else:
+            decision = router.route(message, [c for _, c in found.values()], who.id)
+        log.info("chat: %s answers (%s)", decision.agent, decision.kind)  # ids only
+        if decision.agent not in found:
+            conn = active_connection(db, home.id)
+            if conn is None:
+                raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
+            reply, state, _ = chats.turn(db, home, conn, who.id, message)
+            router.answered(who.id, home.id)
+            trace = [
+                step("hub", home.id, "route", "집 기기와 일상 대화는 LG Home Agent가 직접 답해요")
+            ]
+            return ChatReply(
+                reply=reply, state=state, agent_id=home.id, agent_name=home.name, trace=trace
+            )
+        row, card = found[decision.agent]
+        skill = best_skill(message, card)
+        trace = [
+            step("hub", row.id, "route", "앞의 대화를 이어 같은 에이전트에게 보냄")
+            if decision.kind == "hint"
+            else step(
+                "hub",
+                row.id,
+                "catalog",
+                f"Agent Card에서 '{skill}' 스킬을 찾음" if skill else "Agent Card를 보고 고름",
+            )
+        ]
+        added: list[ConnectedAgent] = []
+        conn = active_connection(db, row.id)
+        if conn is None:
+            conn = auto_connect(db, row, who)
+            if conn is None:
+                trace.append(step("hub", row.id, "connect", "설정이 필요해 연결하지 않음"))
+                return needs_setup(home, row, decision.reason, trace)
+            added.append(ConnectedAgent(id=row.id, name=row.name, permissions=conn.permissions))
+            trace.append(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
+        a2a = row.origin == "external"
+        trace.append(
+            step(HOME_AGENT, row.id, "a2a", "A2A SendMessage로 질문 전달")
+            if a2a
+            else step(HOME_AGENT, row.id, "chat", "에이전트 실행기로 질문 전달")
+        )
+        try:
+            reply, state, raw = chats.turn(db, row, conn, who.id, message)
+        except HTTPException as e:
+            code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
+            if code in ("SETTINGS_MISSING", "GOOGLE_NOT_CONNECTED"):
+                trace[-1] = step("hub", row.id, "connect", "설정이 필요해 질문을 보내지 않음")
+                return needs_setup(home, row, decision.reason, trace, added)
+            raise
+        known = {"hub", HOME_AGENT, "user", *db.scalars(select(AgentRow.id))}
+        trace += [TraceStep.model_validate(s) for s in agent_steps(raw, known)]
+        trace.append(
+            step(row.id, HOME_AGENT, "a2a", f"답 ({state or '메시지'})")
+            if a2a
+            else step(row.id, HOME_AGENT, "chat", "답")
+        )
+        router.answered(who.id, row.id)
+        return ChatReply(
+            reply=reply,
+            state=state,
+            agent_id=row.id,
+            agent_name=row.name,
+            routed=True,
+            reason=decision.reason,
+            connected=added,
+            trace=trace,
+        )
+
+    def needs_setup(
+        home: AgentRow,
+        row: AgentRow,
+        reason: str | None,
+        trace: list[TraceStep],
+        added: list[ConnectedAgent] | None = None,
+    ) -> ChatReply:
+        """LG Home Agent's line when the picked agent cannot answer before its settings."""
+        text = (
+            f"이 질문은 {agent_words(row.name)}가 답할 수 있는데, "
+            "Agent Cloud(Hub)에서 먼저 설정해야 해요. "
+            "설정을 마친 뒤 다시 물어봐 주세요."
+        )
+        return ChatReply(
+            reply=text,
+            agent_id=home.id,
+            agent_name=home.name,
+            reason=reason,
+            connected=added or [],
+            trace=trace,
+        )
+
+    def auto_connect(db: Session, row: AgentRow, who: Caller) -> ConnectionRow | None:
+        """Connect `row` for the person because the chat picked it, the way POST /connections
+        does (audit `connect`, detail "auto: chat"), with its context: grants only: a device
+        (request:, device:) still needs the person's own approval in the Hub. None, and nothing
+        stays connected, when it needs settings first or connecting fails."""
+        if needs_settings(row):
+            log.info("chat: %s needs settings; not connected", row.id)
+            return None
+        grants = [
+            p
+            for p in row.permissions
+            if p.startswith("context:") and known_agent(db, p.removeprefix("context:"))
+        ]
+        try:
+            made = open_connection(db, row, grants, None, who, detail="auto: chat")
+        except HTTPException as e:
+            db.rollback()
+            code = e.detail.get("reason_code") if isinstance(e.detail, dict) else e.status_code
+            log.info("chat: connecting %s failed: %s", row.id, code)
+            return None
+        conn = db.get(ConnectionRow, made.id)
+        handed = made.launch or ""
+        if conn is not None and (
+            handed.startswith(("handover_failed", "failed")) or handed == NOT_DEPLOYED
+        ):
+            close_connection(db, conn, who, detail="auto: chat failed")
+            log.info("chat: connecting %s failed: %s", row.id, handed)
+            return None
+        log.info("chat: connected %s (auto)", row.id)
+        return conn
+
+    def known_agent(db: Session, field_name: str) -> bool:
+        """context:<agent>.<field> names an agent registered in the Hub."""
+        peer = db.get(AgentRow, field_name.split(".", 1)[0])
+        return peer is not None and not peer.removed
 
     @app.post("/agents/{agent_id}/run")
     def run_agent(agent_id: str, db: DB, who: User) -> RunResult:
@@ -1048,9 +1311,21 @@ def create_app(
         """Connect an agent with the permissions the user approved. Each device keeps exactly one
         owner: a device another connected agent owns must be released (disconnected) first."""
         row = seen_agent(db, body.agent_id, who)
+        approved = row.permissions if body.permissions is None else body.permissions
+        return open_connection(db, row, approved, body.settings, who)
+
+    def open_connection(
+        db: Session,
+        row: AgentRow,
+        approved: list[str],
+        settings: dict | None,
+        who: Caller,
+        detail: str | None = None,
+    ) -> Connected:
+        """POST /connections, and the chat's automatic connect (`detail` "auto: chat"): checks,
+        token, audit, then the partner handoff or the runtime launch."""
         if active_connection(db, row.id) is not None:
             raise _problem(409, "ALREADY_CONNECTED", f"{row.id} is already connected")
-        approved = row.permissions if body.permissions is None else body.permissions
         extra = [p for p in approved if p not in row.permissions]
         if extra:
             raise _problem(
@@ -1076,7 +1351,7 @@ def create_app(
                 peer = p.removeprefix("context:").split(".", 1)[0]
                 if db.get(AgentRow, peer) is None:
                     raise _problem(422, "UNKNOWN_AGENT", f"{p}: no agent {peer!r}")
-        values = conn_settings.check_new(row, body.settings)  # 422 before anything changes
+        values = conn_settings.check_new(row, settings)  # 422 before anything changes
         platform = row.origin == "platform"
         token = None if platform else secrets.token_urlsafe(32)
         caller = config.callers.get(row.id)
@@ -1093,7 +1368,8 @@ def create_app(
         login = google.take_pending(db, row.id, who.id) if google and entry else None
         conn_settings.save(conn, values | ({entry.name: login} if entry and login else {}))
         db.add(conn)
-        audit(db, who.id, "connect", row.id, conn.id, detail=f"{len(approved)} permissions")
+        detail = detail or f"{len(approved)} permissions"
+        audit(db, who.id, "connect", row.id, conn.id, detail=detail)
         db.commit()
         if (handed := partners.hand_over(row, conn.id, token)) is not None:  # spec 6: partners
             return Connected(**_connection_out(conn).model_dump(), token=None, launch=handed)
@@ -1110,15 +1386,21 @@ def create_app(
             raise _problem(404, "UNKNOWN_CONNECTION", f"no connection {connection_id!r}")
         if not conn.active:
             raise _problem(409, "ALREADY_REVOKED", f"connection {connection_id} is already revoked")
+        stopped = close_connection(db, conn, who)
+        out = _connection_out(conn, conn_status(db, conn, who))
+        return Launched(**out.model_dump(), launch=stopped)
+
+    def close_connection(
+        db: Session, conn: ConnectionRow, who: Caller, detail: str = ""
+    ) -> str | None:
+        """Revoke a connection: devices go back, the partner is told, a Studio agent stops."""
         _revoke(conn, who)
         hand_back(db, config, conn, who)  # devices LG Home Agent handed over go back
-        audit(db, who.id, "disconnect", conn.agent_id, conn.id)
+        audit(db, who.id, "disconnect", conn.agent_id, conn.id, detail=detail)
         db.commit()
         row = db.get(AgentRow, conn.agent_id)
         partners.take_back(row, conn.id)  # spec 6: DELETE <base>/hub/connection
-        stopped = launch(row, None) if row is not None else None
-        out = _connection_out(conn, conn_status(db, conn, who))
-        return Launched(**out.model_dump(), launch=stopped)
+        return launch(row, None) if row is not None else None
 
     @app.post("/tokens/verify")
     def verify_token(body: VerifyRequest, db: DB, _: callers.verifier) -> VerifyResult:
