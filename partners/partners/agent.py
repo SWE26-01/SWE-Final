@@ -1,0 +1,693 @@
+"""The partner agents: what workout, diet and health do in the evening scenario.
+
+`Partner` holds what all three share: the Hub link, context sharing (spec §3-4), device requests
+to the LG Home Agent (`root`), chat messages and proposals for the person (spec §5), the scenario
+clock and reset. `Workout`, `Diet` and `Health` add their own rules for the scenes of
+docs/evening-scenario.md §4.
+
+Request ids follow `<run>-<HHMM>[/<step>]`: a scene's id is `<run>-<HHMM>` and each step under it
+(`share`, `ask`, `announce`, `accept` ...) uses `<run>-<HHMM>/<step>`; every device.control of one
+step carries the same id. A peer learns the run and the simulated time from these ids, so only the
+leading agent of a scene needs the scenario runner's call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+from a2a.helpers.proto_helpers import new_text_part
+from a2a.types.a2a_pb2 import Message, Role, Task, TaskState, TaskStatus
+
+from . import rules
+from .client import A2AClient, event_fields
+from .codec import data_part
+from .config import Action, Settings
+from .context import ContextStore, Publisher, iso, result
+from .feed import DAY, DietFeed, HealthFeed, WorkoutFeed, clock_of, day_of, load_feed, sim_time
+from .hub import EventLog, HubError, HubLink
+from .llm import Composer
+from .tasks import HUB_CALLER, PrunedTaskStore, as_caller
+
+log = logging.getLogger(__name__)
+
+RUN = re.compile(r"^[a-z0-9]{1,32}$")
+REQUEST_ID = re.compile(r"^(?P<run>[a-z0-9]{1,32})-(?:(?P<hhmm>\d{4})|reset)(?:/.*)?$")
+USER = "user"  # `to`/`from` of Collector events for what an agent exchanges with the person
+
+
+class Busy(Exception):
+    """A scene or reset is already running in this agent."""
+
+
+def summary_code(results: list[dict[str, Any]]) -> str:
+    """OK if every request was accepted, PARTIAL if some were, else the first refusal."""
+    if all(r.get("accepted") for r in results):
+        return "OK"
+    if any(r.get("accepted") for r in results):
+        return "PARTIAL"
+    return str(results[0].get("reason_code") or "EXECUTION_FAILED")
+
+
+def flow_of(request_id: str) -> str:
+    return request_id.split("/", 1)[0]
+
+
+@dataclass
+class Proposal:
+    name: str  # key in the agent's `proposals` config
+    proposal_id: str
+    task_id: str
+    context_id: str
+    run: str | None
+    request_id: str
+    expires_at: datetime
+    status: str = "pending"  # pending | accepted | declined | expired
+
+
+class Partner:
+    """One agent process. Subclasses implement `fields_at`, `lead` and optionally `on_update`."""
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.settings = settings
+        self.conf = settings.agent
+        self.id = settings.agent_id
+        self.scenes = settings.config.scenes
+        # One client for A2A (it carries A2A-Version), one for the Hub, Collector and LLM
+        # (`transport` replaces the latter's, e.g. to stub the LLM in tests).
+        self.a2a_http = httpx.AsyncClient(timeout=settings.a2a_timeout)
+        self.http = httpx.AsyncClient(timeout=10.0, transport=transport)
+        self.hub = HubLink(settings.hub_url, self.id, self.http)
+        self.events = EventLog(settings.collector_url, self.id, self.http, self.hub)
+        self.a2a = A2AClient(self.id, self.a2a_http, self.events, settings.a2a_timeout)
+        self.llm = Composer(
+            enabled=settings.llm,
+            api_key=settings.openrouter_key,
+            model=settings.llm_model,
+            base_url=settings.llm_base_url,
+            http=self.http,
+            timeout=settings.llm_timeout,
+        )
+        self.publisher = Publisher(
+            self.id,
+            settings.config.subject,
+            tuple(self.conf.fields),
+            settings.config.context_ttl_sec,
+        )
+        self.store = ContextStore(self.conf.reads)
+        self.task_store = PrunedTaskStore()
+        self.proposals: dict[str, Proposal] = {}
+        self.start = min(sim_time(s.at, s.day) for s in self.scenes.values())
+        self.run: str | None = None
+        self.now = self.start
+        self.lock = asyncio.Lock()
+        self._background: set[asyncio.Task[None]] = set()
+        self.reset_state()
+
+    # --- per agent ---------------------------------------------------------------------------
+
+    def fields_at(self, t: int) -> dict[str, Any]:
+        """This agent's conclusions at simulated time `t` (labels and small ints only)."""
+        raise NotImplementedError
+
+    async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
+        """Run a scene this agent leads: (finished as designed, summary reason code)."""
+        raise NotImplementedError
+
+    async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
+        """React to a context.update just accepted from `source`."""
+
+    async def on_accepted(self, proposal: Proposal, request_id: str) -> None:
+        """After the devices of an accepted proposal were requested."""
+
+    def reset_state(self) -> None:
+        self.publisher.state.clear()
+        self.store.clear()
+        for p in self.proposals.values():
+            if p.status == "pending":
+                p.status = "expired"
+
+    # --- lifecycle ---------------------------------------------------------------------------
+
+    @property
+    def ready(self) -> bool:
+        return self.hub.ready
+
+    async def connect(self, agent_id: str, token: str, hub_key: str) -> None:
+        """The Hub's token handoff (POST /hub/connection)."""
+        await self.hub.accept_handoff(agent_id, token, hub_key)
+        log.info("connected to the Hub")
+        if self.settings.subscribe_on_connect:
+            self._spawn(self.subscribe_all())
+
+    def disconnect(self) -> None:
+        self.hub.drop()
+        for p in self.proposals.values():
+            if p.status == "pending":
+                p.status = "expired"
+        log.info("disconnected from the Hub")
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def settle(self) -> None:
+        """Wait for background work (subscriptions after a handoff) and pending events."""
+        while self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
+        await self.events.drain()
+
+    async def close(self) -> None:
+        for task in list(self._background):
+            task.cancel()
+        await self.events.drain(timeout=1.0)
+        self.a2a.forget()
+        await self.a2a_http.aclose()
+        await self.http.aclose()
+
+    # --- clock -------------------------------------------------------------------------------
+
+    def observe(self, request_id: Any) -> None:
+        """Follow the run and the simulated time a peer's request id tells."""
+        found = REQUEST_ID.match(request_id) if isinstance(request_id, str) else None
+        if not found:
+            return
+        new_run = found["run"] != self.run
+        self.run = found["run"]
+        if found["hhmm"] is None:
+            return
+        at = f"{found['hhmm'][:2]}:{found['hhmm'][2:]}"
+        days = sorted({s.day for s in self.scenes.values() if s.at == at})
+        t = sim_time(at, days[0] if days else day_of(self.now))
+        if not days and t < self.now - 12 * 60:
+            t += DAY
+        self.now = t if new_run else max(self.now, t)
+
+    # --- inbound A2A (the executor calls these) ----------------------------------------------
+
+    async def handle(self, caller: str, data: dict[str, Any] | None) -> dict[str, Any]:
+        """A new message from an authenticated caller; returns the result DataPart."""
+        kind = data.get("type") if isinstance(data, dict) else None
+        if not isinstance(kind, str):
+            answer = result(False, "BAD_REQUEST", "expected one DataPart with a `type`")
+        else:
+            answer = await self._handle(caller, kind, data)
+        self.events.emit(
+            dir="in",
+            **{"from": USER if caller == HUB_CALLER else caller},
+            type=kind if isinstance(kind, str) else None,
+            request_id=data.get("request_id") if isinstance(data, dict) else None,
+            fields=event_fields(data) if isinstance(data, dict) else None,
+            accepted=answer.get("accepted"),
+            reason_code=answer.get("reason_code"),
+        )
+        return answer
+
+    async def _handle(self, caller: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        if caller == HUB_CALLER and kind != "user.decision":
+            return result(False, "UNAUTHORIZED", "the Hub key only carries user.decision")
+        if data.get("requester") not in (None, caller):
+            return result(False, "UNAUTHORIZED", "requester does not match credentials")
+        self.observe(data.get("request_id"))
+        fields = data.get("fields", [])
+        if kind in ("context.subscribe", "context.query") and not (
+            isinstance(fields, list) and all(isinstance(f, str) for f in fields)
+        ):
+            return result(False, "BAD_REQUEST", "fields must be a list of names")
+        if kind == "context.subscribe":
+            self.publisher.acl = await self.hub.acl()
+            return self.publisher.subscribe(caller, fields)
+        if kind == "context.unsubscribe":
+            return self.publisher.unsubscribe(caller)
+        if kind == "context.query":
+            self.publisher.acl = await self.hub.acl()
+            return self.publisher.query(caller, fields, self.fields_at(self.now))
+        if kind == "context.update":
+            if data.get("source") != caller:
+                return result(False, "UNAUTHORIZED", "source does not match credentials")
+            answer = self.store.accept(data)
+            if answer["accepted"]:
+                try:
+                    await self.on_update(caller, data["data"], str(data.get("request_id") or ""))
+                except Exception as e:  # a failed reaction must not refuse the update
+                    log.warning("reaction to %s failed: %s", caller, e.__class__.__name__)
+            return answer
+        if kind == "device.control":
+            return result(False, "NOT_OWNER", f"{self.id} owns no devices; ask root")
+        if kind == "user.decision":
+            if caller != HUB_CALLER:
+                return result(False, "UNAUTHORIZED", "only the Hub sends user.decision")
+            return result(False, "BAD_REQUEST", "user.decision must continue a proposal Task")
+        return result(False, "BAD_REQUEST", f"unknown type {kind}")
+
+    async def decide(
+        self, caller: str, task: Task, data: dict[str, Any] | None
+    ) -> tuple[dict[str, Any], TaskState | None]:
+        """A message continuing a stored Task: only the Hub's user.decision on a proposal.
+        Returns the result and the Task's final state (None: keep waiting for input)."""
+        proposal = next((p for p in self.proposals.values() if p.task_id == task.id), None)
+        if caller != HUB_CALLER or proposal is None:
+            return result(False, "UNAUTHORIZED", "not a proposal of this caller"), None
+        decision = data.get("decision") if isinstance(data, dict) else None
+        if (
+            not isinstance(data, dict)
+            or data.get("type") != "user.decision"
+            or data.get("proposal_id") != proposal.proposal_id
+            or decision not in ("accept", "decline")
+        ):
+            return result(False, "BAD_REQUEST", "expected user.decision for this proposal"), None
+        labels: dict[str, Any] = {}
+        extra: dict[str, Any] = {}
+        if proposal.status != "pending" or datetime.now(UTC) >= proposal.expires_at:
+            proposal.status = step = "expired"
+            code, key, state = "EXPIRED", "decision.expired", TaskState.TASK_STATE_CANCELED
+        elif decision == "decline":
+            proposal.status, step = "declined", "decline"
+            code, key, state = "DECLINED", "decision.declined", TaskState.TASK_STATE_COMPLETED
+        else:
+            proposal.status, step = "accepted", "accept"
+            request_id = f"{proposal.request_id}/{step}"
+            actions = self.conf.steps[self.conf.proposals[proposal.name].step]
+            results = await self.control(actions, request_id)
+            code, key, state = (
+                summary_code(results),
+                f"{proposal.name}.result",
+                TaskState.TASK_STATE_COMPLETED,
+            )
+            labels, extra = {"reason_code": code}, {"results": results}
+            await self.on_accepted(proposal, request_id)
+        message = await self.llm.compose(key, labels, self.conf.display)
+        # As the plugin aggregates several requests: accepted only if every device request was.
+        answer = result(code == "OK", code, message, **extra)
+        self.events.emit(
+            dir="in",
+            **{"from": USER},
+            type="user.decision",
+            request_id=f"{proposal.request_id}/{step}",
+            accepted=answer["accepted"],
+            reason_code=code,
+        )
+        return answer, state
+
+    # --- outbound ----------------------------------------------------------------------------
+
+    async def peer_url(self, peer: str) -> str | None:
+        if peer == "root":
+            return self.settings.root_url
+        return self.settings.peers.get(peer) or (await self.hub.peers()).get(peer)
+
+    async def send(self, peer: str, data: dict[str, Any]) -> dict[str, Any]:
+        return await self.a2a.send(peer, await self.peer_url(peer), self.hub.token, data)
+
+    async def ask(self, peer: str, fields: list[str], request_id: str) -> dict[str, Any]:
+        """context.query: the peer's current conclusions for `fields` that I may read."""
+        answer = await self.send(
+            peer,
+            {
+                "type": "context.query",
+                "requester": self.id,
+                "subject": self.settings.config.subject,
+                "fields": fields,
+                "request_id": request_id,
+            },
+        )
+        values = answer.get("values") if isinstance(answer.get("values"), dict) else {}
+        self.store.put(peer, values, answer.get("expires_at"))
+        return values
+
+    async def share(self, values: dict[str, Any], request_id: str) -> None:
+        """context.update to each subscriber: the changed fields it was granted."""
+        self.publisher.acl = await self.hub.acl()
+        changes = self.publisher.changes(values)
+        if not changes:
+            return
+        for peer, update in self.publisher.publish(changes).items():
+            await self.send(peer, {**update, "requester": self.id, "request_id": request_id})
+
+    async def subscribe_all(self, request_id: str | None = None) -> None:
+        """context.subscribe to every agent whose fields this agent reads."""
+        wanted: dict[str, list[str]] = {}
+        for read in self.conf.reads:
+            owner, _, field_name = read.partition(".")
+            wanted.setdefault(owner, []).append(field_name)
+        for owner, fields in sorted(wanted.items()):
+            data = {
+                "type": "context.subscribe",
+                "requester": self.id,
+                "subject": self.settings.config.subject,
+                "fields": fields,
+            }
+            if request_id:
+                data["request_id"] = request_id
+            await self.send(owner, data)
+
+    async def control(self, actions: str | tuple[Action, ...], request_id: str) -> list[dict]:
+        """One device.control per device to root, all with the same request id."""
+        if isinstance(actions, str):
+            actions = self.conf.steps[actions]
+        results = []
+        for a in actions:
+            action: dict[str, Any] = {
+                "device": self.settings.config.entity(a.device),
+                "command": a.command,
+            }
+            if a.value is not None:
+                action["value"] = a.value
+            answer = await self.send(
+                "root",
+                {
+                    "type": "device.control",
+                    "request_id": request_id,
+                    "requester": self.id,
+                    "target": "root",
+                    "action": action,
+                },
+            )
+            results.append(
+                {
+                    "device": action["device"],
+                    "accepted": bool(answer.get("accepted")),
+                    "reason_code": answer.get("reason_code"),
+                }
+            )
+        return results
+
+    async def notify(self, key: str, labels: dict[str, Any], request_id: str) -> bool:
+        """A chat message for the person (Hub inbox), worded from conclusion labels."""
+        text = await self.llm.compose(key, labels, self.conf.display)
+        item = {
+            "text": text,
+            "run": self.run,
+            "clock": clock_of(self.now),
+            "request_id": request_id,
+        }
+        try:
+            await self.hub.post_inbox(item)
+        except HubError as e:
+            log.warning("inbox: %s", e)
+            return False
+        self.events.emit(dir="out", to=USER, type="user.message", request_id=request_id)
+        return True
+
+    async def propose(self, name: str, key: str, labels: dict[str, Any], request_id: str) -> bool:
+        """Spec §5: a Task waiting in INPUT_REQUIRED, then the proposal in the Hub inbox."""
+        text_conf = self.conf.proposals[name]
+        text = await self.llm.compose(key, labels, self.conf.display)
+        expires = datetime.now(UTC) + timedelta(seconds=self.settings.config.proposal_ttl_sec)
+        proposal = Proposal(
+            name=name,
+            proposal_id=uuid.uuid4().hex,
+            task_id=str(uuid.uuid4()),
+            context_id=str(uuid.uuid4()),
+            run=self.run,
+            request_id=request_id,
+            expires_at=expires,
+        )
+        offer = {
+            "type": "user.proposal",
+            "proposal_id": proposal.proposal_id,
+            "title": text_conf.title,
+            "steps": list(text_conf.steps),
+            "request_id": request_id,
+            "run": self.run,
+            "clock": clock_of(self.now),
+            "expires_at": iso(expires),
+        }
+        status = TaskStatus(
+            state=TaskState.TASK_STATE_INPUT_REQUIRED,
+            message=Message(
+                message_id=str(uuid.uuid4()),
+                role=Role.ROLE_AGENT,
+                task_id=proposal.task_id,
+                context_id=proposal.context_id,
+                parts=[new_text_part(text), data_part(offer)],
+            ),
+        )
+        status.timestamp.FromDatetime(datetime.now(UTC))
+        task = Task(id=proposal.task_id, context_id=proposal.context_id, status=status)
+        await self.task_store.save(task, as_caller(HUB_CALLER))
+        self.proposals[proposal.proposal_id] = proposal
+        item = {
+            "text": text,
+            "run": self.run,
+            "clock": clock_of(self.now),
+            "request_id": request_id,
+            "proposal": {
+                "proposal_id": proposal.proposal_id,
+                "title": text_conf.title,
+                "steps": list(text_conf.steps),
+                "task_id": proposal.task_id,
+                "context_id": proposal.context_id,
+                "expires_at": iso(expires),
+            },
+        }
+        try:
+            await self.hub.post_inbox(item)
+        except HubError as e:
+            log.warning("inbox: %s", e)
+            proposal.status = "expired"
+            return False
+        self.events.emit(
+            dir="out", to=USER, type="user.proposal", request_id=f"{request_id}/propose"
+        )
+        return True
+
+    # --- the scenario runner (/sim/*) --------------------------------------------------------
+
+    async def reset(self, run: str) -> dict[str, Any]:
+        if self.lock.locked():
+            raise Busy
+        async with self.lock:
+            self.run, self.now = run, self.start
+            self.reset_state()
+            request_id = f"{run}-reset/{self.id}"
+            results = await self.control(self.conf.reset, request_id)
+            await self.subscribe_all(request_id)
+            code = summary_code(results)
+            self.events.emit(
+                dir="rule",
+                request_id=request_id,
+                rule="reset",
+                accepted=code == "OK",
+                reason_code=code,
+            )
+            await self.events.drain()
+        return {"ok": code == "OK", "request_id": f"{run}-reset", "reason_code": code}
+
+    async def scene(self, run: str, scene: str, clock: str | None) -> dict[str, Any]:
+        conf = self.scenes[scene]
+        t = sim_time(clock or conf.at, conf.day)
+        self.run, self.now = run, t
+        request_id = f"{run}-{clock_of(t).replace(':', '')}"
+        if self.id not in conf.agents:
+            return {"ok": True, "request_id": None, "led": False}
+        if self.lock.locked():
+            raise Busy
+        async with self.lock:
+            try:
+                ok, code = await self.lead(scene, request_id)
+            except Exception as e:  # report, do not crash the runner's call
+                log.warning("scene %s failed: %s", scene, e.__class__.__name__)
+                ok, code = False, "EXECUTION_FAILED"
+            self.events.emit(
+                dir="rule",
+                request_id=request_id,
+                rule=f"scene={scene}",
+                accepted=ok,
+                reason_code=code,
+            )
+            await self.events.drain()
+        return {"ok": ok, "request_id": request_id, "reason_code": code, "led": True}
+
+
+# --- the three agents --------------------------------------------------------------------------
+
+
+class Diet(Partner):
+    """Meal log -> meal_balance, minutes_since_meal. Asks root for living_announcement."""
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.feed: DietFeed = load_feed("diet", settings.feed_path)  # type: ignore[assignment]
+        super().__init__(settings, transport)
+
+    def fields_at(self, t: int) -> dict[str, Any]:
+        return rules.diet_fields(self.feed, t)
+
+    async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
+        if scene == "meal":
+            return await self._meal(request_id)
+        if scene == "morning":
+            return await self._morning(request_id)
+        return True, "OK"
+
+    async def _meal(self, rid: str) -> tuple[bool, str]:
+        values = self.fields_at(self.now)
+        await self.share(values, f"{rid}/share")  # health answers with glucose_trend
+        trend = self.store.get("health.glucose_trend")
+        if trend is None:  # no update came back: ask the agent that knows
+            trend = (await self.ask("health", ["glucose_trend"], f"{rid}/ask")).get("glucose_trend")
+        code, announcement = "OK", "none"
+        if values["meal_balance"] == "carb_heavy":
+            code = summary_code(await self.control("meal_warning", f"{rid}/announce"))
+            announcement = "played" if code == "OK" else "refused"
+        labels = {
+            "meal_balance": values["meal_balance"],
+            "glucose_trend": trend,
+            "announcement": announcement,
+        }
+        return await self.notify("meal.notice", labels, rid), code
+
+    async def _morning(self, rid: str) -> tuple[bool, str]:
+        breakfast = rules.meal_balance(self.feed.breakfast_plan)
+        code = summary_code(await self.control("morning_tip", f"{rid}/announce"))
+        # Refused (the bedroom is still in sleep mode): the chat message says it instead.
+        labels = {"breakfast": breakfast, "announcement": "played" if code == "OK" else "refused"}
+        return await self.notify("morning.diet", labels, rid), code
+
+
+class Health(Partner):
+    """Heart rate, sleep, stress, glucose -> glucose_trend, heart_rate_zone, body_state, stress."""
+
+    BREATHING_MIN = 10
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.feed: HealthFeed = load_feed("health", settings.feed_path)  # type: ignore[assignment]
+        super().__init__(settings, transport)
+
+    def session(self) -> str | None:
+        return self.store.get("workout.session_state")
+
+    def fields_at(self, t: int) -> dict[str, Any]:
+        return rules.health_fields(self.feed, t, self.session())
+
+    async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
+        if source == "diet" and "meal_balance" in data and request_id:
+            # A meal changes what the body data means: share the new conclusions now.
+            await self.share(self.fields_at(self.now), f"{flow_of(request_id)}/share")
+
+    async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
+        if scene == "pace":
+            values = self.fields_at(self.now)
+            await self.share(values, f"{request_id}/share")  # workout adjusts the pace
+            labels = {"heart_rate_zone": values["heart_rate_zone"]}
+            return await self.notify("pace.notice", labels, request_id), "OK"
+        if scene == "relax":
+            asked = await self.ask("workout", ["session_state"], f"{request_id}/ask")
+            session = asked.get("session_state") or self.session()
+            values = rules.health_fields(self.feed, self.now, session)
+            await self.share(values, f"{request_id}/share")
+            if not rules.needs_breathing_break(values["stress"], session):
+                return True, "OK"
+            labels = {
+                "stress": values["stress"],
+                "session_state": session,
+                "guide_min": self.BREATHING_MIN,
+            }
+            return await self.propose("relax", "relax.proposal", labels, request_id), "OK"
+        if scene == "bedtime":
+            code = summary_code(await self.control("bedtime", f"{request_id}/bedtime"))
+            temperature = next(
+                a.value for a in self.conf.steps["bedtime"] if a.device == "bedroom_ac_temperature"
+            )
+            labels = {"reason_code": code, "ac_temperature": temperature}
+            return await self.notify("bedtime.notice", labels, request_id), code
+        return True, "OK"
+
+
+class Workout(Partner):
+    """InBody, history, today's plan -> plan_today, session_state. Sets up the living room."""
+
+    WALK_MIN = 20
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.feed: WorkoutFeed = load_feed("workout", settings.feed_path)  # type: ignore[assignment]
+        super().__init__(settings, transport)
+
+    def reset_state(self) -> None:
+        super().reset_state()
+        self.plan = str(self.conf.initial.get("plan_today", "strength_40"))
+        self.session = str(self.conf.initial.get("session_state", "idle"))
+        self.session_since: int | None = None
+
+    def session_now(self) -> str:
+        return rules.session_state_at(self.session, self.session_since, self.now)
+
+    def fields_at(self, t: int) -> dict[str, Any]:
+        return {
+            "plan_today": self.plan,
+            "session_state": rules.session_state_at(self.session, self.session_since, t),
+        }
+
+    async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
+        if (
+            source == "health"
+            and data.get("heart_rate_zone") == "above_target"
+            and self.session_now() == "walking"
+            and request_id
+        ):
+            await self.control("pace", f"{flow_of(request_id)}/pace")  # slower video, calmer music
+
+    async def on_accepted(self, proposal: Proposal, request_id: str) -> None:
+        if proposal.name == "walk":
+            self.session, self.session_since = "walking", self.now
+            await self.share(self.fields_at(self.now), f"{flow_of(request_id)}/share")
+
+    async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
+        if scene == "plan":
+            return await self._plan(request_id)
+        if scene == "stretch":
+            if self.session_now() != "walking":  # the walk was declined: nothing to switch
+                return True, "OK"
+            code = summary_code(await self.control("stretch", f"{request_id}/stretch"))
+            self.session, self.session_since = "stretching", self.now
+            await self.share(self.fields_at(self.now), f"{request_id}/share")
+            return True, code
+        if scene == "morning":
+            asked = await self.ask("health", ["body_state"], f"{request_id}/ask")
+            slot = self.feed.next_slot
+            labels = {
+                "body_state": asked.get("body_state"),
+                "plan": slot.kind,
+                "minutes": slot.minutes,
+                "at": clock_of(slot.t),
+            }
+            return await self.notify("morning.workout", labels, request_id), "OK"
+        return True, "OK"
+
+    async def _plan(self, rid: str) -> tuple[bool, str]:
+        body = (await self.ask("health", ["body_state", "heart_rate_zone"], f"{rid}/ask")).get(
+            "body_state"
+        )
+        minutes = (await self.ask("diet", ["minutes_since_meal"], f"{rid}/ask")).get(
+            "minutes_since_meal"
+        )
+        self.plan = rules.plan_for(body)
+        await self.share(self.fields_at(self.now), f"{rid}/share")
+        if self.plan == "strength_40":
+            labels = {"plan_today": self.plan, "minutes": self.feed.today.minutes}
+            return await self.notify("plan.keep", labels, rid), "OK"
+        slot = self.feed.next_slot
+        labels = {
+            "body_state": body,
+            "minutes_since_meal": minutes,
+            "plan_today": self.plan,
+            "walk_min": self.WALK_MIN,
+            "stretch_min": rules.STRETCH_MIN,
+            "strength_at": clock_of(slot.t),
+            "strength_min": slot.minutes,
+        }
+        return await self.propose("walk", "plan.proposal", labels, rid), "OK"
+
+
+AGENTS: dict[str, type[Partner]] = {"workout": Workout, "diet": Diet, "health": Health}
+
+
+def make_partner(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> Partner:
+    return AGENTS[settings.agent_id](settings, transport)

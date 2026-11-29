@@ -133,6 +133,50 @@ services:
     ports: ["127.0.0.1:3001:3001"]
     restart: unless-stopped
 
+  # Cloud partner agents of the evening scenario (partners/, Python a2a-sdk): one image, one agent
+  # per service. Connecting one in the Hub hands it its token (HUB_PARTNER_HOSTS must list
+  # workout,diet,health); until then /health says ready:false.
+  workout:
+    build: ./partners
+    image: swe-final-partners
+    command: ["python", "-m", "partners", "workout"]
+    env_file: .env  # SCENARIO_TOKEN, OPENROUTER_API_KEY, PARTNER_LLM
+    environment: &partner-env
+      PUBLIC_URL: http://workout:9101
+      HUB_URL: http://hub:8400
+      COLLECTOR_URL: http://collector:8200
+      ROOT_URL: http://agents:19040/plugins/a2a  # the LG Home Agent
+      WORKOUT_URL: http://workout:9101
+      DIET_URL: http://diet:9102
+      HEALTH_URL: http://health:9103
+    depends_on: [hub, collector]
+    ports: ["127.0.0.1:9101:9101"]
+    restart: unless-stopped
+
+  diet:
+    image: swe-final-partners  # built by workout
+    pull_policy: never
+    command: ["python", "-m", "partners", "diet"]
+    env_file: .env
+    environment:
+      <<: *partner-env
+      PUBLIC_URL: http://diet:9102
+    depends_on: [workout, hub, collector]
+    ports: ["127.0.0.1:9102:9102"]
+    restart: unless-stopped
+
+  health:
+    image: swe-final-partners
+    pull_policy: never
+    command: ["python", "-m", "partners", "health"]
+    env_file: .env
+    environment:
+      <<: *partner-env
+      PUBLIC_URL: http://health:9103
+    depends_on: [workout, hub, collector]
+    ports: ["127.0.0.1:9103:9103"]
+    restart: unless-stopped
+
 volumes:
   agents-state:
   collector-data:

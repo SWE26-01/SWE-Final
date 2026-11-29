@@ -1,0 +1,46 @@
+"""Home A2A payloads in A2A v1.0 Parts: one DataPart whose `data.type` names the message.
+
+A DataPart travels as a protobuf Struct, which has only doubles: 42 arrives as 42.0. `plain()`
+turns whole-number floats back into ints so that request ids, sequences and small-integer fields
+compare and print as the sender wrote them.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from typing import Any
+
+from a2a.helpers.proto_helpers import get_data_parts, get_text_parts, new_data_part
+from a2a.types.a2a_pb2 import Part
+
+MEDIA_TYPE = "application/json"
+_EXACT = 2**53
+
+
+def plain(value: Any) -> Any:
+    """Copy of a decoded DataPart value with whole-number floats as ints (42.0 -> 42)."""
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value) if abs(value) <= _EXACT else value
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    return value
+
+
+def data_part(data: dict[str, Any]) -> Part:
+    return new_data_part(data, media_type=MEDIA_TYPE)
+
+
+def first_data(parts: Sequence[Part]) -> dict[str, Any] | None:
+    """The first DataPart that is a JSON object, ints restored; None if there is none."""
+    for data in get_data_parts(parts):
+        if isinstance(data, dict):
+            return plain(data)
+    return None
+
+
+def first_text(parts: Sequence[Part]) -> str | None:
+    texts = get_text_parts(parts)
+    return texts[0] if texts else None
