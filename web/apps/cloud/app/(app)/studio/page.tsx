@@ -78,8 +78,8 @@ function PublicLinks({ draft }: { draft: Draft }) {
   const { data: agent } = useApi<Agent>(draft.agent_id ? `hub/agents/${draft.agent_id}` : null)
   const base = (agent?.url ?? "").replace(/\/\.well-known\/agent-card\.json$/, "").replace(/\/+$/, "")
   const links = [
-    ["A2A 주소", draft.a2a_url ?? (base ? `${base}/a2a/v1` : null)],
-    ["Agent Card", draft.card_url ?? (base ? `${base}/.well-known/agent-card.json` : null)],
+    ["A2A 주소", draft.a2a_url ?? agent?.a2a_url ?? (base ? `${base}/a2a/v1` : null)],
+    ["Agent Card", draft.card_url ?? agent?.card_url ?? (base ? `${base}/.well-known/agent-card.json` : null)],
   ].filter((x): x is [string, string] => Boolean(x[1]))
   if (links.length === 0) return null
   return (

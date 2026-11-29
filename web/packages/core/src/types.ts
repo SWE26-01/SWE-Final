@@ -23,6 +23,9 @@ export type Agent = {
   stars: number
   starred: boolean
   installs: number
+  /** where it answers, when the Hub stores them apart from `url` (docs/evening-scenario.md §6) */
+  card_url?: string | null
+  a2a_url?: string | null
   /** values the agent needs per install, asked when connecting */
   settings_schema?: SettingField[] | null
   /** before a connection exists: what the person already gave (a Google account connected first) */
