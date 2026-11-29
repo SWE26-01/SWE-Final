@@ -31,6 +31,7 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
 | `request:<entity id>` | `root`에게 제어를 부탁할 기기 | `request:input_select.living_music` |
 | `context:<agent>.<field>` | 읽고 싶은 다른 에이전트의 필드 | `context:health.body_state` |
 | `setting:<name>:<type>[:<provider>]` | 설치할 때 사람이 채울 설정(안내용, Studio 에이전트) | `setting:google:oauth:google` |
+| `records:read` \| `records:write` | 사람이 자기 원본 기록을 읽고 쓰는 스킬(3절 `records.*`). 같은 스킬의 태그에 기록 종류를 적는다 | `records:read`, `glucose` |
 
 ```json
 "skills": [{
@@ -71,6 +72,8 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
 | `context.update` | 필드를 가진 에이전트 → 구독자 | `source, subject, sequence, expires_at, data{}, request_id?` | `accepted, reason_code` |
 | `device.control` | 에이전트 → `root` | `request_id, requester, target, action{device?, command, value?}, reason_code?, on_behalf_of?` | `request_id, accepted, reason_code, message, results[]?, delegated_to?` |
 | `user.decision` | Hub → 제안한 에이전트 | `proposal_id, decision` (`accept` \| `decline`) | `accepted, reason_code, message, results[]?` |
+| `records.read` | Hub(사람 대신) → 기록을 가진 에이전트 | `kind, since?, limit?` | `records[]` (최근 것부터) |
+| `records.write` | Hub(사람 대신) → 기록을 가진 에이전트 | `kind, record` | `accepted, record` |
 
 - `command`는 `TURN_ON`, `TURN_OFF`(input_boolean), `SET`(input_select는 옵션 이름, input_number는 유한한 숫자),
   `ENERGY_SAVING`(기기 없음, 받는 에이전트의 절전 목록) 중 하나다. 형식이 맞지 않으면 `BAD_REQUEST`다.
@@ -79,6 +82,9 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
   `<request_id>/<단계>`를 쓴다. 자동화 규칙이 시작한 일은 새 `request_id`를 받는다. 저녁 시나리오는
   `<run>-<HHMM>[/<단계>]`(예: `evc0ffee-1930/announce`)를 쓴다. 그래서 `/` 앞부분이 같은 기록이 한 요청의 전체 흐름이다.
 - 필드 값은 결론(라벨, 분 단위 경과 시간 같은 작은 정수)만 담는다. 혈당 수치, 식사 내용, 일정 제목, GPS 같은 원본은 보내지 않는다.
+- **원본 기록(`records.*`)은 그 기록의 주인인 사람에게만 간다.** 에이전트는 Hub가 그 사람 대신 `hub_key`(6절)로 보낸
+  `records.read`·`records.write`에만 답하고, 다른 에이전트에게는 `FIELD_NOT_ALLOWED`로 거절한다. 에이전트끼리는 계속 결론
+  필드만 주고받는다. `kind`는 카드의 `records:read`·`records:write` 스킬에 적힌 기록 종류, `since`는 그 시각 이후, `limit`은 최대 개수다.
 
 ## 4. 처리 규칙
 
@@ -125,7 +131,8 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
   Hub 설정 `HUB_PARTNER_HOSTS`에 있는 에이전트에는 Hub가 토큰을 직접 전달한다:
   `POST <base>/hub/connection {"agent_id", "token", "hub_key"}`. 에이전트는 `POST /tokens/verify`에 그 토큰을 보내 자기 id가
   나오면 받아들인다. 이때 사람의 화면에는 토큰이 나타나지 않는다(그 밖의 외부 에이전트는 지금처럼 토큰을 한 번만 보여 준다).
-- `hub_key`는 `HMAC-SHA256(HUB_SECRET, connection_id)`다. Hub가 그 에이전트를 부를 때(`user.decision`) 이 값을 Bearer로 보내고,
+- `hub_key`는 `HMAC-SHA256(HUB_SECRET, connection_id)`다. Hub가 사람 대신 그 에이전트를 부를 때(`user.decision`, `records.*`,
+  사람의 대화 = TextPart 하나의 `SendMessage`, 사람마다 같은 `contextId`) 이 값을 Bearer로 보내고,
   에이전트는 받은 값과 비교한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
 - Hub가 발급한 토큰은 에이전트 호출자로 인정된다: `POST /tokens/verify`, `GET /runtime/peers`, `GET /runtime/acl/<자기 id>`,
   `POST /inbox`, Collector `POST /events`.
@@ -137,7 +144,7 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
 | `OK` | 수락 및 실행 완료 |
 | `PARTIAL` | 복수 동작 중 일부만 실행됨 (`results[]` 참조) |
 | `UNAUTHORIZED` | 토큰 불일치, 신원 위조, 또는 요청자 ACL 위반 |
-| `FIELD_NOT_ALLOWED` | 요청한 필드 일부가 공개 대상이 아님 (`denied` 참조) |
+| `FIELD_NOT_ALLOWED` | 요청한 필드 일부가 공개 대상이 아님 (`denied` 참조), 또는 주인이 아닌 쪽이 원본 기록을 요청함 |
 | `STALE` | sequence 역행 또는 만료 |
 | `NOT_OWNER` | 담당 기기가 아님 |
 | `SAFETY_POLICY` | 정책 위반 |

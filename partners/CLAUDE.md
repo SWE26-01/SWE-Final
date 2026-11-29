@@ -7,9 +7,14 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
   holds exactly one of text/raw/url/data. Every Home A2A payload is one DataPart whose `data.type` is a
   message of the spec. Cards keep standard fields only; what an agent shares or asks for is a
   `skills[].tags` entry (`external`, `field:`, `context:<agent>.<field>`, `request:<entity id>`).
-- Raw records live only in `feeds/evening.yaml`, and only `rules.py` looks at their values. Nothing
-  else may read them, send them (A2A, Hub inbox, Collector, LLM prompt) or log them. Shared fields are
-  conclusion labels or small integers from `config.yaml`. `tests/test_privacy.py` must keep passing.
+- The person's raw records live only in `data/<agent>/` (CSV/JSON; copied to a working folder at
+  startup and on `/sim/reset`, so the repo files never change). `records.py` reads and writes them,
+  `rules.py` turns them into labels, `chat.py` answers the person's Korean chat from them. Only the
+  person sees or adds raw records: `records.read`/`records.write` or a TextPart from the Hub with
+  this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. Nothing may send them to
+  another agent, the Hub inbox, the Collector or an LLM prompt, or log them. Shared fields are
+  conclusion labels or small integers from `config.yaml`. `tests/test_privacy.py` and
+  `tests/test_records.py` must keep passing.
 - Partner-side device ids live only in `config.yaml`; agents ask the LG Home Agent (`root`) with one
   `device.control` per device, all of a step with the same `request_id` (`<run>-<HHMM>[/<step>]`).
 - Decisions are deterministic rules. Text shown to people comes from `messages.py` templates, which

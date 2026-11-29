@@ -103,7 +103,16 @@ def _morning_workout(labels: Labels) -> str:
     )
 
 
+def _help(labels: Labels) -> str:
+    return (
+        f"저는 {labels['agent']}예요. {labels['kinds']} 기록을 보여 드리거나 "
+        "새로 적어 둘 수 있어요. "
+        f"예를 들어 '{labels['read_example']}' 또는 '{labels['write_example']}'라고 말해 보세요."
+    )
+
+
 TEMPLATES: dict[str, Callable[[Labels], str]] = {
+    "chat.help": _help,
     "meal.notice": _meal,
     "plan.proposal": _plan,
     "plan.keep": _keep,
@@ -125,6 +134,10 @@ TEMPLATES: dict[str, Callable[[Labels], str]] = {
 }
 
 PURPOSES: dict[str, str] = {
+    "chat.help": (
+        "사람이 에이전트에게 말을 걸었지만 기록 보기·적기 요청이 아닐 때, "
+        "할 수 있는 일을 알려 주는 답"
+    ),
     "meal.notice": "저녁 식사 직후 식단 에이전트가 보내는 식사 알림",
     "plan.proposal": (
         "운동 에이전트가 오늘 운동 계획을 바꾸자고 제안하는 메시지(수락·거절 버튼은 따로 붙는다)"

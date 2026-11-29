@@ -9,6 +9,10 @@ Request ids follow `<run>-<HHMM>[/<step>]`: a scene's id is `<run>-<HHMM>` and e
 (`share`, `ask`, `announce`, `accept` ...) uses `<run>-<HHMM>/<step>`; every device.control of one
 step carries the same id. A peer learns the run and the simulated time from these ids, so only the
 leading agent of a scene needs the scenario runner's call.
+
+Each agent also keeps its person's own records (records.py, files in data/<agent>/). Only the
+person sees or adds them, through the Hub with this agent's hub_key: as `records.read` /
+`records.write` DataParts or as plain Korean chat (chat.py). Other agents get FIELD_NOT_ALLOWED.
 """
 
 from __future__ import annotations
@@ -25,14 +29,25 @@ import httpx
 from a2a.helpers.proto_helpers import new_text_part
 from a2a.types.a2a_pb2 import Message, Role, Task, TaskState, TaskStatus
 
-from . import rules
+from . import chat, rules
 from .client import A2AClient, event_fields
 from .codec import data_part
 from .config import Action, Settings
 from .context import ContextStore, Publisher, iso, result
-from .feed import DAY, DietFeed, HealthFeed, WorkoutFeed, clock_of, day_of, load_feed, sim_time
+from .feed import (
+    DAY,
+    DietFeed,
+    HealthFeed,
+    WorkoutFeed,
+    clock_of,
+    day_of,
+    load_feed,
+    sim_time,
+    when_of,
+)
 from .hub import EventLog, HubError, HubLink
 from .llm import Composer
+from .records import STAMP, RecordBook, RecordError
 from .tasks import HUB_CALLER, PrunedTaskStore, as_caller
 
 log = logging.getLogger(__name__)
@@ -103,6 +118,8 @@ class Partner:
         self.store = ContextStore(self.conf.reads)
         self.task_store = PrunedTaskStore()
         self.proposals: dict[str, Proposal] = {}
+        self.day1 = settings.config.scenario_date
+        self.book = RecordBook(self.id, settings.data_dir, settings.records_dir)
         self.start = min(sim_time(s.at, s.day) for s in self.scenes.values())
         self.run: str | None = None
         self.now = self.start
@@ -111,6 +128,16 @@ class Partner:
         self.reset_state()
 
     # --- per agent ---------------------------------------------------------------------------
+
+    @property
+    def feed(self) -> Any:
+        """This agent's records as the rules read them (rebuilt each time: writes count at once)."""
+        return load_feed(self.id, self.book, self.day1)
+
+    @property
+    def now_at(self) -> datetime:
+        """The simulated clock as a date and time (what a record written now is stamped with)."""
+        return when_of(self.now, self.day1)
 
     def fields_at(self, t: int) -> dict[str, Any]:
         """This agent's conclusions at simulated time `t` (labels and small ints only)."""
@@ -192,29 +219,44 @@ class Partner:
 
     # --- inbound A2A (the executor calls these) ----------------------------------------------
 
-    async def handle(self, caller: str, data: dict[str, Any] | None) -> dict[str, Any]:
-        """A new message from an authenticated caller; returns the result DataPart."""
+    async def handle(
+        self, caller: str, data: dict[str, Any] | None, text: str | None = None
+    ) -> tuple[dict[str, Any], str | None]:
+        """A new message from an authenticated caller: (result DataPart, reply text or None).
+        A message with text and no DataPart is the person's chat, if the Hub sent it."""
         kind = data.get("type") if isinstance(data, dict) else None
-        if not isinstance(kind, str):
+        reply = None
+        if data is None and text and caller == HUB_CALLER:
+            kind = "user.message"
+            answer, reply = await self.chat(text)
+        elif not isinstance(kind, str):
             answer = result(False, "BAD_REQUEST", "expected one DataPart with a `type`")
         else:
             answer = await self._handle(caller, kind, data)
+        fields = event_fields(data) if isinstance(data, dict) else None
+        if kind in ("records.read", "records.write", "user.message") and answer.get("kind"):
+            fields = [answer["kind"]]  # the record kind's name, never a value
         self.events.emit(
             dir="in",
             **{"from": USER if caller == HUB_CALLER else caller},
             type=kind if isinstance(kind, str) else None,
             request_id=data.get("request_id") if isinstance(data, dict) else None,
-            fields=event_fields(data) if isinstance(data, dict) else None,
+            fields=fields,
             accepted=answer.get("accepted"),
             reason_code=answer.get("reason_code"),
         )
-        return answer
+        return answer, reply
 
     async def _handle(self, caller: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
-        if caller == HUB_CALLER and kind != "user.decision":
-            return result(False, "UNAUTHORIZED", "the Hub key only carries user.decision")
+        on_behalf = ("user.decision", "records.read", "records.write")
+        if caller == HUB_CALLER and kind not in on_behalf:
+            return result(False, "UNAUTHORIZED", "the Hub key carries only the person's messages")
         if data.get("requester") not in (None, caller):
             return result(False, "UNAUTHORIZED", "requester does not match credentials")
+        if kind in ("records.read", "records.write"):
+            if caller != HUB_CALLER:  # raw records go only to their person (spec §3)
+                return result(False, "FIELD_NOT_ALLOWED", "records are only for their person")
+            return self.records(kind, data)
         self.observe(data.get("request_id"))
         fields = data.get("fields", [])
         if kind in ("context.subscribe", "context.query") and not (
@@ -246,6 +288,58 @@ class Partner:
                 return result(False, "UNAUTHORIZED", "only the Hub sends user.decision")
             return result(False, "BAD_REQUEST", "user.decision must continue a proposal Task")
         return result(False, "BAD_REQUEST", f"unknown type {kind}")
+
+    # --- the person's own records (spec §3 records.*) ----------------------------------------
+
+    def records(self, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        """records.read / records.write for the person (the caller is already the Hub)."""
+        try:
+            if kind == "records.read":
+                rows = self.book.read(
+                    data.get("kind"), data.get("since"), data.get("limit", 20), self.now_at
+                )
+                return result(True, "OK", f"{len(rows)} records", kind=data["kind"], records=rows)
+            row = self.book.write(data.get("kind"), data.get("record"), self.now_at)
+            return result(True, "OK", "saved", kind=data["kind"], record=row)
+        except RecordError as e:
+            return result(False, "BAD_REQUEST", str(e))
+
+    async def chat(self, text: str) -> tuple[dict[str, Any], str]:
+        """The person's words (TextPart through the Hub): show or add records, or say what we do."""
+        intent = chat.understand(self.id, text, self.now_at, self.book.foods)
+        label = chat.KINDS[self.id].get(intent.kind or "")
+        if intent.action == "read" and label is not None:
+            since = intent.since.strftime(STAMP) if intent.since else None
+            rows = self.book.read(intent.kind, since, intent.limit, self.now_at)
+            reply = chat.show(intent.kind, rows, intent.since_label, label.label)
+            return result(True, "OK", "records", kind=intent.kind, records=rows), reply
+        if intent.action == "write" and label is not None:
+            if intent.problem:
+                return result(
+                    False, "BAD_REQUEST", "missing value", kind=intent.kind
+                ), intent.problem
+            try:
+                rows = [self.book.write(intent.kind, r, self.now_at) for r in intent.records]
+            except RecordError:
+                reply = "그 값은 기록할 수 없어요. 숫자와 단위를 다시 확인해 주세요."
+                return result(False, "BAD_REQUEST", "bad value", kind=intent.kind), reply
+            answer = result(True, "OK", "saved", kind=intent.kind, records=rows)
+            return answer, chat.saved(intent.kind, rows)
+        if intent.action == "elsewhere" and intent.kind:
+            owner = next(a for a, kinds in chat.KINDS.items() if intent.kind in kinds)
+            name = self.settings.config.agents[owner].display
+            label = chat.KINDS[owner][intent.kind].label
+            reply = f"{label} 기록은 {name}가 가지고 있어요. 그쪽에 물어봐 주세요."
+            return result(False, "FIELD_NOT_ALLOWED", "kept by another agent"), reply
+        records_conf = self.conf.records
+        labels = {
+            "agent": self.conf.display,
+            "kinds": "·".join(self.book.kinds[k].label for k in records_conf.kinds),
+            "read_example": records_conf.read_examples[0],
+            "write_example": records_conf.write_examples[0],
+        }
+        reply = await self.llm.compose("chat.help", labels, self.conf.display)
+        return result(True, "OK", "help"), reply
 
     async def decide(
         self, caller: str, task: Task, data: dict[str, Any] | None
@@ -467,6 +561,7 @@ class Partner:
         async with self.lock:
             self.run, self.now = run, self.start
             self.reset_state()
+            self.book.reset()  # records written during the last run are forgotten
             request_id = f"{run}-reset/{self.id}"
             results = await self.control(self.conf.reset, request_id)
             await self.subscribe_all(request_id)
@@ -513,9 +608,7 @@ class Partner:
 class Diet(Partner):
     """Meal log -> meal_balance, minutes_since_meal. Asks root for living_announcement."""
 
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
-        self.feed: DietFeed = load_feed("diet", settings.feed_path)  # type: ignore[assignment]
-        super().__init__(settings, transport)
+    feed: DietFeed
 
     def fields_at(self, t: int) -> dict[str, Any]:
         return rules.diet_fields(self.feed, t)
@@ -557,9 +650,7 @@ class Health(Partner):
 
     BREATHING_MIN = 10
 
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
-        self.feed: HealthFeed = load_feed("health", settings.feed_path)  # type: ignore[assignment]
-        super().__init__(settings, transport)
+    feed: HealthFeed
 
     def session(self) -> str | None:
         return self.store.get("workout.session_state")
@@ -606,9 +697,7 @@ class Workout(Partner):
 
     WALK_MIN = 20
 
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
-        self.feed: WorkoutFeed = load_feed("workout", settings.feed_path)  # type: ignore[assignment]
-        super().__init__(settings, transport)
+    feed: WorkoutFeed
 
     def reset_state(self) -> None:
         super().reset_state()
@@ -646,6 +735,10 @@ class Workout(Partner):
             if self.session_now() != "walking":  # the walk was declined: nothing to switch
                 return True, "OK"
             code = summary_code(await self.control("stretch", f"{request_id}/stretch"))
+            if self.session_since is not None:  # the walk is over: it goes into the person's log
+                walk = {"time": when_of(self.session_since, self.day1).strftime(STAMP)}
+                walk |= {"kind": "walk", "minutes": self.WALK_MIN, "note": "식후 걷기"}
+                self.book.write("workouts", walk, self.now_at)
             self.session, self.session_since = "stretching", self.now
             await self.share(self.fields_at(self.now), f"{request_id}/share")
             return True, code

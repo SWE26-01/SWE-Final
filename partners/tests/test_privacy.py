@@ -1,9 +1,11 @@
 """No raw record ever leaves an agent: a whole evening, with the LLM path on (stubbed), while every
 HTTP body (requests and answers, between all parties and to the LLM) and every log line is kept
-and searched for the simulated records of feeds/evening.yaml."""
+and searched for the person's records in data/<agent>/. (Only the person, through the Hub with
+the hub_key, may see them: tests/test_records.py.)"""
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import re
@@ -11,29 +13,38 @@ from typing import Any
 
 import httpx
 import pytest
-import yaml
 
-from partners.config import FEED_PATH
+from partners.config import DATA_DIR
 
 from .support import start_stack, task_result
 
 RUN = "evfeed01"
 
 
+def rows(path: str) -> list[dict[str, str]]:
+    with open(DATA_DIR / path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
 def raw_records() -> tuple[list[str], list[str]]:
-    """(words, numbers) that only the feed knows."""
-    feed = yaml.safe_load(FEED_PATH.read_text(encoding="utf-8"))
-    words, numbers = [], set()
-    for meal in [*feed["diet"]["meals"], feed["diet"]["breakfast_plan"]]:
-        for item in meal["items"]:
-            words.append(item["name"].split()[0])
-            numbers |= {item[k] for k in ("carb_g", "protein_g", "fat_g") if item[k] >= 50}
-    for series in ("glucose_mg_dl", "heart_rate_bpm", "stress_index"):
-        numbers |= {r["value"] for r in feed["health"][series]}
-    numbers.add(feed["health"]["sleep"]["last_night_hours"])
-    inbody = feed["workout"]["inbody"]
-    numbers |= {v for k, v in inbody.items() if k != "measured"}
-    return words, sorted(str(n) for n in numbers)
+    """(words, numbers) that only the person's record files know."""
+    plan = json.loads((DATA_DIR / "diet" / "plan.json").read_text(encoding="utf-8"))
+    items = rows("diet/meals.csv") + plan["breakfast"]["items"]
+    words = [str(i["food"]).split()[0] for i in items]
+    words += [r["note"].split()[0] for r in rows("workout/workouts.csv") if r["note"]]
+    numbers = {
+        str(i[k]) for i in items for k in ("carb_g", "protein_g", "fat_g") if float(i[k]) >= 50
+    }
+    for path, column in (
+        ("health/glucose.csv", "mg_dl"),
+        ("health/heart_rate.csv", "bpm"),
+        ("health/stress.csv", "index"),
+        ("health/sleep.csv", "hours"),
+    ):
+        numbers |= {r[column] for r in rows(path)}
+    inbody = json.loads((DATA_DIR / "workout" / "inbody.json").read_text(encoding="utf-8"))
+    numbers |= {str(v) for m in inbody for k, v in m.items() if k != "date"}
+    return words, sorted(numbers)
 
 
 def found(number: str, text: str) -> bool:
@@ -99,7 +110,8 @@ async def test_no_raw_record_leaves_an_agent(
 
     # meal, plan, pace, relax, bedtime and two in the morning; plus the two results (the LLM ran)
     assert len(inbox) == 7 and llm_calls == 9
-    logs = [r.getMessage() for r in caplog.records]
+    # httpcore's own DEBUG traces (headers only) are not ours and never run at INFO.
+    logs = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
     # Everything an agent sends, and everything an agent answers (the fakes' answers are not ours).
     sent = [body for kind, url, body in wiretap if kind == "request" or url.startswith(partners)]
     corpus = sent + logs
@@ -112,7 +124,7 @@ async def test_no_raw_record_leaves_an_agent(
             assert word not in text, word
         for number in numbers:
             assert not found(number, text), (number, text[:300])
-    for raw_key in ("carb_g", "glucose_mg_dl", "heart_rate_bpm", "stress_index", "weight_kg"):
+    for raw_key in ("carb_g", "mg_dl", '"bpm"', "weight_kg"):
         assert all(raw_key not in text for text in corpus)
     # Chat texts reach the Hub inbox, never a log line.
     for record in caplog.records:
