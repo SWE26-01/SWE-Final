@@ -1,4 +1,6 @@
-// OpenClaw profile "root" — run via scripts/oc.sh root ...
+// Agent profile "root": LG Home Agent, the home's only agent and the owner of every device
+// (services/config/devices.yaml, docs/evening-scenario.md 2). Run by the runner (agents/runner), or
+// with OpenClaw via scripts/oc.sh root ...
 {
   gateway: { $include: "../../gateway.json5", port: 19040 },
   agents: {
@@ -20,24 +22,51 @@
         config: {
           $include: "../../shared.json5",
           agentId: "root",
+          name: "LG Home Agent", // the Agent Card's name
           publicUrl: "http://127.0.0.1:19040/plugins/a2a",
-          role: "home",
-          space: "living_room",
-          owned: ["input_boolean.living_light", "input_boolean.living_tv", "input_boolean.living_tv_muted"],
-          // Who may ask Home for what (device id, command, or "*"). Checked before any delegation.
-          requestAcl: {
-            desktop: ["input_boolean.living_tv_muted", "input_select.room1_light_mode"],
-            smartphone: ["ENERGY_SAVING"],
-          },
-          subscribeTo: { desktop: ["meeting_app_active"], smartphone: ["presence"] },
-          rules: [
-            { field: "meeting_app_active", equals: true, actions: [{ device: "input_boolean.living_tv_muted", command: "TURN_ON" }] },
-            { field: "meeting_app_active", equals: false, actions: [{ device: "input_boolean.living_tv_muted", command: "TURN_OFF" }] },
-            { field: "presence", equals: "AWAY", actions: [{ macro: "energy_saving" }] },
+          role: "home", // both spaces, so no `space`
+          owned: [
+            "input_boolean.living_light",
+            "input_select.living_light_scene",
+            "input_boolean.living_tv",
+            "input_select.living_tv_content",
+            "input_select.living_tv_speed",
+            "input_select.living_music",
+            "input_select.living_announcement",
+            "input_boolean.bedroom_light",
+            "input_boolean.bedroom_ac",
+            "input_number.bedroom_ac_temperature",
+            "input_boolean.bedroom_sleep_mode",
           ],
-          energySaving: [
-            { device: "input_boolean.living_light", command: "TURN_OFF" },
-            { device: "input_boolean.living_tv", command: "TURN_OFF" },
+          // No agent is allowed anything here: only the request:<entity> grants people approve when
+          // they connect an agent in the Agent Hub apply.
+          requestAcl: {},
+          // The tools the LLM gets when people talk to LG Home Agent.
+          tools: ["a2a_status", "a2a_control"],
+          // Safety policies apply to every requester, people and LG Home Agent itself included
+          // (spec/home-a2a.md 4). While the bedroom sleeps, the living room makes no sound:
+          // `deny.values` refuses only the SETs to these values (`none` and `silent` stay allowed).
+          policies: [
+            {
+              when: { entity: "input_boolean.bedroom_sleep_mode", state: "on" },
+              deny: {
+                devices: ["input_select.living_announcement"],
+                commands: ["SET"],
+                values: ["meal_warning", "workout_start", "bedtime", "morning_tip"],
+              },
+              reason_code: "SAFETY_POLICY",
+              message: "침실이 수면 모드라 거실 안내 방송과 음악은 바꿀 수 없어요",
+            },
+            {
+              when: { entity: "input_boolean.bedroom_sleep_mode", state: "on" },
+              deny: {
+                devices: ["input_select.living_music"],
+                commands: ["SET"],
+                values: ["upbeat", "moderate", "calm"],
+              },
+              reason_code: "SAFETY_POLICY",
+              message: "침실이 수면 모드라 거실 안내 방송과 음악은 바꿀 수 없어요",
+            },
           ],
         },
       },

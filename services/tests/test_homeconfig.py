@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 
@@ -87,6 +88,29 @@ def test_the_home_is_the_evening_scenarios():
         "침실 에어컨 온도",
         "침실 수면 모드",
     ]
+
+
+AGENTS_DIR = DEFAULT_CONFIG_DIR.parents[1] / "agents"
+ENTITY = re.compile(r"\binput_(?:boolean|select|number)\.[a-z0-9_]+\b")
+
+
+@pytest.mark.skipif(not AGENTS_DIR.is_dir(), reason="needs the repo's agents/ folder")
+def test_lg_home_agent_owns_what_devices_yaml_gives_it():
+    """Agent ids and ownership agree across agents.yaml and devices.yaml, the agents' profiles
+    (`owned`) and their AGENTS.md device tables (../CLAUDE.md)."""
+    config = load_config(env=ENV)
+    profiles = {
+        p.parent.name
+        for folder in ("internal", "external")
+        for p in (AGENTS_DIR / folder).glob("*/openclaw.json5")
+    }
+    assert profiles == {a.id for a in config.agents()} == {"root"}
+    devices = config.owned_by("root")
+    profile = (AGENTS_DIR / "internal" / "root" / "openclaw.json5").read_text()
+    owned = profile.split("owned:", 1)[1].split("]", 1)[0]
+    assert ENTITY.findall(owned) == devices
+    guide = (AGENTS_DIR / "internal" / "root" / "AGENTS.md").read_text()
+    assert sorted(set(ENTITY.findall(guide))) == sorted(devices)
 
 
 def test_every_owner_of_a_device_is_an_agent_with_a_url():
