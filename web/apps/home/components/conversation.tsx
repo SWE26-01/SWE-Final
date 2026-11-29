@@ -260,10 +260,12 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="LG Home Agent와 대화">
       <div ref={scroller} onScroll={onScroll} role="log" aria-live="polite" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-4">
-        <p className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-          <ShieldCheck className="mt-px size-3.5 shrink-0" strokeWidth={1.5} />
-          {MEDICAL_NOTE}
-        </p>
+        {(inbox.data ?? []).some((i) => i.run) && (
+          <p className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+            <ShieldCheck className="mt-px size-3.5 shrink-0" strokeWidth={1.5} />
+            {MEDICAL_NOTE}
+          </p>
+        )}
         {empty ? (
           <div className="grid gap-2 pt-12 pb-6 text-center">
             <p className="text-base font-medium">{nameOf("root")}에게 말해 보세요</p>

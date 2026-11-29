@@ -33,6 +33,10 @@ import { FloorPlan } from "./floor-plan"
 const POLL = 4000
 const SEEN_FLOW = "smarthome.seen-flow"
 const SEEN_INBOX = "smarthome.seen-inbox"
+// The Hub's inbox is the home's: what it held when this browser first opened the app (earlier
+// scenario runs) is not this person's conversation. The chat shows only newer items; 대화 지우기
+// moves the line to now.
+const CHAT_FROM = "smarthome.chat-from"
 
 export type Screen = "hub" | "chat" | "studio" | "home" | "profile"
 type Dev = {
@@ -64,6 +68,9 @@ const isLit = (devices: Dev[]) => devices.some((d) => d.kind === "light" && d.st
 /** The newest message, for the unread dot. */
 const newestOf = (items?: InboxItem[] | null) =>
   items?.length ? items.reduce((a, b) => (Date.parse(b.ts) >= Date.parse(a.ts) ? b : a)) : null
+
+/** The Hub time of the newest item (0: none), the chat's starting line. */
+const latestTs = (items?: InboxItem[] | null) => Math.max(0, ...(items ?? []).map((i) => Date.parse(i.ts) || 0))
 
 /** One line of a message for a toast: the agent's words without Markdown marks. */
 const preview = (item: InboxItem) =>
@@ -396,8 +403,30 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
     setActivity(false)
   }
 
+  // The chat's part of the inbox: items after this browser's starting line (CHAT_FROM).
+  const [chatFrom, setChatFrom] = useState<number | null>(null)
+  useEffect(() => {
+    if (!inbox.data || chatFrom !== null) return
+    const stored = readKey(CHAT_FROM)
+    const from = stored !== null && Number.isFinite(Number(stored)) ? Number(stored) : latestTs(inbox.data)
+    if (stored === null) writeKey(CHAT_FROM, String(from))
+    setChatFrom(from)
+  }, [inbox.data, chatFrom])
+  const chatItems = useMemo(
+    () => (chatFrom === null ? null : (inbox.data ?? []).filter((i) => (Date.parse(i.ts) || 0) > chatFrom)),
+    [inbox.data, chatFrom],
+  )
+  const chatInbox = useMemo(() => ({ ...inbox, data: chatItems }), [inbox, chatItems])
+  const clearChat = () => {
+    clearConversation()
+    const from = Math.max(latestTs(inbox.data), chatFrom ?? 0)
+    writeKey(CHAT_FROM, String(from))
+    setChatFrom(from)
+    setConversation((n) => n + 1)
+  }
+
   // The chat tab's unread dot, remembered in this browser.
-  const newest = useMemo(() => newestOf(inbox.data), [inbox.data])
+  const newest = useMemo(() => newestOf(chatInbox.data), [chatInbox.data])
   useEffect(() => {
     if (screen !== "chat" || !newest || newest.id === seenChat) return
     writeKey(SEEN_INBOX, newest.id)
@@ -484,10 +513,10 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
       {screen === "chat" && (
         <>
           <Header title="채팅">
-            <Button variant="ghost" size="icon" className="size-9 text-muted-foreground" aria-label="이 브라우저의 대화 지우기" onClick={() => { clearConversation(); setConversation((n) => n + 1) }}><Trash2 strokeWidth={1.5} /></Button>
+            <Button variant="ghost" size="icon" className="size-9 text-muted-foreground" aria-label="이 브라우저의 대화 지우기" onClick={clearChat}><Trash2 strokeWidth={1.5} /></Button>
             {meMenu}
           </Header>
-          <Conversation key={conversation} inbox={inbox} agents={home.agents} onOpenAgent={(id) => open({ agent: id })} onConnected={reload} />
+          <Conversation key={conversation} inbox={chatInbox} agents={home.agents} onOpenAgent={(id) => open({ agent: id })} onConnected={reload} />
         </>
       )}
 
