@@ -22,6 +22,22 @@ function safeNext() {
   return next.startsWith("/") && !next.startsWith("//") ? next : home
 }
 
+const KAKAO_ERRORS: Record<string, string> = {
+  denied: "카카오 로그인을 취소했어요",
+  off: "카카오 로그인이 아직 설정되지 않았어요",
+  code: "가입 코드가 필요해요. 아이디로 가입해 주세요",
+  failed: "카카오 로그인을 하지 못했어요. 다시 시도해 주세요",
+}
+
+/** Kakao's speech bubble, in the black its login button uses. */
+function KakaoMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-[18px]" aria-hidden="true">
+      <path fill="currentColor" d="M12 3.5c-5.25 0-9.5 3.33-9.5 7.44 0 2.66 1.78 5 4.46 6.31l-.91 3.33c-.08.3.26.54.52.37l3.97-2.63c.48.05.97.08 1.46.08 5.25 0 9.5-3.33 9.5-7.46S17.25 3.5 12 3.5Z" />
+    </svg>
+  )
+}
+
 export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
   const [mode, setMode] = useState<"login" | "signup">("login")
   const [form, setForm] = useState({ username: "", name: "", password: "", confirm: "" })
@@ -32,7 +48,15 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
 
   useEffect(() => {
     fetch(`${BASE_PATH}/api/auth/me`, { cache: "no-store" }).then((r) => r.ok && window.location.replace(safeNext())).catch(() => null)
+    const kakao = new URLSearchParams(window.location.search).get("kakao")
+    if (kakao) setError(KAKAO_ERRORS[kakao] ?? KAKAO_ERRORS.failed!)
   }, [])
+
+  // 카카오로 시작하기: the screen's server asks the Hub for Kakao's sign-in page; a new account is made the first time.
+  const kakao = () => {
+    const query = new URLSearchParams({ next: safeNext() })
+    window.location.assign(`${BASE_PATH}/api/auth/kakao/start?${query}`)
+  }
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [key]: key === "username" ? e.target.value.toLowerCase() : e.target.value }))
@@ -99,6 +123,11 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
             <Button type="submit" size="lg" className="mt-1 h-10" disabled={busy || mismatch}>{busy ? "잠시만요…" : signup ? "가입하고 시작하기" : "로그인"}</Button>
           </form>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">또는</div>
+          <button type="button" onClick={kakao} className="flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-[#FEE500] text-[15px] font-medium text-black/85 transition-colors hover:bg-[#F5DC00]">
+            <KakaoMark />
+            {signup ? "카카오로 가입하기" : "카카오로 로그인"}
+          </button>
         </CardContent>
       </Card>
     </main>

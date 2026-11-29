@@ -58,6 +58,7 @@ from agenthub.cards import CARD_PATH, CardError, CardInfo, fetch_card, read_card
 from agenthub.chat import Chats, a2a_endpoint, agent_steps, apply_external_card
 from agenthub.context import Options, Routes
 from agenthub.inbox import register_inbox
+from agenthub.kakao import Kakao, KakaoError, KakaoLoginRow, safe_next
 from agenthub.options import HubOptions
 from agenthub.partners import Partners
 from agenthub.reconcile import hand_back, hand_over, seed_platform_agents
@@ -128,6 +129,17 @@ class SignupRequest(_In):
     name: Annotated[str, Field(min_length=1, max_length=40)]
     password: Annotated[str, Field(min_length=6, max_length=128)]
     code: Annotated[str, Field(max_length=64)] | None = None  # HUB_SIGNUP_CODE, when it is set
+
+
+class KakaoStartRequest(_In):
+    next: Annotated[str, Field(max_length=300)] | None = None  # a path on the screens' site
+    code: Annotated[str, Field(max_length=64)] | None = None  # HUB_SIGNUP_CODE, when it is set
+    origin: Annotated[str, Field(max_length=200)] | None = None  # the screens' site
+
+
+class KakaoCallbackRequest(_In):
+    code: Annotated[str, Field(min_length=1, max_length=2000)]
+    state: Annotated[str, Field(min_length=1, max_length=4000)]
 
 
 class LoginRequest(_In):
@@ -304,6 +316,11 @@ class SessionOut(BaseModel):
     user: UserOut
     token: str = Field(description="session token, shown once; the Hub keeps only its hash")
     expires_at: datetime
+
+
+class KakaoSessionOut(SessionOut):
+    next: str | None = None  # where the screens send the person afterwards
+    created: bool = False  # the account was made just now
 
 
 class ConnectionOut(BaseModel):
@@ -585,6 +602,16 @@ def create_app(
         else None
     )
     a2a = httpx.Client(transport=options.a2a_transport)
+    kakao = (
+        Kakao(
+            options.kakao,
+            options.hub_secret,
+            httpx.Client(transport=options.kakao_transport),
+            clock=options.clock,
+        )
+        if options.kakao
+        else None
+    )
     auth = make_auth(config)
     hub_options = hub_options or HubOptions()  # evening scenario settings (agenthub/options.py)
     partners = Partners(hub_options, agents_host)
@@ -812,6 +839,48 @@ def create_app(
         if user is None or not check_password(body.password, user.password):
             raise _problem(401, "BAD_LOGIN", "wrong id or password")
         return start_session(db, user)
+
+    @app.post("/auth/kakao/start")
+    def kakao_start(body: KakaoStartRequest) -> dict[str, str]:
+        """Kakao's sign-in page for this Hub's app (agenthub/kakao.py); anyone, not logged in."""
+        if kakao is None:
+            raise _problem(503, "KAKAO_NOT_CONFIGURED", "카카오 로그인이 아직 설정되지 않았어요")
+        url = kakao.start_url(next_path=safe_next(body.next), code=body.code, origin=body.origin)
+        return {"url": url}
+
+    @app.post("/auth/kakao/callback")
+    def kakao_callback(body: KakaoCallbackRequest, db: DB) -> KakaoSessionOut:
+        """The screens forward Kakao's {code, state}: the account linked to that Kakao id (made
+        the first time, `kakao_<id>` without a password) gets a session."""
+        if kakao is None:
+            raise _problem(503, "KAKAO_NOT_CONFIGURED", "카카오 로그인이 아직 설정되지 않았어요")
+        try:
+            state = kakao.use_state(body.state)
+            who = kakao.account(body.code, str(state.get("r")))
+        except KakaoError as e:
+            raise _problem(e.status, e.reason_code, e.message) from e
+        link = db.get(KakaoLoginRow, who["id"])
+        user = db.get(UserRow, link.user_id) if link is not None else None
+        created = False
+        if user is None:
+            if not hub_options.signup_allowed(state.get("c")):
+                raise _problem(403, "BAD_SIGNUP_CODE", "a sign-up code is needed")
+            user_id = f"kakao_{who['id']}"[:32]
+            while db.get(UserRow, user_id) is not None:
+                user_id = f"kakao_{secrets.token_hex(6)}"
+            user = UserRow(
+                id=user_id, name=who["name"], password=hash_password(secrets.token_urlsafe(32))
+            )
+            db.add(user)
+            if link is None:
+                db.add(KakaoLoginRow(kakao_id=who["id"], user_id=user_id))
+            else:
+                link.user_id = user_id
+            audit(db, user_id, "signup", detail="kakao")
+            db.flush()
+            created = True
+        session = start_session(db, user)
+        return KakaoSessionOut(**session.model_dump(), next=state.get("x"), created=created)
 
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(cred: Cred, db: DB) -> Response:

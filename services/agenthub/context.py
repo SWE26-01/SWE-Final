@@ -63,6 +63,9 @@ class Options:
     # Where Google sends the person back (Agent Cloud's callback route), also for a client set
     # through the Hub (PUT /oauth/google/setup) rather than the environment.
     google_redirect_uri: str = DEFAULT_REDIRECT
+    # Kakao login for people (agenthub/kakao.py): KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET,
+    # KAKAO_REDIRECT_URI (exactly as registered at Kakao; comma separated for several sites).
+    kakao: Any = None
     # HUB_PARTNER_HOSTS: agents the Hub handed their token to; it signs its calls to them with
     # Bearer hub_key (spec/home-a2a.md 6), chats included.
     partner_hosts: frozenset[str] = frozenset()
@@ -71,6 +74,7 @@ class Options:
     studio_transport: httpx.BaseTransport | None = None
     a2a_transport: httpx.BaseTransport | None = None
     google_transport: httpx.BaseTransport | None = None
+    kakao_transport: httpx.BaseTransport | None = None
     poll_every: float = 1.0  # first wait between GetTask polls of an external agent
     chat_budget: float = 90.0  # longest wait for an external agent's working task
     sleep: Callable[[float], None] = time.sleep
@@ -99,7 +103,10 @@ class Options:
             else None
         )
         partners = env.get("HUB_PARTNER_HOSTS") or ""
+        from agenthub.kakao import KakaoApp  # here: kakao.py imports the store
+
         return cls(
+            kakao=KakaoApp.from_env(env),
             google_redirect_uri=env.get("GOOGLE_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT,
             hub_secret=env.get("HUB_SECRET") or None,
             home_runner_url=env.get("HUB_HOME_RUNNER_URL") or None,

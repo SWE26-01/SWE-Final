@@ -18,6 +18,11 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: "/", destination: basePath, basePath: false, permanent: false }]
   },
+  // Kakao's redirect address is registered without the base path (KAKAO_REDIRECT_URI,
+  // https://<phone>/api/auth/kakao/callback): it lands on this app's callback route.
+  async rewrites() {
+    return [{ source: "/api/auth/kakao/callback", destination: `${basePath}/api/auth/kakao/callback`, basePath: false }]
+  },
 }
 
 export default nextConfig

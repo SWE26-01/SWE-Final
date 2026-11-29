@@ -122,3 +122,75 @@ export async function authGet(request: NextRequest, { params }: Params<{ action:
     return problem(502, "SERVICE_DOWN", `hub is not reachable (${(err as Error)?.name ?? "error"})`)
   }
 }
+
+/** A path on this site to go to after logging in (it carries the app's base path), never another site. */
+function samePath(path: string | null | undefined): string | null {
+  return path && path.startsWith("/") && !path.startsWith("//") && !path.includes("\\") ? path.slice(0, 300) : null
+}
+
+/** The person's own site: behind the one-site rewrite (/home on Agent Cloud) the forwarded host. */
+function siteOf(request: NextRequest): string {
+  const url = new URL(request.url)
+  const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || url.host
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "")
+  return `${proto}://${host}`
+}
+
+const goTo = (location: string) => new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } })
+
+/**
+ * 카카오로 시작하기 (GET app/api/auth/kakao/start?next=): off to Kakao's sign-in page. The Hub makes
+ * the address with its own app key; this server never holds it.
+ */
+export async function kakaoStart(request: NextRequest) {
+  const base = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
+  const query = new URL(request.url).searchParams
+  const next = samePath(query.get("next")) ?? (base || "/")
+  try {
+    const res = await fetch(`${hubUrl()}/auth/kakao/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ next, code: query.get("code") || undefined, origin: siteOf(request) }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (res.ok && typeof data?.url === "string" && data.url.startsWith("https://kauth.kakao.com/")) return goTo(data.url)
+    return goTo(`${base}/login?kakao=${res.status === 503 ? "off" : "failed"}`)
+  } catch {
+    return goTo(`${base}/login?kakao=failed`)
+  }
+}
+
+/**
+ * Kakao sends the person back here (KAKAO_REDIRECT_URI, e.g. https://<phone>/api/auth/kakao/callback,
+ * rewritten to /home/api/auth/kakao/callback) with ?code=&state=. The Hub trades the code and starts a
+ * session, server to server; the session goes into this site's httpOnly cookie.
+ */
+export async function kakaoCallback(request: NextRequest) {
+  const base = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
+  const query = new URL(request.url).searchParams
+  const code = query.get("code")
+  const state = query.get("state")
+  if (!code || !state) return goTo(`${base}/login?kakao=${query.get("error") ? "denied" : "failed"}`)
+  try {
+    const res = await fetch(`${hubUrl()}/auth/kakao/callback`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code, state }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || typeof data?.token !== "string") {
+      const reason = data?.detail?.reason_code === "BAD_SIGNUP_CODE" ? "code" : "failed"
+      return goTo(`${base}/login?kakao=${reason}`)
+    }
+    return new Response(null, {
+      status: 303,
+      headers: { location: samePath(data.next) ?? (base || "/"), "set-cookie": cookieHeader(data.token), "cache-control": "no-store" },
+    })
+  } catch {
+    return goTo(`${base}/login?kakao=failed`)
+  }
+}

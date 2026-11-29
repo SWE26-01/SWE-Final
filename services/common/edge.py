@@ -29,6 +29,7 @@ Rule = tuple[str, str]  # (method, path regex)
 HUB: list[Rule] = [
     ("GET", "/health"),
     ("POST", "/auth/(signup|login|logout)"),
+    ("POST", "/auth/kakao/(start|callback)"),  # 카카오로 시작하기 (agenthub/kakao.py)
     ("GET", "/auth/me"),
     # the screens (proxy.ts `hub`)
     ("GET", f"/agents|/agents/{ID}|/agents/{ID}/activity|/spaces|/connections"),
