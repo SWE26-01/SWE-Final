@@ -122,12 +122,10 @@ class Devices:
         return Snapshot(devices=devices).model_dump(mode="json")
 
     def call(self, service: str, entities: list[str], data: dict[str, Any]) -> list[dict]:
-        """Apply a checked command to each entity; returns the new states, as HA does."""
-        for entity in entities:  # check every value before changing anything
-            if service == "select_option":
-                options = (self.home.get(entity) or {}).get("attributes", {}).get("options", [])
-                if str(data["option"]) not in options:
-                    raise BadValue(f"{data['option']!r} is not an option of {entity}")
+        """Apply a checked command to each entity; returns the new states, as HA does. The value
+        is checked against every entity (options, range, step) before anything changes."""
+        for entity in entities:
+            self.home.new_state(service, entity, data)  # raises BadValue, changes nothing
         states = []
         for entity in entities:
             change = self.home.call(service, entity, data)

@@ -1,16 +1,16 @@
 name: agents
 on:
   pull_request:
-    paths: ["agents/home-a2a-plugin/**", ".github/workflows/agents.yml"]
+    paths: ["agents/home-a2a-plugin/**", "agents/runner/**", ".github/workflows/agents.yml"]
   push:
     branches: [main]
-    paths: ["agents/home-a2a-plugin/**", ".github/workflows/agents.yml"]
-defaults:
-  run:
-    working-directory: agents/home-a2a-plugin
+    paths: ["agents/home-a2a-plugin/**", "agents/runner/**", ".github/workflows/agents.yml"]
 jobs:
-  test:
+  test: # the home-a2a plugin
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agents/home-a2a-plugin
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,3 +21,21 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  # The runner runs the plugin's TypeScript sources with Node 24's type stripping (no build).
+  runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --prod
+        working-directory: agents/home-a2a-plugin
+      - run: pnpm install --frozen-lockfile
+        working-directory: agents/runner
+      - run: pnpm test
+        working-directory: agents/runner

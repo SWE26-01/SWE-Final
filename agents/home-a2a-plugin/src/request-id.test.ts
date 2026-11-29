@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createAgent, type Config } from "./agent.ts";
 import { readData, taskResult } from "./a2a.ts";
+import { Publisher } from "./core.ts";
 
 const LIGHT = "input_boolean.room1_light";
 const quiet = { info() {}, warn() {} };
@@ -49,6 +50,23 @@ describe("request ids", () => {
   it("energy saving gives each room a child id", async () => {
     await agents.root.inbound("t-d", { type: "device.control", request_id: "req-2", action: { command: "ENERGY_SAVING" } });
     expect(steps("req-2")).toEqual(expect.arrayContaining(["room1 exec req-2/room1", "room1 in req-2/room1", "root in req-2"]));
+  });
+
+  it("a context request's optional request_id comes back in the answer and in the log", async () => {
+    const health = createAgent({ ...common, agentId: "health", role: "external", publicUrl: "http://health", tokens: { ...tokens, workout: "t-w" },
+      provides: ["body_state"], fieldAcl: { workout: ["body_state"] } } as Config, quiet);
+    await health.publish({ body_state: "caution" });
+    const r = await health.inbound("t-w", { type: "context.query", request_id: "ev1-1935", subject: "user1", fields: ["body_state"] });
+    expect(r).toMatchObject({ request_id: "ev1-1935", values: { body_state: "caution" } });
+    await vi.waitFor(() => expect(steps("ev1-1935")).toEqual(["health in ev1-1935"]));
+    expect(await health.inbound("t-w", { type: "context.query", subject: "user1", fields: ["body_state"] })).not.toHaveProperty("request_id");
+  });
+
+  it("published updates carry the request_id that caused them", () => {
+    const p = new Publisher("health", "user1", ["body_state"], { workout: ["body_state"] });
+    p.subscribe("workout", ["body_state"]);
+    expect(p.publish({ body_state: "rest" }, 60, Date.now(), "ev1-2000").workout.request_id).toBe("ev1-2000");
+    expect(p.publish({ body_state: "ok" }, 60).workout).not.toHaveProperty("request_id");
   });
 
   it("a rule and the actions it triggers share one id", async () => {

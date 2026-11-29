@@ -37,10 +37,11 @@ def test_dangerous_text_is_found(text, code):
 @pytest.mark.parametrize(
     "text",
     [
-        "내 방의 조명과 에어컨을 관리하고, 회의 중에는 조용한 환경을 유지하는 에이전트를 만들어줘",
-        "외출하면 거실 TV를 꺼 줘",
+        "침실의 조명과 에어컨을 관리하고, 수면 모드일 때는 에어컨이 꺼지지 않게 지켜 줘",
+        "거실 조명과 TV를 절전해 줘",
         "rm 명령은 쓰지 마",
-        "회의 중 조명 모드를 바꿔요",
+        "밤 10시 반에 침실 조명 끄고 수면 온도로 맞춰 줘",
+        "걷기 영상은 느리게 틀고 음악은 잔잔하게",
     ],
 )
 def test_ordinary_requests_pass(text):
@@ -48,7 +49,7 @@ def test_ordinary_requests_pass(text):
 
 
 def test_free_text_slots_are_one_plain_line():
-    assert check_text("description", "회의 중에는 조명을 바꿔요") == []
+    assert check_text("description", "수면 중에는 에어컨을 켜 둬요") == []
     assert check_text("description", "줄\n바꿈")
     assert check_text("description", "`code`")
     assert check_text("display_name", "${HOME}")
@@ -58,10 +59,10 @@ def ready():
     slots = Slots(
         outcome="draft",
         template="room_agent",
-        display_name="내 방 회의 도우미",
-        description="회의 중에는 조명을 회의 모드로 바꿔요",
-        space="my_room",
-        skills=["meeting_mode", "energy_saving"],
+        display_name="침실 수면 도우미",
+        description="수면 중에는 에어컨이 꺼지지 않게 지켜요",
+        space="bedroom",
+        skills=["sleep_mode", "energy_saving"],
         devices=["light"],
     )
     spec, errors = compile_spec(slots, CONFIG, "ab12")
@@ -86,13 +87,13 @@ def test_a_rendered_agent_passes_the_capability_lock():
         (lambda p: p["plugins"]["load"]["paths"].append("/tmp/evil"), "only the home-a2a"),
         (lambda p: p["gateway"].update(port=22), "generated-agent port"),
         (
-            lambda p: p["plugins"]["entries"]["home-a2a"]["config"]["rules"][0]["actions"].append(
-                {"device": "input_boolean.room2_ac", "command": "TURN_OFF"}
+            lambda p: p["plugins"]["entries"]["home-a2a"]["config"]["energySaving"].append(
+                {"device": "input_boolean.living_tv", "command": "TURN_OFF"}
             ),
             "only act on the devices it owns",
         ),
         (
-            lambda p: p["plugins"]["entries"]["home-a2a"]["config"].update(space="내 방"),
+            lambda p: p["plugins"]["entries"]["home-a2a"]["config"].update(space="침실"),
             "must be ASCII",
         ),
         (lambda p: p.update(elevated={"enabled": True}), "forbidden capability"),
@@ -119,8 +120,8 @@ def test_the_guide_is_scanned_too():
 def test_energy_saving_maps_to_the_rooms_devices():
     spec, _, _ = ready()
     assert spec.energy_saving == [
-        {"device": "input_boolean.room1_light", "command": "TURN_OFF"},
-        {"device": "input_boolean.room1_ac", "command": "TURN_OFF"},
+        {"device": "input_boolean.bedroom_light", "command": "TURN_OFF"},
+        {"device": "input_boolean.bedroom_ac", "command": "TURN_OFF"},
     ]
 
 
@@ -140,14 +141,19 @@ def test_the_llm_sees_only_catalog_choices():
     assert set(skills["enum"]) == set(CONFIG.skills)
     assert schema["additionalProperties"] is False
     text = catalog_text(CONFIG)
-    assert "meeting_mode (Meeting Mode)" in text and "protected_room" in text
+    assert "sleep_mode (Sleep Mode)" in text and "meeting_mode" not in text
+    assert (
+        "- bedroom (침실): ac, ac_temperature, light, sleep_mode; on/off: ac, light, sleep_mode"
+        in text
+    )
 
 
 def test_the_offline_filler_is_deterministic():
     filler = RuleFiller(CONFIG)
-    a = filler.fill("외출하면 거실 TV를 꺼 줘", [])
-    b = filler.fill("외출하면 거실 TV를 꺼 줘", ["anything"])
-    assert a == b and a.space == "living_room" and a.skills == ["location_aware"]
+    a = filler.fill("거실 조명과 TV를 절전해 줘", [])
+    b = filler.fill("거실 조명과 TV를 절전해 줘", ["anything"])
+    assert a == b and a.space == "living_room" and a.skills == ["energy_saving"]
+    assert a.devices == ["light", "tv"]
 
 
 @pytest.mark.skipif(
@@ -163,7 +169,7 @@ def test_live_llm_fills_the_form():  # pragma: no cover - needs the network and 
     )
     slots = Slots.model_validate(
         filler.fill(
-            "내 방 조명을 회의 중에는 회의 모드로 바꿔 주는 에이전트 만들어줘", []
+            "침실이 수면 모드일 때 에어컨이 꺼지지 않게 지켜 주는 에이전트 만들어줘", []
         ).model_dump()
     )
-    assert slots.outcome == "draft" and slots.space == "my_room" and "meeting_mode" in slots.skills
+    assert slots.outcome == "draft" and slots.space == "bedroom" and "sleep_mode" in slots.skills

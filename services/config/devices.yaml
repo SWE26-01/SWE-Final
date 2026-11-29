@@ -1,25 +1,29 @@
 # The home's virtual devices and the one agent that may command each (plan 3.1: one owner per device).
-# Loaded and checked by homeconfig.load_config().
+# Loaded and checked by homeconfig.load_config(). The devices, kinds and values are the evening
+# scenario's (docs/evening-scenario.md 2): change that document first.
 #
 # The Device Gateway keeps these devices itself (gateway/home.py) and answers like the Home Assistant
-# REST API, so ids use HA's entity id format. Each device starts in its initial state: off, or the
-# first of its options. Must match each agent's `owned` list (scripts/verify_integration.py compares
-# them with the running Agent Cards).
-# The Gateway enforces this table itself, so a bug in one agent cannot move another room's device.
+# REST API, so ids use HA's entity id format. Each device starts in its initial state: off, the
+# first of its options, or a number's `initial` (default: its min). Must match the `owned` list of
+# LG Home Agent (agents/internal/root/openclaw.json5; scripts/verify_integration.py compares them
+# with the running Agent Card) and its AGENTS.md table.
+# The Gateway enforces this table itself: only the owner moves a device. LG Home Agent (`root`) owns
+# every device; other agents ask it with device.control, and the Agent Hub may hand some devices to
+# a Studio agent.
 # `kind` says what the device is; the built-in skills (skills.yaml) refer to kinds, not entity ids.
-spaces: [living_room, my_room, protected_room, kitchen]
+# Option names match ^[a-z0-9_.-]{1,32}$ and are never on/off/yes/no (YAML reads those as booleans).
+# An input_number has min, max and step (and optionally initial and unit).
+spaces: [living_room, bedroom]
 
 devices:
   - {entity: input_boolean.living_light, space: living_room, owner: root, kind: light, name: 거실 조명}
+  - {entity: input_select.living_light_scene, space: living_room, owner: root, kind: light_scene, name: 거실 조명 장면, options: [normal, bright, soft, indirect]}
   - {entity: input_boolean.living_tv, space: living_room, owner: root, kind: tv, name: 거실 TV}
-  - {entity: input_boolean.living_tv_muted, space: living_room, owner: root, kind: tv_muted, name: 거실 TV 음소거}
-  - {entity: input_boolean.room1_light, space: my_room, owner: room1, kind: light, name: 내 방 조명}
-  - {entity: input_select.room1_light_mode, space: my_room, owner: room1, kind: light_mode, name: 내 방 조명 모드, options: [normal, meeting, eco]}
-  - {entity: input_boolean.room1_ac, space: my_room, owner: room1, kind: ac, name: 내 방 에어컨}
-  - {entity: input_boolean.room1_occupied, space: my_room, owner: room1, kind: occupancy, name: 내 방 재실}
-  - {entity: input_boolean.room2_light, space: protected_room, owner: room2, kind: light, name: 보호 방 조명}
-  - {entity: input_boolean.room2_ac, space: protected_room, owner: room2, kind: ac, name: 보호 방 에어컨}
-  - {entity: input_boolean.room2_sleep_mode, space: protected_room, owner: room2, kind: sleep_mode, name: 보호 방 수면 모드}
-  - {entity: input_boolean.kitchen_coffee_machine, space: kitchen, owner: kitchen, kind: coffee_machine, name: LG DUOBO 커피머신}
-  - {entity: input_boolean.kitchen_beans_low, space: kitchen, owner: kitchen, kind: beans_low, name: 원두 부족 센서}
-  - {entity: input_boolean.kitchen_light, space: kitchen, owner: kitchen, kind: light, name: 주방 조명}
+  - {entity: input_select.living_tv_content, space: living_room, owner: root, kind: tv_content, name: 거실 TV 콘텐츠, options: [none, walking, stretching, breathing]}
+  - {entity: input_select.living_tv_speed, space: living_room, owner: root, kind: playback_speed, name: 거실 TV 재생 속도, options: [normal, slow, slower]}
+  - {entity: input_select.living_music, space: living_room, owner: root, kind: music, name: 거실 음악, options: [silent, upbeat, moderate, calm]}
+  - {entity: input_select.living_announcement, space: living_room, owner: root, kind: announcement, name: 거실 안내 방송, options: [none, meal_warning, workout_start, bedtime, morning_tip]}
+  - {entity: input_boolean.bedroom_light, space: bedroom, owner: root, kind: light, name: 침실 조명}
+  - {entity: input_boolean.bedroom_ac, space: bedroom, owner: root, kind: ac, name: 침실 에어컨}
+  - {entity: input_number.bedroom_ac_temperature, space: bedroom, owner: root, kind: ac_temperature, name: 침실 에어컨 온도, min: 18, max: 28, step: 0.5, initial: 24, unit: "°C"}
+  - {entity: input_boolean.bedroom_sleep_mode, space: bedroom, owner: root, kind: sleep_mode, name: 침실 수면 모드}

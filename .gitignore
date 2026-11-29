@@ -9,3 +9,5 @@ node_modules/
 # Agents made in Studio (services/studio): local, per home
 agents/generated/*
 !agents/generated/README.md
+# Turborepo cache when turbo runs from the repo root
+.turbo/

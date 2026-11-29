@@ -1,0 +1,97 @@
+// One chat turn with an agent: OpenRouter's tool calling over the agent's tools (home-a2a plugin),
+// with its AGENTS.md and the home's clock as the system prompt. Sessions stay in memory (sessions.ts).
+// Nothing a person or the model wrote is ever logged: not the messages, not the tool arguments.
+import { type FunctionTool, type LlmMessage, LlmError, type ToolCall, complete } from "./llm.ts";
+import { seoulNow } from "./net.ts";
+import { type HistoryMessage, Sessions } from "./sessions.ts";
+
+export type ChatTool = { name: string; description: string; parameters: unknown; run(args: any): Promise<unknown> };
+
+export type ChatAgent = {
+  id: string;
+  guide: string; // AGENTS.md
+  model: string;
+  tools: ChatTool[];
+  check?: (tool: ChatTool, args: unknown) => string[]; // problems with a model's arguments
+  extra?: () => string; // more system prompt, e.g. a routine's last run
+};
+
+export type ChatInput = { session?: string; messages: HistoryMessage[] };
+export type ChatResult = [status: number, body: { reply: string } | { error: string }];
+
+export const MAX_ROUNDS = 8; // LLM calls per turn
+export const DEADLINE_MS = 150_000; // a whole turn, under the Hub's 180 s
+export const TOOL_OUTPUT_MAX = 8 * 1024; // bytes of one tool result given back to the model
+export const ROUND_CAP_REPLY = "요청을 처리하는 단계가 너무 길어져서 멈췄어요. 조금 더 간단하게 다시 말씀해 주세요.";
+
+/** A tool's answer as the model sees it, at most `max` bytes. */
+export function capped(text: string, max = TOOL_OUTPUT_MAX): string {
+  if (Buffer.byteLength(text) <= max) return text;
+  const note = " ...[truncated]";
+  return Buffer.from(text).subarray(0, max - Buffer.byteLength(note)).toString("utf8").replace(/�+$/, "") + note;
+}
+
+export function createChat(o: {
+  apiKey: string;
+  llmUrl: string;
+  sessions?: Sessions;
+  maxRounds?: number;
+  deadlineMs?: number;
+  now?: () => Date;
+}) {
+  const sessions = o.sessions ?? new Sessions();
+  const maxRounds = o.maxRounds ?? MAX_ROUNDS;
+
+  async function runTool(agent: ChatAgent, call: ToolCall): Promise<string> {
+    const tool = agent.tools.find((t) => t.name === call.function?.name);
+    if (!tool) return JSON.stringify({ error: "unknown tool", tools: agent.tools.map((t) => t.name) });
+    let args: unknown;
+    try {
+      args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+    } catch {
+      return JSON.stringify({ error: "the arguments are not valid JSON" });
+    }
+    const problems = agent.check?.(tool, args) ?? [];
+    if (problems.length) return JSON.stringify({ error: "invalid arguments", problems });
+    try {
+      return capped(JSON.stringify((await tool.run(args)) ?? null));
+    } catch (err) {
+      return JSON.stringify({ error: `the tool failed: ${(err as Error)?.message ?? err}` });
+    }
+  }
+
+  async function turn(agent: ChatAgent, input: ChatInput): Promise<ChatResult> {
+    if (!o.apiKey) return [503, { error: "OPENROUTER_API_KEY is not set" }];
+    const last = input.messages.at(-1);
+    if (!last || last.role !== "user" || !last.content.trim()) return [400, { error: "the last message must be the person's" }];
+    const history = input.session ? sessions.history(agent.id, input.session) : input.messages.slice(0, -1);
+    const system = [agent.guide.trim(), `Current time in the home (Asia/Seoul): ${seoulNow(o.now?.()).text}.`, agent.extra?.() ?? ""].filter(Boolean).join("\n\n");
+    const messages: LlmMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: last.content }];
+    const tools: FunctionTool[] = agent.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    const signal = AbortSignal.timeout(o.deadlineMs ?? DEADLINE_MS);
+
+    let reply = ROUND_CAP_REPLY;
+    try {
+      for (let round = 0; round < maxRounds; round++) {
+        const answer = await complete({ url: o.llmUrl, key: o.apiKey, model: agent.model, messages, tools, signal });
+        if (!answer.tool_calls.length) {
+          reply = answer.content ?? "";
+          break;
+        }
+        messages.push({ role: "assistant", content: answer.content, tool_calls: answer.tool_calls });
+        for (const call of answer.tool_calls) {
+          if (signal.aborted) throw new LlmError("the turn took too long", 504);
+          messages.push({ role: "tool", tool_call_id: call.id, content: await runTool(agent, call) });
+        }
+      }
+    } catch (err) {
+      return err instanceof LlmError ? [err.status, { error: err.message }] : [502, { error: "the chat failed" }];
+    }
+    if (input.session) sessions.add(agent.id, input.session, { user: last.content, assistant: reply });
+    return [200, { reply }];
+  }
+
+  return { turn, sessions };
+}
+
+export type Chat = ReturnType<typeof createChat>;

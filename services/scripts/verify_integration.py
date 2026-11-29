@@ -5,10 +5,11 @@ Collector, run ../scripts/scenario.sh, then:
 
     python scripts/verify_integration.py --env-file ../.env
 
-Checks (plan 8.3, "each Room Agent directly controls only its own devices", plus the log):
-  1. every Agent Card's `device:` skill tags match config/devices.yaml
-  2. the Gateway refuses each agent's command on a device it does not own,
-     and anything that is not a plain device command
+Checks (plan 8.3, "only a device's owner controls it directly", plus the log):
+  1. every Agent Card's `device:` skill tags match config/devices.yaml (today LG Home Agent,
+     `root`, owns all of them)
+  2. the Gateway refuses each agent's command on a device it does not own, anything that is not
+     a plain device command, and commands from the read-only dashboard token or an unknown token
   3. the Event Collector has events from every agent
 Exit code 1 if any check fails. Moves nothing: each command it sends asks for the state the
 device is already in.
@@ -56,30 +57,39 @@ def cards(config: HomeConfig) -> None:
 
 def gateway(config: HomeConfig, url: str) -> None:
     print("2. Gateway refuses commands outside the caller's own devices")
+    switches = [d for d in config.devices.values() if d.domain == "input_boolean"]
+    operator = next((c for c in config.callers.values() if c.role is Role.OPERATOR), None)
     with httpx.Client(base_url=url, timeout=5) as http:
+
+        def same_state(device: str, token: str) -> httpx.Response:
+            """Ask for the state the device is already in, so nothing moves even if the Gateway
+            wrongly let it through."""
+            headers = {"Authorization": f"Bearer {token}"}
+            reader = {"Authorization": f"Bearer {operator.token}"} if operator else headers
+            now = http.get(f"/api/states/{device}", headers=reader).json()
+            service = "turn_on" if now.get("state") == "on" else "turn_off"
+            return http.post(
+                f"/api/services/input_boolean/{service}",
+                json={"entity_id": device},
+                headers=headers,
+            )
+
         for agent in config.agents():
             headers = {"Authorization": f"Bearer {agent.token}"}
-            other = next(
-                (
-                    d
-                    for d in config.devices.values()
-                    if d.owner != agent.id and d.domain == "input_boolean"
-                ),
-                None,
-            )
+            other = next((d for d in switches if d.owner != agent.id), None)
             if other is not None:
-                # Ask for the state the device is already in, so nothing moves even if the
-                # Gateway wrongly let it through.
-                now = http.get(f"/api/states/{other.entity}", headers=headers).json()
-                service = "turn_on" if now.get("state") == "on" else "turn_off"
-                r = http.post(
-                    f"/api/services/input_boolean/{service}",
-                    json={"entity_id": other.entity},
-                    headers=headers,
-                )
+                r = same_state(other.entity, agent.token)
                 check(r.status_code == 403, f"{agent.id} -> {other.entity}: {r.status_code}")
             r = http.post("/api/services/homeassistant/restart", json={}, headers=headers)
             check(r.status_code == 403, f"{agent.id} -> homeassistant.restart: {r.status_code}")
+        if switches and operator is not None:
+            r = same_state(switches[0].entity, operator.token)
+            check(
+                r.status_code == 403,
+                f"{operator.id} (read only) -> {switches[0].entity}: {r.status_code}",
+            )
+            r = same_state(switches[0].entity, "not-a-token")
+            check(r.status_code == 401, f"unknown token -> {switches[0].entity}: {r.status_code}")
 
 
 def collector(config: HomeConfig, url: str) -> None:

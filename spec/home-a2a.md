@@ -30,6 +30,7 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
 | `field:<이름>` | 공개하는 상태 필드(결론만) | `field:glucose_trend` |
 | `request:<entity id>` | `root`에게 제어를 부탁할 기기 | `request:input_select.living_music` |
 | `context:<agent>.<field>` | 읽고 싶은 다른 에이전트의 필드 | `context:health.body_state` |
+| `setting:<name>:<type>[:<provider>]` | 설치할 때 사람이 채울 설정(안내용, Studio 에이전트) | `setting:google:oauth:google` |
 
 ```json
 "skills": [{

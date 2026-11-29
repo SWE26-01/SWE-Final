@@ -1,0 +1,149 @@
+# The cloud partner agents of the evening scenario: workout, diet, health.
+# Mirrors docs/evening-scenario.md (change that document first, then this file).
+#
+# On the partner side the home's device ids live only here. The simulated raw records (meals,
+# glucose, heart rate, stress, InBody, plan) live only in feeds/evening.yaml.
+# Option names never use on/off/yes/no (YAML would read them as booleans).
+
+subject: user1          # whose context the shared fields describe (spec/home-a2a.md §3)
+context_ttl_sec: 3600   # expires_at of published context
+proposal_ttl_sec: 7200  # expires_at of a user.proposal, in real time
+
+# The LG Home Agent's devices (docs §2). Short name -> entity id and allowed values.
+devices:
+  living_light: {entity: input_boolean.living_light}
+  living_light_scene: {entity: input_select.living_light_scene, options: [normal, bright, soft, indirect]}
+  living_tv: {entity: input_boolean.living_tv}
+  living_tv_content: {entity: input_select.living_tv_content, options: [none, walking, stretching, breathing]}
+  living_tv_speed: {entity: input_select.living_tv_speed, options: [normal, slow, slower]}
+  living_music: {entity: input_select.living_music, options: [silent, upbeat, moderate, calm]}
+  living_announcement:
+    entity: input_select.living_announcement
+    options: [none, meal_warning, workout_start, bedtime, morning_tip]
+  bedroom_light: {entity: input_boolean.bedroom_light}
+  bedroom_ac: {entity: input_boolean.bedroom_ac}
+  bedroom_ac_temperature: {entity: input_number.bedroom_ac_temperature, min: 18, max: 28, step: 0.5}
+  bedroom_sleep_mode: {entity: input_boolean.bedroom_sleep_mode}
+
+# The timeline (docs §4): scene id -> simulated time and the agents that lead it.
+scenes:
+  meal: {at: "19:30", day: 1, agents: [diet]}
+  plan: {at: "19:35", day: 1, agents: [workout]}
+  pace: {at: "20:00", day: 1, agents: [health]}
+  stretch: {at: "20:10", day: 1, agents: [workout]}
+  relax: {at: "21:30", day: 1, agents: [health]}
+  bedtime: {at: "22:30", day: 1, agents: [health]}
+  morning: {at: "07:00", day: 2, agents: [diet, workout]}
+
+# Per agent (docs §1, §3):
+#   fields    the fields it shares (card tag field:<name>) and their values; `int` = small integer
+#   reads     other agents' fields it asks the person for (card tag context:<agent>.<field>)
+#   requests  devices it asks the LG Home Agent to control (card tag request:<entity id>)
+#   reset     what /sim/reset puts back (one device.control per device)
+#   steps     device requests of one step of a scene (one device.control per device, same request_id)
+#   proposals what it asks the person before a step (spec §5); Korean text shown in the phone chat
+agents:
+  workout:
+    port: 9101
+    display: 운동 에이전트
+    description: Workout agent. Adjusts today's workout from health and meal context and sets up the living room for it.
+    skill: {id: workout.plan, name: Workout plan}
+    fields:
+      plan_today: [strength_40, walk20_stretch10]
+      session_state: [idle, walking, stretching, done]
+    initial: {plan_today: strength_40, session_state: idle}
+    reads: [health.body_state, health.heart_rate_zone, diet.minutes_since_meal]
+    requests: [living_tv, living_tv_content, living_tv_speed, living_light, living_light_scene, living_music]
+    reset:
+      - {device: living_tv, command: TURN_OFF}
+      - {device: living_tv_content, command: SET, value: none}
+      - {device: living_tv_speed, command: SET, value: normal}
+      - {device: living_light, command: TURN_OFF}
+      - {device: living_light_scene, command: SET, value: normal}
+      - {device: living_music, command: SET, value: silent}
+    steps:
+      walk:
+        - {device: living_tv, command: TURN_ON}
+        - {device: living_tv_content, command: SET, value: walking}
+        - {device: living_light, command: TURN_ON}
+        - {device: living_light_scene, command: SET, value: bright}
+        - {device: living_music, command: SET, value: upbeat}
+      pace:
+        - {device: living_tv_speed, command: SET, value: slow}
+        - {device: living_music, command: SET, value: moderate}
+      stretch:
+        - {device: living_tv_content, command: SET, value: stretching}
+        - {device: living_light_scene, command: SET, value: soft}
+    proposals:
+      walk:
+        title: 식후 걷기 20분 + 스트레칭 10분
+        steps:
+          - 거실 TV를 켜고 걷기 영상을 틀어요
+          - 거실 조명을 밝게 켜요
+          - 경쾌한 음악을 틀어요
+          - 하체 근력 운동은 내일 07:00에 30분으로 옮겨요
+        step: walk
+
+  diet:
+    port: 9102
+    display: 식단 에이전트
+    description: Diet agent. Reads the meal log and shares only the meal balance and the minutes since the last meal.
+    skill: {id: diet.meal, name: Meal balance}
+    fields:
+      meal_balance: [carb_heavy, balanced, protein_rich]
+      minutes_since_meal: int
+    initial: {}
+    reads: [health.glucose_trend]
+    requests: [living_announcement]
+    reset:
+      - {device: living_announcement, command: SET, value: none}
+    steps:
+      meal_warning:
+        - {device: living_announcement, command: SET, value: meal_warning}
+      morning_tip:
+        - {device: living_announcement, command: SET, value: morning_tip}
+
+  health:
+    port: 9103
+    display: 건강 에이전트
+    description: Health agent. Watches heart rate, sleep, stress and glucose and shares only conclusions about the body.
+    skill: {id: health.monitor, name: Health monitor}
+    fields:
+      glucose_trend: [rising_fast, stable, falling]
+      heart_rate_zone: [below, in_target, above_target]
+      body_state: [ok, caution, rest]
+      stress: [normal, high]
+    initial: {}
+    reads: [diet.meal_balance, workout.session_state]
+    requests:
+      - living_tv_content
+      - living_light_scene
+      - living_music
+      - bedroom_light
+      - bedroom_ac
+      - bedroom_ac_temperature
+      - bedroom_sleep_mode
+    reset:
+      - {device: bedroom_light, command: TURN_OFF}
+      - {device: bedroom_ac, command: TURN_OFF}
+      - {device: bedroom_ac_temperature, command: SET, value: 24}
+      - {device: bedroom_sleep_mode, command: TURN_OFF}
+      - {device: living_light_scene, command: SET, value: normal}
+    steps:
+      relax:
+        - {device: living_light_scene, command: SET, value: indirect}
+        - {device: living_music, command: SET, value: calm}
+        - {device: living_tv_content, command: SET, value: breathing}
+      bedtime:
+        - {device: bedroom_light, command: TURN_OFF}
+        - {device: bedroom_ac, command: TURN_ON}
+        - {device: bedroom_ac_temperature, command: SET, value: 26}
+        - {device: bedroom_sleep_mode, command: TURN_ON}
+    proposals:
+      relax:
+        title: 호흡 가이드 10분
+        steps:
+          - 거실 조명을 간접 조명으로 바꿔요
+          - 차분한 음악을 틀어요
+          - 거실 TV에 호흡 가이드를 틀어요
+        step: relax
