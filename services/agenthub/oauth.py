@@ -49,6 +49,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from agenthub.context import GoogleClient, Routes, problem
 from agenthub.settings import (
+    CALENDAR_EVENTS_SCOPE,
     CALENDAR_SCOPE,
     GMAIL_SCOPE,
     GOOGLE_SCOPES,
@@ -64,7 +65,11 @@ log = logging.getLogger("agenthub.oauth")
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 BASE_SCOPES = ("openid", "email")
-SCOPE_NAMES = {CALENDAR_SCOPE: "캘린더 읽기", GMAIL_SCOPE: "Gmail 읽기"}
+SCOPE_NAMES = {
+    CALENDAR_SCOPE: "캘린더 읽기",
+    CALENDAR_EVENTS_SCOPE: "캘린더 일정 만들기",
+    GMAIL_SCOPE: "Gmail 읽기",
+}
 CLIENT_ID = re.compile(r"^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$")
 SETUP = "google_oauth"  # platform_secrets row of the client set through the Hub
 STATE_SECONDS = 600

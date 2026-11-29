@@ -67,6 +67,7 @@ function Steps({ at, asked, login }: { at: number; asked: boolean; login: boolea
 const SCOPE_WORDS: Record<string, string> = {
   "https://www.googleapis.com/auth/gmail.readonly": "Gmail 메일 읽기 (보내기·지우기 없음)",
   "https://www.googleapis.com/auth/calendar.readonly": "Google 캘린더 일정 읽기 (바꾸기 없음)",
+  "https://www.googleapis.com/auth/calendar.events": "Google 캘린더 일정 읽기·만들기 (만들기 전에 확인, 지우기 없음)",
 }
 
 function LoginStep({ needs, onNext }: { needs: Need[]; onNext: () => void }) {

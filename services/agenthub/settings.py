@@ -43,10 +43,12 @@ SettingName = Annotated[str, Field(pattern=SETTING_NAME)]
 SettingValue = Annotated[str, Field(max_length=VALUE_MAX)]
 
 
-# The Google permissions an agent's login may ask for: read-only Calendar and Gmail.
+# The Google permissions an agent's login may ask for: reading the calendar, making events in it
+# (calendar.events also reads them; nothing deletes), and reading Gmail.
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-GOOGLE_SCOPES = (CALENDAR_SCOPE, GMAIL_SCOPE)
+GOOGLE_SCOPES = (CALENDAR_SCOPE, CALENDAR_EVENTS_SCOPE, GMAIL_SCOPE)
 
 
 class SettingSpec(BaseModel):

@@ -429,3 +429,28 @@ def test_a_sign_in_comes_back_to_the_site_it_started_from():
             start(hub, USER, agent_id="coach", origin="https://elsewhere.example")["redirect_uri"]
             == cloud
         )
+
+
+def test_an_agent_that_makes_events_asks_for_calendar_events():
+    from agenthub.settings import CALENDAR_EVENTS_SCOPE
+
+    fake = StoredGoogle(f"openid email {CALENDAR_EVENTS_SCOPE}")
+    opts = Options(hub_secret=SECRET, google=STORED, google_transport=httpx.MockTransport(fake))
+    events = [
+        {
+            **GOOGLE_SCHEMA[0],
+            "label": "Google 계정 (캘린더 일정 만들기)",
+            "scopes": [CALENDAR_EVENTS_SCOPE],
+        }
+    ]
+    with TestClient(create_app(CONFIG, "sqlite://", sync_cards=False, options=opts)) as hub:
+        assert (
+            hub.post("/agents", json=coach(settings_schema=events), headers=STUDIO).status_code
+            == 201
+        )
+        q = start(hub, USER, agent_id="coach")
+        assert q["scope"].split() == ["openid", "email", CALENDAR_EVENTS_SCOPE]
+        assert callback(hub, q["state"]).status_code == 200
+        fake.scope = f"openid email {CALENDAR_SCOPE}"  # only read was granted
+        r = callback(hub, start(hub, USER, agent_id="coach")["state"])
+        assert r.status_code == 422 and "캘린더 일정 만들기" in r.json()["detail"]["message"]
