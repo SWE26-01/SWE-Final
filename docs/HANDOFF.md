@@ -2,6 +2,9 @@
 
 새 세션이나 새 팀원이 이 프로젝트를 이어받을 때 먼저 읽는 문서. 결정이 바뀌면 여기를 고친다.
 
+> **2026-11-29에 최종 기획에 맞춰 구성이 크게 바뀌었다.** 지금 상태는 맨 아래 [2026-11-29 결정 기록](#2026-11-29-결정-기록-최종-기획과-지금-배포)이
+> 우선한다. 그 위의 내용은 그때까지의 결정과 이유로 남긴다(방 에이전트 6개, OpenClaw, 커피 시나리오, 로컬 Docker 시절).
+
 ## 무엇을 만드나
 
 **Extension of Smart Home: Internal & External Connectivity via A2A** (G01 | A2A-Lite). 집 안은 방 에이전트로 분산하고,
@@ -96,3 +99,44 @@
   2026-11-22: 계정(회원가입·로그인, 세션은 해시만 저장·화면 쪽 httpOnly 쿠키), 카탈로그(공유·별·설치 수), 계정별 Studio 초안,
   Collector를 PostgreSQL로(예전 SQLite 기록은 한 번 옮김). 사용자들은 같은 한 집을 쓴다(집마다 따로 나누지 않음).
   남은 것: 집(가구)별 분리, 클라우드 배포, OpenClaw 한 개당 약 1GB라 Studio 에이전트 수가 메모리에 묶이는 문제.
+
+## 2026-11-29 결정 기록: 최종 기획과 지금 배포
+
+팀의 최종 기획(2026-11-29)과 지금 배포된 상태다. 이름·값·API의 기준은 `docs/evening-scenario.md`, 메시지는 `spec/home-a2a.md`,
+AWS는 `infra/aws/README.md`, 화면과 Vercel은 `web/README.md`, 클라우드 에이전트는 `partners/README.md`다. 기획서 `plan.md`도 이에 맞췄다.
+
+- **시나리오는 하나만 남긴다:** "운동·식단·건강 에이전트의 저녁 협업"(19:30 → 다음 날 07:00). 아침 커피, 회의 시작, 외출,
+  집 전체 절전, Root 중단 시연은 뺐다. Google Search 에이전트는 없다.
+- **집의 에이전트는 하나:** **LG Home Agent**(id `root`)가 두 공간(`living_room`, `bedroom`)의 기기 11개를 모두 맡는다
+  (`services/config/devices.yaml`, `agents/internal/root/`). 방 에이전트(room1, room2, kitchen)와 desktop·smartphone 에이전트는
+  지웠다. 방 에이전트로 나누는 구성과 집 가상화는 **향후 계획**이다. 다른 에이전트의 요청은 LLM이 아니라 플러그인 코드가
+  처리하므로(권한 → 값 → 정책), 위 "아직 정할 것"의 방 LLM 판단 범위 문제는 지금 구성에서는 생기지 않는다.
+- **LLM은 모두 Claude Haiku(OpenRouter)다.** 에이전트별 SLM은 없고 `training/`은 SLM 실험 기록으로만 남는다.
+- **집의 에이전트는 runner로 돈다:** `agents/runner`, 가벼운 Node 프로세스 하나(기본 `AGENT_RUNTIME=runner`). OpenClaw는
+  선택(`AGENT_RUNTIME=openclaw`)이다. 그래서 위 "남은 것"의 OpenClaw 메모리(에이전트당 약 1GB) 문제는 기본 구성에서 사라졌다.
+- **클라우드 에이전트 workout·diet·health** (`partners/`): Python `a2a-sdk` 1.2.2로 만든다(집의 TypeScript와 다른 프레임워크 =
+  상호운용, 위 "Python 에이전트(상호 운용성)" 후보를 이것으로 대신한다). 판단은 정해진 규칙이고 Haiku는 사람에게 보일 문장만
+  다시 쓴다. 각자 가상 인물 한 명의 기록을 `partners/data/<agent>/`의 CSV·JSON으로 갖고, 카드에 `<agent>.records.read`·
+  `<agent>.records.write` 스킬이 있다. 원본 기록은 그 사람만(Hub가 그 에이전트의 `hub_key`로, DataPart 또는 한국어 대화로)
+  읽고 쓴다. 다른 에이전트는 `FIELD_NOT_ALLOWED`이고, 에이전트끼리는 결론 라벨만 나눈다.
+- **사용자 승인은 제안으로 한다** (위 "아직 정할 것"의 Human Approval): 제안은 `TASK_STATE_INPUT_REQUIRED`인 Task다. 사람이 스마트홈(폰)
+  앱의 대화 탭에서 수락·거절하면 Hub 대화함(`POST /inbox/{id}/accept|decline`)이 `user.decision`을 그 에이전트에 보낸다(spec 5절).
+- **Agent Studio는 Agent Cloud 안에 있다** (Hub의 "+"가 Studio를 연다). Studio가 만드는 것은 루틴과 대화형 에이전트뿐이고, 승인하면
+  AWS의 실행기(`runtime` ECS 서비스, runner `RUNNER_MODE=cloud`)에 배포되어 `<CLOUD_URL>/agents/<id>`에 Agent Card를 갖고
+  Hub에 등록된다. 설치는 "추가" 한 번이다. 설치 설정은 에이전트마다 텍스트·비밀 값·Google 로그인(실제 OAuth)이다. Studio 에이전트는
+  기기를 소유하지 않고, 승인받은 `request:<entity>`만 LG Home Agent에게 부탁한다.
+- **기존 A2A 에이전트:** github.com/inference-gateway의 오픈소스 A2A v1.0 에이전트(google-calendar-agent는 mock 모드, n8n-agent,
+  documentation-agent, mock-agent, 선택으로 browser-agent)를 고치지 않고 `ecosystem` 서비스로 띄우고 Hub 카탈로그에 공유한다.
+- **백엔드 전부가 AWS에 있다** (ap-northeast-2): ECS Fargate ARM64 서비스 `core`(Hub + Studio + Collector), `home`(runner의 LG Home Agent +
+  Device Gateway의 가상 기기), `partners`, `ecosystem`, `runtime`. RDS PostgreSQL 16, Cloud Map `swe.internal`, ALB는 CloudFront에서만
+  닿는다. 밖에서는 CloudFront https://d1b0evfqbd03o4.cloudfront.net 으로만 들어오고, 경로는 `/hub`, `/studio`, `/collector`,
+  `/gateway`(`GET /devices`만), `/agents/*`이며 나머지는 404다. 집과 클라우드를 잇는 중계(homelink 릴레이·브리지)나 하이브리드
+  구성은 없다(만들었다가 되돌렸다).
+- **화면은 Vercel이다:** 프로젝트 두 개를 각각 `vercel deploy --prod`로 배포한다. Agent Cloud https://swe-agent-cloud.vercel.app,
+  폰 앱 https://swe-phone-app.vercel.app/home . 백엔드는 서버 쪽 프록시로만 부른다. 발표용 showcase 앱(`web/apps/showcase`)은 오늘 뺐다.
+- **LG 체험:** 방문자는 `scripts/demo_seed.sh --base <CLOUD_URL>/hub`가 만드는 체험 계정 `lg01`~`lg10`을 쓴다. 비밀번호는 `.env`의
+  `DEMO_PASSWORD`이고 문서에는 쓰지 않는다. 집은 하나라 모두 같은 집을 보고, 제안은 먼저 결정한 사람의 것이다.
+- **로컬은 개발용:** 루트 `docker-compose.yml`은 계속 전부를 띄우지만(서비스, 클라우드 에이전트, 기존 A2A 에이전트, 화면), 시연은
+  AWS + Vercel에서 하고 노트북에서는 아무것도 돌리지 않는다.
+- **아직 남은 것:** 집(가구)별 분리(계정은 여럿, 집은 하나), CloudFront 오리진 타임아웃 60초(긴 대화는 504; 180초로 늘리는 할당량 요청은
+  `infra/aws/README.md` 1-1), CloudFront → ALB 구간 HTTP(자체 도메인·인증서 없음), Studio로 고치기.

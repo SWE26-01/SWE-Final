@@ -2,9 +2,13 @@
 
 The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`.
 
-- Agent IDs (`desktop`, `smartphone`, `root`, `room1`, `room2`, `kitchen`) and device IDs (Home Assistant
-  entity id format) follow `../agents`. A device change touches the agents' `owned` lists, their
-  `AGENTS.md` tables and `config/devices.yaml` together.
+- Agent IDs: the home has one platform agent, `root` (LG Home Agent, `config/agents.yaml`), the owner
+  of every device; all other agents are Hub-connected (the cloud agents `workout`, `diet`, `health`
+  of `../partners`, the agents made in Studio and the open-source A2A agents) and get Hub-issued
+  tokens. Device IDs (Home Assistant entity id format) follow `../docs/evening-scenario.md` 2. A
+  device change touches `config/devices.yaml`, LG Home Agent's `owned` list
+  (`../agents/internal/root/openclaw.json5`) and its `AGENTS.md` table together, and the cloud
+  agents' `../partners/config.yaml` when they ask for it.
 - Read config only through `homeconfig.load_config()`. Tokens are never written in `config/`; each
   entry names an environment variable (the root `.env`).
 - The Gateway keeps the virtual home itself (`gateway/home.py`): every device of `config/devices.yaml`,
@@ -20,7 +24,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Never add a free-form data field: context values (calendar titles, GPS) must not reach the log.
 - After changing `collector/events.py`, `collector/flows.py` or `gateway/stream.py`, run
   `python scripts/export_schemas.py` and commit `contracts/`.
-- Every service runs from the root `docker-compose.yml` (image built from `Dockerfile` here).
+- Every service runs from the root `docker-compose.yml` locally (image built from `Dockerfile` here)
+  and as ECS services on AWS (`../infra/aws/services.json`: core = Hub + Studio + Collector, home =
+  runner + Gateway).
 - Service modules that declare FastAPI routes with `common.auth` types must not use
   `from __future__ import annotations` (FastAPI reads those annotations at runtime).
 - Agent Hub (`agenthub/`): every device has one owner among active connections; `POST /connections`
