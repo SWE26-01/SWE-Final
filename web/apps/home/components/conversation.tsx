@@ -60,6 +60,12 @@ function withParticle(name: string) {
   return `${name}${batchim ? "과" : "와"}`
 }
 
+/** The app's Korean name for an agent (partner cards are named by id), else what the Hub said. */
+const nameFor = (id: string, given: string | null | undefined, agents: Agent[]) => {
+  const known = nameOf(id, agents)
+  return known !== id ? known : given || id
+}
+
 const dayText = (ts: number) => new Date(ts).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })
 
 /** The agent's tile: its own colour for the cloud agents, the accent for the home. */
@@ -92,7 +98,7 @@ function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; 
 
 function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[]; onOpenAgent: (id: string) => void }) {
   const id = line.agent || "root"
-  const name = line.agentName || nameOf(id, agents)
+  const name = nameFor(id, line.agentName, agents)
   return (
     <li className="grid grid-cols-[32px_1fr] gap-x-3">
       <Tile id={id} />
@@ -103,7 +109,7 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
         {line.connected?.map((c) => (
           <p key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <Link2 className="size-3.5" strokeWidth={1.5} />
-            {c.name}를 우리 집에 연결했어요{c.permissions.length === 0 ? " · 기기 권한 없음" : ""}
+            {nameFor(c.id, c.name, agents)}를 우리 집에 연결했어요{c.permissions.length === 0 ? " · 기기 권한 없음" : ""}
             <Button variant="link" size="xs" className="h-auto p-0 text-xs" onClick={() => onOpenAgent(c.id)}>관리</Button>
           </p>
         ))}
@@ -221,7 +227,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
       let route: ChatRoute | null = null
       try {
         route = await api<ChatRoute>("hub/agents/root/route", { method: "POST", body: { message } })
-        setTalking({ id: route.agent_id, name: route.agent_name || nameOf(route.agent_id, agents) })
+        setTalking({ id: route.agent_id, name: nameFor(route.agent_id, route.agent_name, agents) })
       } catch (err) {
         if ((err as ApiError).status === 401) throw err
       }
