@@ -25,13 +25,29 @@ export const TOOL_OUTPUT_MAX = 8 * 1024; // bytes of one tool result given back 
 export const ROUND_CAP_REPLY = "요청을 처리하는 단계가 너무 길어져서 멈췄어요. 조금 더 간단하게 다시 말씀해 주세요.";
 
 /** A tool's answer as the model sees it, at most `max` bytes. */
+/** The arguments' names and types for the log ("device:string command:string"), never their values. */
+export function shape(raw: unknown): string {
+  if (typeof raw !== "string" || !raw) return ""
+  try {
+    const args = JSON.parse(raw);
+    if (!args || typeof args !== "object" || Array.isArray(args)) return typeof args;
+    return Object.entries(args).map(([k, v]) => `${k.slice(0, 24)}:${Array.isArray(v) ? "array" : typeof v}`).join(" ");
+  } catch {
+    return "not json";
+  }
+}
+
 /** A tool result in a few words for the log: ok, or the error/reason code it carries. */
 export function outcome(output: string): string {
   try {
     const r = JSON.parse(output);
     if (r && typeof r === "object") {
       if (typeof r.error === "string") return `error: ${r.error.slice(0, 60)}${Array.isArray(r.problems) ? ` ${r.problems.join("; ").slice(0, 120)}` : ""}`;
-      if (typeof r.reason_code === "string") return `${r.accepted === false ? "refused" : "ok"} ${r.reason_code}`;
+      if (typeof r.reason_code === "string") {
+        // A refusal's message is written by code (what was wrong with the request), cut short.
+        const why = r.accepted === false && r.reason_code === "BAD_REQUEST" && typeof r.message === "string" ? `: ${r.message.replace(/=[^\s,]*/g, "=…").slice(0, 80)}` : "";
+        return `${r.accepted === false ? "refused" : "ok"} ${r.reason_code}${why}`;
+      }
     }
   } catch {
     // a non-JSON tool result
@@ -98,7 +114,7 @@ export function createChat(o: {
           const output = await runTool(agent, call);
           messages.push({ role: "tool", tool_call_id: call.id, content: output });
           // Which tool and how it ended, never the person's words or a value.
-          console.log(`[chat] ${agent.id} round ${round + 1}: ${call.function?.name ?? "?"} -> ${outcome(output)}`);
+          console.log(`[chat] ${agent.id} round ${round + 1}: ${call.function?.name ?? "?"}(${shape(call.function?.arguments)}) -> ${outcome(output)}`);
         }
       }
     } catch (err) {
