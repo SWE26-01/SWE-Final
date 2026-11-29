@@ -12,8 +12,14 @@
 3. The agent, with its own Hub token, asks GET /connections/{id}/oauth/google/token and gets a
    short-lived access token (cached until a minute before it expires). The client secret and the
    refresh token never leave the Hub.
-Codes, tokens and e-mail addresses are never logged. Without a client id and secret (or without
-HUB_SECRET) every route answers 503 GOOGLE_NOT_CONFIGURED.
+Codes, tokens and e-mail addresses are never logged.
+
+The OAuth client comes from GOOGLE_OAUTH_CLIENT_ID/SECRET, or, when the environment has none, from
+the screens: GET /oauth/google/setup says whether there is one (never the values), PUT sets it
+once (sealed with a key from HUB_SECRET, like settings; only whoever set it, or a config caller,
+may replace it). Without a client the sign-in answers 409 GOOGLE_NOT_SET_UP (the screens then ask
+for it); without HUB_SECRET every route answers 503 GOOGLE_NOT_CONFIGURED. A login asks for the
+read-only scopes of the agent's Google setting (Calendar and/or Gmail).
 """
 
 # No `from __future__ import annotations`: this module declares FastAPI routes.
@@ -23,12 +29,13 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -41,15 +48,25 @@ from sqlalchemy import DateTime, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from agenthub.context import GoogleClient, Routes, problem
-from agenthub.settings import Sealer, google_entry, may_change
+from agenthub.settings import (
+    CALENDAR_SCOPE,
+    GMAIL_SCOPE,
+    GOOGLE_SCOPES,
+    Sealer,
+    SettingSpec,
+    google_entry,
+    may_change,
+)
 from agenthub.store import AgentRow, Base, ConnectionRow, audit, now, token_hash
 
 log = logging.getLogger("agenthub.oauth")
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
-SCOPES = f"openid email {CALENDAR_SCOPE}"
+BASE_SCOPES = ("openid", "email")
+SCOPE_NAMES = {CALENDAR_SCOPE: "캘린더 읽기", GMAIL_SCOPE: "Gmail 읽기"}
+CLIENT_ID = re.compile(r"^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$")
+SETUP = "google_oauth"  # platform_secrets row of the client set through the Hub
 STATE_SECONDS = 600
 PENDING_HOURS = 24  # a login made before connecting waits this long for POST /connections
 EARLY = 60  # an access token is refreshed this many seconds before it expires
@@ -65,6 +82,21 @@ class PendingLoginRow(Base):
     user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     sealed: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PlatformSecretRow(Base):
+    """A secret of the platform itself set through the screens (sealed), e.g. the Google client."""
+
+    __tablename__ = "platform_secrets"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sealed: Mapped[str] = mapped_column(Text)
+    set_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+def scopes_of(entry: SettingSpec) -> list[str]:
+    return entry.google_scopes()
 
 
 class GoogleError(Exception):
@@ -84,13 +116,19 @@ def _unb64(text: str) -> bytes:
 class Google:
     def __init__(
         self,
-        client: GoogleClient,
+        client: GoogleClient | None,
         secret: str,
         sealer: Sealer,
         http: httpx.Client,
         clock: Callable[[], float] = time.time,
+        redirect_uri: str | None = None,
     ) -> None:
+        # The environment's client wins; else the one set through the Hub (load / store).
+        self.from_env = client is not None
         self.client = client
+        self.redirect_uri = client.redirect_uri if client else (redirect_uri or "")
+        self.set_by: str | None = None
+        self._loaded = client is not None
         self.sealer = sealer
         self._http = http
         self._clock = clock
@@ -101,24 +139,64 @@ class Google:
         self._tokens: dict[str, tuple[str, float]] = {}  # connection id -> (access token, expiry)
         self._lock = threading.Lock()
 
+    # --- the client set through the Hub ---------------------------------------------------------
+
+    def load(self, db: Session) -> GoogleClient | None:
+        """The client to use: the environment's, else the stored one (read once)."""
+        if self.client is not None or self._loaded:
+            return self.client
+        row = db.get(PlatformSecretRow, SETUP)
+        values = self.sealer.open(f"platform:{SETUP}", row.sealed) if row is not None else {}
+        if values.get("client_id") and values.get("client_secret"):
+            self.client = GoogleClient(
+                values["client_id"], values["client_secret"], self.redirect_uri
+            )
+            self.set_by = row.set_by if row is not None else None
+        self._loaded = True
+        return self.client
+
+    def store(self, db: Session, client_id: str, client_secret: str, who: str) -> None:
+        values = {"client_id": client_id, "client_secret": client_secret}
+        sealed = self.sealer.seal(f"platform:{SETUP}", values)
+        row = db.get(PlatformSecretRow, SETUP)
+        if row is None:
+            db.add(PlatformSecretRow(name=SETUP, sealed=sealed, set_by=who))
+        else:
+            row.sealed, row.set_by, row.updated_at = sealed, who, now()
+        self.client = GoogleClient(client_id, client_secret, self.redirect_uri)
+        self.set_by, self._loaded = who, True
+        with self._lock:
+            self._tokens.clear()  # access tokens of another client are not this one's
+
     # --- state ---------------------------------------------------------------------------------
 
     def _mac(self, body: str) -> str:
         return _b64(hmac.new(self._key, body.encode(), hashlib.sha256).digest())
 
-    def start_url(self, user: str, *, connection_id: str | None, agent_id: str | None) -> str:
-        payload = {
+    def start_url(
+        self,
+        user: str,
+        *,
+        connection_id: str | None,
+        agent_id: str | None,
+        scopes: list[str],
+        return_to: str | None = None,
+    ) -> str:
+        assert self.client is not None
+        payload: dict[str, Any] = {
             "u": user,
             "n": secrets.token_urlsafe(12),
             "e": int(self._clock()) + STATE_SECONDS,
         }
         payload |= {"c": connection_id} if connection_id else {"a": agent_id}
+        if return_to:
+            payload["r"] = return_to
         body = _b64(json.dumps(payload, separators=(",", ":")).encode())
         query = {
             "client_id": self.client.client_id,
             "redirect_uri": self.client.redirect_uri,
             "response_type": "code",
-            "scope": SCOPES,
+            "scope": " ".join([*BASE_SCOPES, *scopes]),
             "access_type": "offline",
             "prompt": "consent",
             "include_granted_scopes": "true",
@@ -154,6 +232,8 @@ class Google:
     # --- tokens --------------------------------------------------------------------------------
 
     def _token_call(self, data: dict[str, str]) -> dict[str, Any]:
+        if self.client is None:
+            raise GoogleError(409, "GOOGLE_NOT_SET_UP", "Google 연결 정보가 아직 없어요")
         form = {"client_id": self.client.client_id, "client_secret": self.client.client_secret}
         try:
             r = self._http.post(TOKEN_URL, data=form | data, timeout=15)
@@ -172,17 +252,22 @@ class Google:
             raise GoogleError(502, "GOOGLE_REJECTED", "Google이 요청을 받지 않았어요")
         return body
 
-    def exchange(self, code: str) -> dict[str, Any]:
-        """The login to keep: {refresh_token, email, scope}."""
+    def exchange(self, code: str, scopes: list[str]) -> dict[str, Any]:
+        """The login to keep: {refresh_token, email, scope}. Every scope the agent needs must
+        have been granted (Google lets people untick them)."""
         body = self._token_call(
             {
                 "code": code,
                 "grant_type": "authorization_code",
-                "redirect_uri": self.client.redirect_uri,
+                "redirect_uri": self.redirect_uri,
             }
         )
-        if CALENDAR_SCOPE not in str(body.get("scope", "")).split():
-            raise GoogleError(422, "GOOGLE_SCOPE_MISSING", "캘린더 읽기 권한을 허용해 주세요")
+        granted = str(body.get("scope", "")).split()
+        missing = [SCOPE_NAMES.get(s, s) for s in scopes if s not in granted]
+        if missing:
+            raise GoogleError(
+                422, "GOOGLE_SCOPE_MISSING", f"{', '.join(missing)} 권한을 허용해 주세요"
+            )
         refresh = body.get("refresh_token")
         if not isinstance(refresh, str) or not refresh:
             raise GoogleError(502, "GOOGLE_NO_REFRESH_TOKEN", "Google 계정을 다시 연결해 주세요")
@@ -200,7 +285,7 @@ class Google:
         except (IndexError, ValueError, binascii.Error):
             return None
         issuer = claims.get("iss") in ("accounts.google.com", "https://accounts.google.com")
-        if not issuer or claims.get("aud") != self.client.client_id:
+        if not issuer or self.client is None or claims.get("aud") != self.client.client_id:
             return None
         email = claims.get("email")
         return email[:200] if isinstance(email, str) else None
@@ -256,6 +341,9 @@ class StartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     connection_id: Annotated[str, Field(max_length=32)] | None = None
     agent_id: Annotated[str, Field(pattern=ID)] | None = None
+    return_to: Literal["cloud", "home"] | None = Field(
+        default=None, description="the app the person comes back to (the callback says it)"
+    )
 
     @model_validator(mode="after")
     def _one(self) -> "StartRequest":
@@ -279,6 +367,21 @@ class GoogleConnected(BaseModel):
     connection_id: str | None = Field(description="None: kept until the agent is connected")
     settings_status: dict[str, dict[str, Any]]
     delivered: str | None = None
+    return_to: str | None = None
+
+
+class SetupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: Annotated[str, Field(max_length=200)]
+    client_secret: Annotated[str, Field(max_length=200)]
+
+
+class SetupOut(BaseModel):
+    configured: bool
+    source: Literal["env", "hub"] | None
+    redirect_uri: str
+    scopes: list[str]
+    set_by: str | None = None
 
 
 class TokenOut(BaseModel):
@@ -291,15 +394,63 @@ def install(app: FastAPI, routes: Routes) -> None:
     bearer = HTTPBearer(auto_error=False)
     Cred = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
-    def configured() -> Google:
+    def hub_google() -> Google:
         if routes.google is None:
             raise problem(
                 503,
                 "GOOGLE_NOT_CONFIGURED",
-                "Google 계정 연결이 설정되지 않았어요 (GOOGLE_OAUTH_CLIENT_ID, "
-                "GOOGLE_OAUTH_CLIENT_SECRET, HUB_SECRET)",
+                "Google 계정 연결을 쓰려면 허브에 HUB_SECRET이 있어야 해요",
             )
         return routes.google
+
+    def configured(db: Session) -> Google:
+        google = hub_google()
+        if google.load(db) is None:
+            raise problem(
+                409,
+                "GOOGLE_NOT_SET_UP",
+                "Google 연결 정보가 아직 없어요. 클라이언트 ID와 보안 비밀번호를 넣어 주세요",
+            )
+        return google
+
+    def setup_out(google: Google | None, db: Session) -> SetupOut:
+        client = google.load(db) if google is not None else None
+        return SetupOut(
+            configured=client is not None,
+            source=None
+            if google is None or client is None
+            else ("env" if google.from_env else "hub"),
+            redirect_uri=google.redirect_uri if google is not None else "",
+            scopes=list(GOOGLE_SCOPES),
+            set_by=None if google is None or google.from_env else google.set_by,
+        )
+
+    @app.get("/oauth/google/setup")
+    def google_setup(db: DB, who: User) -> SetupOut:
+        """Whether the Hub can sign people in with Google now (never the client's values)."""
+        return setup_out(routes.google, db)
+
+    @app.put("/oauth/google/setup")
+    def set_google_setup(body: SetupIn, db: DB, who: User) -> SetupOut:
+        """Set the Google OAuth client once, from the screens (sealed; never shown again)."""
+        google = hub_google()
+        if google.from_env:
+            raise problem(409, "CONFIGURED_BY_ENV", "Google 연결 정보는 서버 환경에 이미 있어요")
+        client_id, client_secret = body.client_id.strip(), body.client_secret.strip()
+        if not CLIENT_ID.match(client_id) or not 10 <= len(client_secret) <= 100:
+            raise problem(
+                422,
+                "BAD_CLIENT",
+                "클라이언트 ID(....apps.googleusercontent.com)와 보안 비밀번호를 확인해 주세요",
+            )
+        google.load(db)
+        replacing = google.client is not None and google.set_by not in (None, who.id)
+        if replacing and routes.member_id(who.id):
+            raise problem(403, "NOT_SETTER", "처음 넣은 사람만 바꿀 수 있어요")
+        google.store(db, client_id, client_secret, who.id)
+        audit(db, who.id, "google_setup", None, detail="client set through the Hub")
+        db.commit()
+        return setup_out(google, db)
 
     def active(db: Session, connection_id: str) -> tuple[ConnectionRow, AgentRow]:
         conn = db.get(ConnectionRow, connection_id)
@@ -313,24 +464,39 @@ def install(app: FastAPI, routes: Routes) -> None:
     @app.post("/oauth/google/start")
     def google_start(body: StartRequest, db: DB, who: User) -> StartOut:
         """Where to send the person to sign in with Google, for a connection they made or for an
-        agent they are about to connect."""
-        google = configured()
+        agent they are about to connect. It asks for the agent's read-only scopes."""
+        google = configured(db)
         if body.connection_id is not None:
-            conn, _ = active(db, body.connection_id)
+            conn, row = active(db, body.connection_id)
             may_change(routes, conn, who)
-            url = google.start_url(who.id, connection_id=conn.id, agent_id=None)
+            entry = google_entry(row)
+            assert entry is not None
+            url = google.start_url(
+                who.id,
+                connection_id=conn.id,
+                agent_id=None,
+                scopes=scopes_of(entry),
+                return_to=body.return_to,
+            )
         else:
             row = routes.seen(db, body.agent_id, who)
-            if google_entry(row) is None:
+            entry = google_entry(row)
+            if entry is None:
                 raise problem(422, "NO_GOOGLE_SETTING", f"{row.id} asks for no Google account")
-            url = google.start_url(who.id, connection_id=None, agent_id=row.id)
+            url = google.start_url(
+                who.id,
+                connection_id=None,
+                agent_id=row.id,
+                scopes=scopes_of(entry),
+                return_to=body.return_to,
+            )
         return StartOut(url=url)
 
     @app.post("/oauth/google/callback")
     def google_callback(body: CallbackRequest, db: DB, who: MaybeUser) -> GoogleConnected:
         """Agent Cloud forwards Google's {code, state} here. The person is the one in the signed
         state (their session, when the screen sends it, must be the same)."""
-        google = configured()
+        google = configured(db)
         state = google.read_state(body.state)
         user = str(state.get("u"))
         if who is not None and who.id != user:
@@ -344,12 +510,13 @@ def install(app: FastAPI, routes: Routes) -> None:
             if row is None or row.removed or google_entry(row) is None:
                 raise problem(404, "UNKNOWN_AGENT", "that agent is gone")
         google.use_state(state)
-        try:
-            login = google.exchange(body.code)
-        except GoogleError as e:
-            raise problem(e.status, e.reason_code, e.message) from e
         entry = google_entry(row)
         assert entry is not None
+        try:
+            login = google.exchange(body.code, scopes_of(entry))
+        except GoogleError as e:
+            raise problem(e.status, e.reason_code, e.message) from e
+        back = state.get("r") if state.get("r") in ("cloud", "home") else None
         if conn is None:
             google.save_pending(db, row.id, user, login)
             audit(db, user, "google", row.id, detail="signed in before connecting")
@@ -359,6 +526,7 @@ def install(app: FastAPI, routes: Routes) -> None:
                 agent_id=row.id,
                 connection_id=None,
                 settings_status=routes.settings.status(row, values, show_email=True),
+                return_to=back,
             )
         values = routes.settings.values(conn)
         values[entry.name] = login
@@ -371,6 +539,7 @@ def install(app: FastAPI, routes: Routes) -> None:
             connection_id=conn.id,
             settings_status=routes.settings.status(row, values, show_email=True),
             delivered=routes.deliver(row, conn),
+            return_to=back,
         )
 
     @app.get("/connections/{connection_id}/oauth/google/token")
@@ -381,7 +550,7 @@ def install(app: FastAPI, routes: Routes) -> None:
         given = token_hash(cred.credentials) if cred is not None else None
         if conn is None or not conn.active or given is None or conn.token_hash != given:
             raise problem(401, "UNAUTHORIZED", "only the connected agent itself, with its token")
-        google = configured()
+        google = configured(db)
         row = db.get(AgentRow, conn.agent_id)
         entry = google_entry(row) if row is not None else None
         if row is None or entry is None:

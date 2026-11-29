@@ -41,6 +41,8 @@ HUB: list[Rule] = [
     # connection settings and the Google account connection (docs/evening-scenario.md 7)
     ("PUT", f"/connections/{HEX}/settings"),
     ("POST", "/oauth/google/(start|callback)"),
+    ("GET", "/oauth/google/setup"),  # whether the Google client is set (never its values)
+    ("PUT", "/oauth/google/setup"),  # set it once from the screens (sealed by the Hub)
     ("GET", f"/connections/{HEX}/oauth/google/token"),
     # agents and the home's runtime
     ("POST", "/tokens/verify"),

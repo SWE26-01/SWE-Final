@@ -43,6 +43,12 @@ SettingName = Annotated[str, Field(pattern=SETTING_NAME)]
 SettingValue = Annotated[str, Field(max_length=VALUE_MAX)]
 
 
+# The Google permissions an agent's login may ask for: read-only Calendar and Gmail.
+CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+GOOGLE_SCOPES = (CALENDAR_SCOPE, GMAIL_SCOPE)
+
+
 class SettingSpec(BaseModel):
     """One entry of an agent's `settings_schema`."""
 
@@ -56,6 +62,10 @@ class SettingSpec(BaseModel):
     unsupported: bool = Field(
         default=False, description="asked by the agent's card in a way the Hub cannot fill"
     )
+    scopes: list[str] | None = Field(
+        default=None,
+        description="a Google login: the read-only permissions it asks for (default: Calendar)",
+    )
 
     @model_validator(mode="after")
     def _provider(self) -> "SettingSpec":
@@ -63,7 +73,17 @@ class SettingSpec(BaseModel):
             raise ValueError("an oauth setting needs provider google (or unsupported)")
         if self.type != "oauth" and self.provider is not None:
             raise ValueError("only an oauth setting has a provider")
+        if self.scopes is not None:
+            if self.provider != "google":
+                raise ValueError("only a Google login has scopes")
+            unknown = [s for s in self.scopes if s not in GOOGLE_SCOPES]
+            if unknown or not self.scopes or len(set(self.scopes)) != len(self.scopes):
+                raise ValueError(f"scopes must be some of {', '.join(GOOGLE_SCOPES)}")
         return self
+
+    def google_scopes(self) -> list[str]:
+        """What this Google login asks Google for (agents registered without scopes: Calendar)."""
+        return list(self.scopes or [CALENDAR_SCOPE])
 
 
 def _unique(specs: list[SettingSpec]) -> list[SettingSpec]:

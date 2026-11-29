@@ -570,6 +570,8 @@ def create_app(
     )
     sealer = Sealer(options.hub_secret) if options.hub_secret else None
     conn_settings = ConnectionSettings(sealer)
+    # Google login: with HUB_SECRET always (the client may come from the environment or be set
+    # once through the screens, PUT /oauth/google/setup).
     google = (
         oauth.Google(
             options.google,
@@ -577,8 +579,9 @@ def create_app(
             sealer,
             httpx.Client(transport=options.google_transport),
             clock=options.clock,
+            redirect_uri=options.google_redirect_uri,
         )
-        if options.google and options.hub_secret and sealer
+        if options.hub_secret and sealer
         else None
     )
     a2a = httpx.Client(transport=options.a2a_transport)

@@ -14,7 +14,7 @@ from test_hub_settings import SECRET, FakeRuntime, coach
 
 from agenthub.context import GoogleClient, Options
 from agenthub.main import create_app
-from agenthub.oauth import CALENDAR_SCOPE, TOKEN_URL
+from agenthub.oauth import CALENDAR_SCOPE, GMAIL_SCOPE, TOKEN_URL
 from homeconfig import load_config
 
 CONFIG = load_config(env=ENV)
@@ -278,19 +278,124 @@ def test_the_calendar_scope_must_be_granted(hub, google):
     assert r.status_code == 422 and r.json()["detail"]["reason_code"] == "GOOGLE_SCOPE_MISSING"
 
 
-def test_without_a_google_client_the_routes_say_so():
+def test_without_a_google_client_the_screens_are_asked_for_one():
     app = create_app(CONFIG, "sqlite://", sync_cards=False, options=Options(hub_secret=SECRET))
     with TestClient(app) as hub:
         hub.post("/agents", json=coach(settings_schema=GOOGLE_SCHEMA), headers=STUDIO)
         r = hub.post("/oauth/google/start", json={"agent_id": "coach"}, headers=USER)
+        assert r.status_code == 409 and r.json()["detail"]["reason_code"] == "GOOGLE_NOT_SET_UP"
+        assert callback(hub, "s.t", who=USER).status_code == 409
+        setup = hub.get("/oauth/google/setup", headers=USER).json()
+        assert setup["configured"] is False and setup["source"] is None
+        assert setup["redirect_uri"].endswith("/api/oauth/google/callback")
+        assert CALENDAR_SCOPE in setup["scopes"] and GMAIL_SCOPE in setup["scopes"]
+    no_secret = create_app(CONFIG, "sqlite://", sync_cards=False, options=Options())
+    with TestClient(no_secret) as hub:
+        hub.post("/agents", json=coach(settings_schema=GOOGLE_SCHEMA), headers=STUDIO)
+        r = hub.post("/oauth/google/start", json={"agent_id": "coach"}, headers=USER)
         assert r.status_code == 503 and r.json()["detail"]["reason_code"] == "GOOGLE_NOT_CONFIGURED"
-        assert callback(hub, "s.t", who=USER).status_code == 503
     assert Options.from_env({"GOOGLE_OAUTH_CLIENT_ID": "x"}).google is None  # needs the secret
     env = {"GOOGLE_OAUTH_CLIENT_ID": "x", "GOOGLE_OAUTH_CLIENT_SECRET": "y", "HUB_SECRET": "s"}
     opts = Options.from_env(env)
     assert opts.google is not None and opts.google.redirect_uri.endswith(
         "/api/oauth/google/callback"
     )
+    assert (
+        Options.from_env({"GOOGLE_OAUTH_REDIRECT_URI": "https://x.example/cb"}).google_redirect_uri
+        == "https://x.example/cb"
+    )
+
+
+STORED = GoogleClient(
+    "1234567890-abcdefg.apps.googleusercontent.com",
+    "stored-secret-123456",
+    "https://cloud.example/api/oauth/google/callback",
+)
+
+
+class StoredGoogle:
+    """The token endpoint for the client set through the Hub; `scope` is what Google grants."""
+
+    def __init__(self, scope: str) -> None:
+        self.scope = scope
+        self.seen: list[dict[str, str]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        self.seen.append(form)
+        assert (form["client_id"], form["client_secret"]) == (
+            STORED.client_id,
+            STORED.client_secret,
+        )
+        claims = {"iss": "https://accounts.google.com", "aud": STORED.client_id, "email": EMAIL}
+        part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "ya29.stored",
+                "expires_in": 3599,
+                "refresh_token": REFRESH,
+                "scope": self.scope,
+                "id_token": f"h.{part}.s",
+            },
+        )
+
+
+def test_the_client_is_set_once_through_the_hub_and_asks_for_the_agents_scopes(caplog):
+    caplog.set_level(logging.DEBUG)
+    fake = StoredGoogle(f"openid email {GMAIL_SCOPE}")
+    opts = Options(
+        hub_secret=SECRET,
+        google_transport=httpx.MockTransport(fake),
+        google_redirect_uri=STORED.redirect_uri,
+    )
+    gmail = [{**GOOGLE_SCHEMA[0], "label": "Google 계정 (Gmail 읽기)", "scopes": [GMAIL_SCOPE]}]
+    with TestClient(create_app(CONFIG, "sqlite://", sync_cards=False, options=opts)) as hub:
+        assert (
+            hub.post("/agents", json=coach(settings_schema=gmail), headers=STUDIO).status_code
+            == 201
+        )
+        bad = hub.put(
+            "/oauth/google/setup", json={"client_id": "x", "client_secret": "y"}, headers=USER
+        )
+        assert bad.status_code == 422 and bad.json()["detail"]["reason_code"] == "BAD_CLIENT"
+        alice = signup(hub, "alice")
+        body = {"client_id": STORED.client_id, "client_secret": STORED.client_secret}
+        r = hub.put("/oauth/google/setup", json=body, headers=alice)
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["configured"] is True and out["source"] == "hub" and out["set_by"] == "alice"
+        assert STORED.client_secret not in r.text and STORED.client_id not in r.text
+        bob = signup(hub, "bob")
+        taken = hub.put("/oauth/google/setup", json=body, headers=bob)
+        assert taken.status_code == 403 and taken.json()["detail"]["reason_code"] == "NOT_SETTER"
+        assert hub.put("/oauth/google/setup", json=body, headers=USER).status_code == 200  # config
+        query = start(hub, USER, agent_id="coach", return_to="home")
+        assert query["client_id"] == STORED.client_id and GMAIL_SCOPE in query["scope"].split()
+        assert CALENDAR_SCOPE not in query["scope"].split()  # only what the agent asks for
+        r = callback(hub, query["state"])
+        assert r.status_code == 200, r.text
+        assert r.json()["return_to"] == "home" and r.json()["connection_id"] is None
+        # Google let the person untick Gmail: the login is refused, saying which permission.
+        fake.scope = f"openid email {CALENDAR_SCOPE}"
+        r = callback(hub, start(hub, USER, agent_id="coach")["state"])
+        assert r.status_code == 422 and "Gmail 읽기" in r.json()["detail"]["message"]
+        r = hub.post(
+            "/agents",
+            json=coach(
+                id="odd",
+                settings_schema=[{**GOOGLE_SCHEMA[0], "scopes": ["https://mail.google.com/"]}],
+            ),
+            headers=STUDIO,
+        )
+        assert r.status_code == 422  # only the read-only scopes the Hub knows
+    lines = [rec.getMessage() for rec in caplog.records]
+    assert not any(STORED.client_secret in line or REFRESH in line for line in lines)
+    env_opts = Options(hub_secret=SECRET, google=CLIENT)
+    with TestClient(create_app(CONFIG, "sqlite://", sync_cards=False, options=env_opts)) as hub:
+        r = hub.put("/oauth/google/setup", json=body, headers=USER)
+        assert r.status_code == 409 and r.json()["detail"]["reason_code"] == "CONFIGURED_BY_ENV"
+        assert hub.get("/oauth/google/setup", headers=USER).json()["source"] == "env"
 
 
 def test_codes_tokens_and_addresses_never_reach_the_logs(hub, caplog):

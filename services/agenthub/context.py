@@ -60,6 +60,9 @@ class Options:
     home_runner_url: str | None = None
     studio_url: str | None = None
     google: GoogleClient | None = None
+    # Where Google sends the person back (Agent Cloud's callback route), also for a client set
+    # through the Hub (PUT /oauth/google/setup) rather than the environment.
+    google_redirect_uri: str = DEFAULT_REDIRECT
     # HUB_PARTNER_HOSTS: agents the Hub handed their token to; it signs its calls to them with
     # Bearer hub_key (spec/home-a2a.md 6), chats included.
     partner_hosts: frozenset[str] = frozenset()
@@ -97,6 +100,7 @@ class Options:
         )
         partners = env.get("HUB_PARTNER_HOSTS") or ""
         return cls(
+            google_redirect_uri=env.get("GOOGLE_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT,
             hub_secret=env.get("HUB_SECRET") or None,
             home_runner_url=env.get("HUB_HOME_RUNNER_URL") or None,
             studio_url=env.get("HUB_STUDIO_URL") or None,
