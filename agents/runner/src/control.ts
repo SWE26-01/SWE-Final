@@ -263,7 +263,7 @@ export function createRunner(o: RunnerOptions) {
   }
 
   async function chat(body: any): Promise<ChatResult> {
-    const { id, session, message, images } = body ?? {};
+    const { id, session, message, images, turn } = body ?? {};
     if (typeof message !== "string" || !message.trim() || message.length > 2000) throw new HttpError(400, "bad message");
     const badImages = checkImages(images);
     if (badImages) throw new HttpError(400, badImages);
@@ -274,7 +274,9 @@ export function createRunner(o: RunnerOptions) {
     const agent = e.kind === "light" ? e.light.chatAgent("user") : e.hosted.chatAgent;
     const user = typeof session === "string" && SESSION.test(session) ? session : "hub";
     // The same session as the agent's own chat endpoint with user "conv:<session>" (what OpenClaw used).
-    return o.chat.turn(agent, { session: `conv:${user}`, messages: [{ role: "user", content: message }], images });
+    // The Hub's turn of this message (LG Home Agent's list_agent_cards and ask_agent use it).
+    const asTurn = typeof turn === "string" && /^[a-z0-9-]{8,64}$/.test(turn) ? turn : undefined;
+    return o.chat.turn(agent, { session: `conv:${user}`, messages: [{ role: "user", content: message }], images, turn: asTurn });
   }
 
   async function run(id: string): Promise<RoutineRun | { status: number }> {

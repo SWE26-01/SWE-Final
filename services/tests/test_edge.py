@@ -45,6 +45,9 @@ def outside(headers: dict[str, str]) -> dict[str, str]:
         (edge.HUB, "GET", "/auth/kakao/start", False),
         (edge.HUB, "PUT", "/oauth/google/setup", True),
         (edge.HUB, "DELETE", "/oauth/google/setup", False),
+        (edge.HUB, "GET", "/turns/0123abcd-ef", True),  # the screen asks who is talking
+        (edge.HUB, "GET", "/turns/0123abcd-ef/cards", False),  # LG Home Agent, inside the cloud
+        (edge.HUB, "POST", "/turns/0123abcd-ef/ask", False),
         (edge.HUB, "POST", "/inbox/0a1b2c/accept", True),
         (edge.HUB, "POST", "/scenarios/evening/play", True),
         (edge.HUB, "GET", "/runtime/acl/workout", True),

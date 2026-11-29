@@ -1,10 +1,11 @@
 "use client"
 
 // One agent, in a sheet over whatever the person was looking at (a bottom drawer on phones):
-// overview (devices, shared state, who made it, routine), chat, connection (approve permissions,
+// what it can do (the skills of its A2A Agent Card; first when it has any), overview (devices,
+// shared state, who made it, routine), chat, connection (approve permissions,
 // give the settings it needs, connect, hand devices over, disconnect), settings and activity (Hub
 // record + Collector request flows). Both apps use it: Agent Cloud and the smart home app.
-import { Check, Clock, Loader2, Lock, LogIn, Share2, Trash2 } from "lucide-react"
+import { BadgeCheck, Camera, Check, Clock, Loader2, Lock, LogIn, Share2, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -459,6 +460,51 @@ export function RoutineRun({ agent, onChanged }: { agent: Agent; onChanged: () =
   )
 }
 
+/** What the agent can do, as its A2A Agent Card says: one numbered card per skill, its example
+ * requests (a tap tries one in the 대화 tab) and whether it takes photos. */
+function Abilities({ agent, onTry }: { agent: Agent; onTry?: (example: string) => void }) {
+  const skills = agent.abilities ?? []
+  if (skills.length === 0) return <p className="text-sm text-muted-foreground">이 에이전트의 Agent Card에는 기능 설명이 없어요.</p>
+  return (
+    <div className="grid gap-3">
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <BadgeCheck className="size-3.5 text-primary" strokeWidth={1.75} />
+        A2A Agent Card에 적힌 기능 {skills.length}가지
+      </p>
+      <ol className="grid gap-2">
+        {skills.map((s, i) => (
+          <li key={`${s.name}-${i}`} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
+            <span className="grid size-7 place-items-center rounded-full bg-primary/10 text-sm font-medium text-primary tabular-nums">{i + 1}</span>
+            <div className="grid min-w-0 gap-1.5 break-keep">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[15px] font-medium">{s.name}</span>
+                {s.photos && (
+                  <Badge variant="secondary" className="gap-1 font-normal"><Camera className="size-3" />사진</Badge>
+                )}
+              </div>
+              {s.description && <p className="text-sm leading-relaxed text-muted-foreground">{s.description}</p>}
+              {s.examples.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {s.examples.map((e) =>
+                    onTry ? (
+                      <button key={e} type="button" onClick={() => onTry(e)} className="rounded-full border bg-background px-3 py-1 text-xs transition-colors hover:border-primary/40 hover:text-primary">
+                        “{e}”
+                      </button>
+                    ) : (
+                      <span key={e} className="rounded-full border px-3 py-1 text-xs text-muted-foreground">“{e}”</span>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {agent.card_url && <p className="truncate font-mono text-[11px] text-muted-foreground" title={agent.card_url}>{agent.card_url}</p>}
+    </div>
+  )
+}
+
 function Overview({ agent, devices, onChanged }: { agent: Agent; devices?: Device[] | null; onChanged: () => void }) {
   const reads = agent.permissions.filter((p) => p.startsWith("context:")).map((p) => permission(p, devices))
   return (
@@ -542,9 +588,12 @@ function saveChat(id: string, messages: unknown[]) {
 }
 
 /** Talk with a connected agent (Hub POST /agents/{id}/chat). Kept only in this browser. */
-export function AgentChat({ agent, fullHeight = false, activity }: { agent: Agent; fullHeight?: boolean; activity?: string[] }) {
+export function AgentChat({ agent, fullHeight = false, activity, draft }: { agent: Agent; fullHeight?: boolean; activity?: string[]; draft?: string }) {
   const [messages, setMessages] = useState<{ from: "me" | "agent"; text: string }[]>([])
-  const [text, setText] = useState("")
+  const [text, setText] = useState(draft ?? "")
+  useEffect(() => {
+    if (draft) setText(draft) // an example tapped on the 기능 tab
+  }, [draft])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Error | null>(null)
   const end = useRef<HTMLDivElement>(null)
@@ -660,11 +709,11 @@ function Activity({ agentId, agents, devices }: { agentId: string; agents?: Agen
   )
 }
 
-export type AgentTab = "overview" | "chat" | "connect" | "settings" | "activity"
+export type AgentTab = "abilities" | "overview" | "chat" | "connect" | "settings" | "activity"
 
 /** Open with an agent id; close with onClose. */
 export function AgentSheet({
-  agentId, agents, devices, online, initialTab = "overview", allowChat = true, onClose, onChanged,
+  agentId, agents, devices, online, initialTab, allowChat = true, onClose, onChanged,
 }: {
   agentId: string
   agents?: Agent[] | null
@@ -677,11 +726,21 @@ export function AgentSheet({
 }) {
   const mobile = useIsMobile()
   const { data: agent, error, reload } = useApi<Agent>(`hub/agents/${agentId}`, { interval: 5000 })
-  const [tab, setTab] = useState<AgentTab>(initialTab)
+  const [chosen, setTab] = useState<AgentTab | undefined>(initialTab)
+  const [draft, setDraft] = useState<string>()
   const changed = () => {
     void reload()
     onChanged()
   }
+  // What it can do comes first when its card says; else the overview.
+  const tab: AgentTab = chosen ?? ((agent?.abilities?.length ?? 0) > 0 ? "abilities" : "overview")
+  const canChat = Boolean(agent && allowChat && (agent.origin !== "external" || agent.connected))
+  const tryExample = canChat
+    ? (example: string) => {
+        setDraft(example)
+        setTab("chat")
+      }
+    : undefined
   const title = agent ? displayName(agent) : error ? "에이전트" : "불러오는 중…"
   const head = (
     <div className="flex items-center gap-3 text-left">
@@ -706,6 +765,7 @@ export function AgentSheet({
           </div>
           <Tabs value={tab} onValueChange={(v) => setTab(v as AgentTab)}>
             <TabsList className="w-full">
+              {(agent.abilities?.length ?? 0) > 0 && <TabsTrigger value="abilities">기능</TabsTrigger>}
               <TabsTrigger value="overview">개요</TabsTrigger>
               {/* the Hub chats with home and Studio agents, and with external A2A agents once connected */}
               {allowChat && (agent.origin !== "external" || agent.connected) && <TabsTrigger value="chat">대화</TabsTrigger>}
@@ -713,8 +773,9 @@ export function AgentSheet({
               {agent.connected && (agent.settings_schema?.length ?? 0) > 0 && <TabsTrigger value="settings">설정</TabsTrigger>}
               <TabsTrigger value="activity">활동</TabsTrigger>
             </TabsList>
+            <TabsContent value="abilities" className="pt-3"><Abilities agent={agent} onTry={tryExample} /></TabsContent>
             <TabsContent value="overview" className="pt-3"><Overview agent={agent} devices={devices} onChanged={changed} /></TabsContent>
-            {allowChat && <TabsContent value="chat" className="pt-3"><AgentChat agent={agent} /></TabsContent>}
+            {allowChat && <TabsContent value="chat" className="pt-3"><AgentChat agent={agent} draft={draft} /></TabsContent>}
             <TabsContent value="connect" className="pt-3">
               {agent.removed ? <p className="text-sm text-muted-foreground">삭제된 에이전트예요.</p> : <ConnectPanel agent={agent} devices={devices} agents={agents} onChanged={changed} />}
             </TabsContent>

@@ -37,6 +37,7 @@ import asyncio
 import logging
 import os
 import secrets
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -64,7 +65,7 @@ from agenthub.partners import Partners
 from agenthub.reconcile import hand_back, hand_over, seed_platform_agents
 from agenthub.registry import add_agent
 from agenthub.router import ROOT as HOME_AGENT
-from agenthub.router import Candidate, Decision, Router, agent_words, best_skill, candidate
+from agenthub.router import Candidate, Router, candidate
 from agenthub.runtime_client import NOT_DEPLOYED, RuntimeClient, StudioFiles
 from agenthub.scenario import register_scenarios
 from agenthub.settings import (
@@ -92,6 +93,7 @@ from agenthub.store import (
     renew_agent,
     token_hash,
 )
+from agenthub.turns import Turn, Turns
 from common.auth import make_auth
 from common.cors import allow_dashboards
 from common.db import add_missing_columns, database_url, ensure_database, make_engine
@@ -165,6 +167,9 @@ Photo = Annotated[
 ]
 
 
+TurnId = Annotated[str, Field(pattern=r"^[a-z0-9-]{8,64}$")]
+
+
 class RouteRequest(_In):
     message: Annotated[str, Field(min_length=1, max_length=2000)]
     photos: Annotated[int, Field(ge=0, le=3)] = Field(
@@ -181,6 +186,11 @@ class ChatRequest(RouteRequest):
     images: Annotated[list[Photo], Field(max_length=3)] = Field(
         default_factory=list,
         description="photos with the message, for the agent that answers (never stored or logged)",
+    )
+    turn: TurnId | None = Field(
+        default=None,
+        description="POST /agents/root/chat: the screen's id for this message's turn, so it can "
+        "ask GET /turns/{id} who is talking while it waits",
     )
 
 
@@ -210,6 +220,67 @@ class TraceStep(BaseModel):
     to: str
     kind: str = Field(description="route, catalog, connect, a2a, chat, records, context, rule ...")
     label: str
+
+
+class CardSkillView(BaseModel):
+    name: str
+    description: str = ""
+    examples: list[str] = []
+    photos: bool = False
+
+
+class AgentCardView(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    skills: list[CardSkillView] = []
+
+
+class TurnCards(BaseModel):
+    agents: list[AgentCardView]
+
+
+def card_skills(card: dict[str, Any] | None) -> list[CardSkillView]:
+    """An A2A Agent Card's skills as people (and LG Home Agent) read them: name, description,
+    examples and whether it takes photos; the machine tags (request:, context:, field: ...) are
+    left out."""
+    skills = []
+    for s in (card or {}).get("skills") or []:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str):
+            continue
+        examples = [e[:80] for e in s.get("examples") or [] if isinstance(e, str)][:4]
+        modes = [m for m in s.get("inputModes") or [] if isinstance(m, str)]
+        skills.append(
+            CardSkillView(
+                name=s["name"][:80],
+                description=str(s.get("description") or "")[:300],
+                examples=examples,
+                photos=any(m.startswith("image/") for m in modes),
+            )
+        )
+    return skills[:12]
+
+
+class AskIn(_In):
+    agent_id: AgentId
+    request: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class HomeChange(BaseModel):
+    change: str = Field(description='in the devices\' words, e.g. "침실 에어컨 온도 26"')
+    done: bool
+    reason_code: str | None = None
+
+
+class AskOut(BaseModel):
+    agent_id: str
+    agent_name: str | None = None
+    answered: bool
+    reason: str | None = Field(default=None, description="why it did not answer")
+    home: list[HomeChange] = Field(
+        default_factory=list, description="the device changes it asked LG Home Agent for"
+    )
+    note: str | None = None
 
 
 class ConsultedAnswer(BaseModel):
@@ -243,10 +314,10 @@ class ChatReply(BaseModel):
         description="POST /agents/root/chat: how the answer came about, in order (the Hub's "
         "steps and the answering agent's own)",
     )
-    consulted: ConsultedAnswer | None = Field(
-        default=None,
-        description="POST /agents/root/chat: the agent that answered the person first; `reply` "
-        "is then LG Home Agent's closing answer (the screens show both, this one first)",
+    consulted: list[ConsultedAnswer] = Field(
+        default_factory=list,
+        description="POST /agents/root/chat: the agents LG Home Agent asked and their answers to "
+        "the person, in order (shown before LG Home Agent's own `reply`)",
     )
 
 
@@ -319,6 +390,10 @@ class AgentOut(BaseModel):
     starred: bool = Field(default=False, description="starred by the caller")
     installs: int = Field(default=0, description="how many times it was connected")
     card_url: str | None = Field(default=None, description="where its Agent Card is")
+    abilities: list[CardSkillView] = Field(
+        default_factory=list,
+        description="what it can do: the skills of its A2A Agent Card (the screens' 기능 tab)",
+    )
     a2a_url: str | None = Field(default=None, description="its A2A JSON-RPC endpoint")
     settings_schema: list[dict] = Field(
         default_factory=list, description="what its person fills in when connecting it"
@@ -489,6 +564,7 @@ def _agent_out(row: AgentRow, conn: ConnectionRow | None, view: View | None = No
         starred=row.id in v.starred,
         installs=v.installs.get(row.id, 0),
         card_url=row.card_url or (row.url.rstrip("/") + CARD_PATH if row.url else None),
+        abilities=card_skills(row.card),
         a2a_url=row.a2a_url or (row.url.rstrip("/") + "/a2a/v1" if row.url else None),
         settings_schema=row.settings_schema or [],
         settings_status=v.settings(row, conn) if v.settings is not None else None,
@@ -646,7 +722,8 @@ def create_app(
     auth = make_auth(config)
     hub_options = hub_options or HubOptions()  # evening scenario settings (agenthub/options.py)
     partners = Partners(hub_options, agents_host)
-    router = Router.from_options(hub_options)  # who answers in LG Home Agent's chat
+    router = Router.from_options(hub_options)  # POST /agents/root/route, and the person's hint
+    turns = Turns()  # the phone chat's messages on their way through LG Home Agent
 
     def _hub_issued(row: AgentRow) -> None:
         """A partner agent (HUB_PARTNER_HOSTS) authenticates its callers with the token the Hub
@@ -1161,11 +1238,11 @@ def create_app(
     def chat_with_agent(agent_id: str, body: ChatRequest, db: DB, who: User) -> ChatReply:
         """One chat turn with a connected agent, as this person (their own conversation with it):
         the home's agents through the home runner, Studio's through their runtime, external ones
-        over A2A (chat.py). POST /agents/root/chat is routed: the Hub picks who answers
-        (`routed_chat`). The message and the reply are not stored or logged here."""
+        over A2A (chat.py). POST /agents/root/chat goes to LG Home Agent, which asks the other
+        agents itself (`door_chat`). The message and the reply are not stored or logged here."""
         row = seen_agent(db, agent_id, who)
         if row.id == HOME_AGENT:
-            return routed_chat(db, row, who, body.message, body.agent_id, body.images)
+            return door_chat(db, row, who, body.message, body.images, body.turn)
         conn = active_connection(db, agent_id)
         if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {agent_id} first")
@@ -1238,143 +1315,149 @@ def create_app(
         """What the router reads: the words, and that photos come with them (never the photos)."""
         return f"{message}\n(사진 {photos}장을 함께 보냈어요)" if photos else message
 
-    def routed_chat(
+    def door_chat(
         db: Session,
         home: AgentRow,
         who: Caller,
         message: str,
-        given: str | None = None,
         images: list[str] | None = None,
+        turn_id: str | None = None,
     ) -> ChatReply:
-        """The home's main conversation: LG Home Agent answers, or the agent the router picks
-        (or `given`, what POST /agents/root/route told the screen, if the person may see it),
-        connected for the person first if it is not yet (`auto_connect`). `trace` says how."""
-        found = chat_candidates(db, who)
-        if given is not None and (given == home.id or given in found):
-            decision = Decision(given, "given")
-        else:
-            decision = router.route(
-                with_photos(message, len(images or [])), [c for _, c in found.values()], who.id
-            )
-        log.info("chat: %s answers (%s)", decision.agent, decision.kind)  # ids only
-        if decision.agent not in found:
-            conn = active_connection(db, home.id)
-            if conn is None:
-                raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
-            reply, state, _, _ = chats.turn(db, home, conn, who.id, message, images)
-            router.answered(who.id, home.id)
-            trace = [
-                step("hub", home.id, "route", "집 기기와 일상 대화는 LG Home Agent가 직접 답해요")
-            ]
-            return ChatReply(
-                reply=reply, state=state, agent_id=home.id, agent_name=home.name, trace=trace
-            )
-        row, card = found[decision.agent]
-        skill = best_skill(message, card)
-        trace = [
-            step("hub", row.id, "route", "앞의 대화를 이어 같은 에이전트에게 보냄")
-            if decision.kind == "hint"
-            else step(
-                "hub",
-                row.id,
-                "catalog",
-                f"Agent Card에서 '{skill}' 스킬을 찾음" if skill else "Agent Card를 보고 고름",
-            )
-        ]
-        added: list[ConnectedAgent] = []
-        conn = active_connection(db, row.id)
+        """The home's main conversation: every message goes to LG Home Agent first, in a turn
+        (agenthub/turns.py). LG Home Agent reads the A2A cards of the agents this person may use
+        and asks the one that fits (its door tools: GET /turns/{id}/cards, POST /turns/{id}/ask);
+        those agents' answers come back as `consulted` (shown to the person first) and
+        `reply` is LG Home Agent's own last word. `trace` says how."""
+        conn = active_connection(db, home.id)
         if conn is None:
-            conn = auto_connect(db, row, who)
-            if conn is None:
-                trace.append(step("hub", row.id, "connect", "설정이 필요해 연결하지 않음"))
-                return needs_setup(home, row, decision.reason, trace)
-            added.append(ConnectedAgent(id=row.id, name=row.name, permissions=conn.permissions))
-            trace.append(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
-        a2a = row.origin == "external"
-        trace.append(
-            step(HOME_AGENT, row.id, "a2a", "A2A SendMessage로 질문 전달")
-            if a2a
-            else step(HOME_AGENT, row.id, "chat", "에이전트 실행기로 질문 전달")
-        )
+            raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
+        turn = turns.open(turn_id or uuid.uuid4().hex, who, images or [])
         try:
-            reply, state, raw, asked = chats.turn(db, row, conn, who.id, message, images)
-        except HTTPException as e:
-            code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
-            if code in ("SETTINGS_MISSING", "GOOGLE_NOT_CONNECTED"):
-                trace[-1] = step("hub", row.id, "connect", "설정이 필요해 질문을 보내지 않음")
-                return needs_setup(home, row, decision.reason, trace, added)
-            raise
-        known = {"hub", HOME_AGENT, "user", *db.scalars(select(AgentRow.id))}
-        trace += [TraceStep.model_validate(s) for s in agent_steps(raw, known)]
-        trace.append(
-            step(row.id, HOME_AGENT, "a2a", f"답 ({state or '메시지'})")
-            if a2a
-            else step(row.id, HOME_AGENT, "chat", "답")
-        )
-        router.answered(who.id, row.id)
-        consulted = ConsultedAnswer(agent_id=row.id, agent_name=row.name, reply=reply, state=state)
-        closing = close_with_home(db, home, who, message, row, asked)
-        if closing is not None:  # every answer ends with LG Home Agent, the home's own agent
-            final, steps = closing
-            return ChatReply(
-                reply=final,
-                agent_id=home.id,
-                agent_name=home.name,
-                routed=True,
-                reason=decision.reason,
-                connected=added,
-                trace=trace + steps,
-                consulted=consulted,
-            )
+            reply, state, _, _ = chats.turn(db, home, conn, who.id, message, images, turn=turn.id)
+        finally:
+            turns.close(turn.id)
+        log.info("chat: %s asked %d agent(s)", home.id, len(turn.consulted))  # counts only
+        trace = [
+            step("hub", home.id, "route", "모든 요청은 LG Home Agent가 먼저 받아요"),
+            *turn.steps,
+        ]
+        if turn.consulted:
+            trace.append(step(home.id, "user", "chat", "LG Home Agent가 결과를 모아 마지막 답"))
         return ChatReply(
             reply=reply,
             state=state,
-            agent_id=row.id,
-            agent_name=row.name,
-            routed=True,
-            reason=decision.reason,
-            connected=added,
+            agent_id=home.id,
+            agent_name=home.name,
+            routed=bool(turn.consulted),
+            connected=turn.connected,
             trace=trace,
+            consulted=[ConsultedAnswer(**c) for c in turn.consulted],
         )
 
-    def close_with_home(
-        db: Session,
-        home: AgentRow,
-        who: Caller,
-        message: str,
-        row: AgentRow,
-        asked: list[dict[str, Any]],
-    ) -> tuple[str, list[TraceStep]] | None:
-        """LG Home Agent closes the turn another agent answered: it gets the person's words, who
-        answered and the device changes that agent asked it for with their results, never that
-        agent's answer (it holds the person's records, spec §3). It may still do at home what
-        the person asked and says what changed. None (the agent's answer stands alone) when it
-        cannot, in time for the edge's limit."""
-        conn = active_connection(db, home.id)
-        if conn is None:
-            return None
-        try:
-            final, _, _, _ = chats.turn(
-                db, home, conn, who.id, closing_brief(message, row.name, asked), timeout=25
+    def turn_of_home(turn_id: str, who: Caller) -> Turn:
+        """A turn LG Home Agent is answering now; only LG Home Agent itself may use it."""
+        if who.id != HOME_AGENT:
+            raise _problem(403, "NOT_ALLOWED", "only LG Home Agent asks other agents for a turn")
+        turn = turns.get(turn_id)
+        if turn is None:
+            raise _problem(404, "UNKNOWN_TURN", "this chat turn is over or unknown")
+        return turn
+
+    def card_view(row: AgentRow) -> AgentCardView:
+        """What LG Home Agent reads of an agent: its card's name, description and skills."""
+        return AgentCardView(
+            id=row.id,
+            name=row.name,
+            description=(row.description or "")[:300],
+            skills=card_skills(row.card),
+        )
+
+    @app.get("/turns/{turn_id}/cards")
+    def turn_cards(turn_id: TurnId, db: DB, who: callers.agent) -> TurnCards:
+        """For LG Home Agent answering a turn: the A2A cards of the agents this person may use."""
+        turn = turn_of_home(turn_id, who)
+        found = chat_candidates(db, turn.caller)
+        turn.stage = {"stage": "cards"}
+        turn.steps.append(step(HOME_AGENT, "hub", "catalog", f"A2A 카드 {len(found)}개 확인"))
+        return TurnCards(agents=[card_view(row) for row, _ in found.values()])
+
+    @app.post("/turns/{turn_id}/ask")
+    def turn_ask(turn_id: TurnId, body: AskIn, db: DB, who: callers.agent) -> AskOut:
+        """For LG Home Agent answering a turn: ask one agent over A2A as the person (with their
+        photos). The agent's answer goes to the person (`consulted`); LG Home Agent gets whether
+        it answered and the device changes it asked LG Home Agent for, never the answer (it holds
+        the person's records, spec §3)."""
+        turn = turn_of_home(turn_id, who)
+        found = chat_candidates(db, turn.caller)
+        if body.agent_id not in found:
+            return AskOut(
+                agent_id=body.agent_id, answered=False, reason="이 사람이 쓸 수 없는 에이전트예요"
             )
-        except HTTPException:
-            log.warning("closing with %s failed", home.id)
-            return None
-        if not final.strip():
-            return None
-        done = sum(1 for c in asked if c["accepted"])
-        steps = [
-            step(
-                "hub",
-                home.id,
-                "chat",
-                f"마무리 요청: 요청 문장과 기기 결과 {done}/{len(asked)}건만 전달 (답 내용 제외)"
-                if asked
-                else "마무리 요청: 요청 문장만 전달 (답 내용 제외)",
-            ),
-            step(home.id, "user", "chat", "LG Home Agent가 집 상태를 확인하고 마지막 답"),
-        ]
-        return final, steps
+        row = found[body.agent_id][0]
+        turn.stage = {"stage": "asking", "agent_id": row.id, "agent_name": row.name}
+        conn = active_connection(db, row.id)
+        if conn is None:
+            conn = auto_connect(db, row, turn.caller)
+            if conn is None:
+                turn.steps.append(step("hub", row.id, "connect", "설정이 필요해 연결하지 않음"))
+                return AskOut(
+                    agent_id=row.id,
+                    agent_name=row.name,
+                    answered=False,
+                    reason=f"{row.name}은(는) 먼저 에이전트 화면에서 설정해야 해요",
+                )
+            turn.connected.append(
+                ConnectedAgent(id=row.id, name=row.name, permissions=conn.permissions)
+            )
+            turn.steps.append(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
+        a2a = row.origin == "external"
+        sent = "A2A SendMessage로 요청" + (f" (사진 {len(turn.images)}장)" if turn.images else "")
+        turn.steps.append(step(HOME_AGENT, row.id, "a2a" if a2a else "chat", sent))
+        try:
+            reply, state, raw, asked = chats.turn(
+                db, row, conn, turn.user, body.request, turn.images
+            )
+        except HTTPException as e:
+            code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
+            turn.steps.append(step(row.id, HOME_AGENT, "a2a", "답하지 못함"))
+            return AskOut(
+                agent_id=row.id,
+                agent_name=row.name,
+                answered=False,
+                reason=f"{row.name}이(가) 답하지 못했어요 ({code or e.status_code})",
+            )
+        known = {"hub", HOME_AGENT, "user", *db.scalars(select(AgentRow.id))}
+        turn.steps += [TraceStep.model_validate(s) for s in agent_steps(raw, known)]
+        turn.steps.append(
+            step(row.id, HOME_AGENT, "a2a" if a2a else "chat", f"답 ({state or '메시지'})")
+        )
+        turn.consulted.append(
+            {"agent_id": row.id, "agent_name": row.name, "reply": reply, "state": state}
+        )
+        router.answered(turn.user, row.id)
+        turn.stage = {"stage": "closing"}
+        return AskOut(
+            agent_id=row.id,
+            agent_name=row.name,
+            answered=True,
+            home=[
+                HomeChange(
+                    change=device_words(c),
+                    done=c["accepted"],
+                    reason_code=c["reason_code"],
+                )
+                for c in asked
+            ],
+            note="답은 사람에게 바로 보여 줬어요. 개인 기록이 있어 내용은 전하지 않아요.",
+        )
+
+    @app.get("/turns/{turn_id}")
+    def turn_stage(turn_id: TurnId, who: User) -> dict[str, str]:
+        """For the screen while it waits: who is talking now in this person's turn."""
+        turn = turns.get(turn_id)
+        if turn is None or turn.user != who.id:
+            raise _problem(404, "UNKNOWN_TURN", "this chat turn is over or unknown")
+        return turn.stage
 
     def device_words(change: dict[str, Any]) -> str:
         """ "침실 에어컨 온도 26" in the words of the home's devices (config/devices.yaml)."""
@@ -1385,47 +1468,6 @@ def create_app(
         if change["command"] == "TURN_OFF":
             return f"{name} 끄기"
         return f"{name} {change.get('value')}"
-
-    def closing_brief(message: str, agent_name: str, asked: list[dict[str, Any]]) -> str:
-        """What LG Home Agent reads to close a turn (agents/internal/root/AGENTS.md)."""
-        lines = [
-            "[에이전트 답 마무리]",
-            f"사람의 말: {message}",
-            f"답한 에이전트: {agent_name} (사람에게 직접 답했어요. 그 답은 개인 기록이 있어 전하지 "
-            "않아요)",
-        ]
-        if asked:
-            lines.append(f"{agent_name}이(가) 너에게 요청한 기기 변경과 결과:")
-            lines += [
-                f"- {device_words(c)}: "
-                + ("처리됨" if c["accepted"] else f"거절됨 ({c['reason_code'] or '이유 없음'})")
-                for c in asked
-            ]
-        else:
-            lines.append(f"{agent_name}은(는) 기기 변경을 요청하지 않았어요.")
-        return "\n".join(lines)
-
-    def needs_setup(
-        home: AgentRow,
-        row: AgentRow,
-        reason: str | None,
-        trace: list[TraceStep],
-        added: list[ConnectedAgent] | None = None,
-    ) -> ChatReply:
-        """LG Home Agent's line when the picked agent cannot answer before its settings."""
-        text = (
-            f"이 질문은 {agent_words(row.name)}가 답할 수 있는데, "
-            "Agent Cloud(Hub)에서 먼저 설정해야 해요. "
-            "설정을 마친 뒤 다시 물어봐 주세요."
-        )
-        return ChatReply(
-            reply=text,
-            agent_id=home.id,
-            agent_name=home.name,
-            reason=reason,
-            connected=added or [],
-            trace=trace,
-        )
 
     def auto_connect(db: Session, row: AgentRow, who: Caller) -> ConnectionRow | None:
         """Connect `row` for the person because the chat picked it, the way POST /connections

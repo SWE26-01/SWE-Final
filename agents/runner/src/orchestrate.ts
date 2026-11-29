@@ -1,0 +1,76 @@
+// LG Home Agent as the home's one door. Every message of the phone chat comes to it first (Hub POST
+// /agents/root/chat, which opens a "turn" for that person's message). When the message needs what another agent
+// knows, LG Home Agent itself
+//   list_agent_cards  reads the A2A Agent Cards of the agents this person may use (Hub GET /turns/<turn>/cards),
+//   ask_agent         asks the one that fits over A2A (Hub POST /turns/<turn>/ask: the Hub carries the call as that
+//                     person, with their photos, and shows the agent's answer to them directly).
+// The agent's answer holds the person's records, so it never comes back here: LG Home Agent gets whether it answered
+// and the device changes it asked LG Home Agent for, with their results (services/agenthub/turns.py).
+// Both tools act only inside a person's chat turn; they call the Hub with LG Home Agent's own token.
+import type { ChatTool, ToolContext } from "./chat.ts";
+
+export const CARDS_TOOL = "list_agent_cards";
+export const ASK_TOOL = "ask_agent";
+const AGENT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export type HubAccess = { hubUrl: string; token: string };
+
+async function hub(o: HubAccess, method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
+  const res = await fetch(`${o.hubUrl.replace(/\/+$/, "")}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${o.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(120_000), // an agent's answer may take a while (the Hub waits up to 90 s)
+  }).catch(() => null);
+  if (!res) return { error: "the Hub could not be reached" };
+  const data = (await res.json().catch(() => null)) as any;
+  if (!res.ok) {
+    const detail = data?.detail;
+    return { error: typeof detail?.message === "string" ? detail.message : `the Hub answered ${res.status}` };
+  }
+  return data;
+}
+
+const noTurn = { error: "this tool works only while answering a person's message in the phone chat" };
+
+export function checkAskArgs(args: unknown): string[] {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const problems: string[] = [];
+  if (typeof a.agent !== "string" || !AGENT.test(a.agent)) problems.push("/agent must be an agent id from list_agent_cards");
+  if (typeof a.request !== "string" || !a.request.trim() || a.request.length > 2000) problems.push("/request must be 1 to 2000 characters");
+  return problems;
+}
+
+export function orchestrationTools(o: HubAccess): ChatTool[] {
+  return [
+    {
+      name: CARDS_TOOL,
+      description:
+        "Read the A2A Agent Cards of the agents this person may use: each agent's id, name, description and skills " +
+        "(name, description, example requests). Call it before ask_agent to find the agent whose skills fit.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      run: async (_args: unknown, ctx?: ToolContext) =>
+        ctx?.turn ? hub(o, "GET", `/turns/${encodeURIComponent(ctx.turn)}/cards`) : noTurn,
+    },
+    {
+      name: ASK_TOOL,
+      description:
+        "Ask one agent over A2A on the person's behalf. `request` is what the person needs, in their own words (add what " +
+        "the agent should also do, e.g. ask you for the bedroom devices it recommends). The agent answers the person " +
+        "directly in this chat; you get back whether it answered and the device changes it asked you for, with results.",
+      parameters: {
+        type: "object",
+        properties: {
+          agent: { type: "string", description: "the agent's id from list_agent_cards" },
+          request: { type: "string" },
+        },
+        required: ["agent", "request"],
+        additionalProperties: false,
+      },
+      run: async (args: { agent: string; request: string }, ctx?: ToolContext) =>
+        ctx?.turn
+          ? hub(o, "POST", `/turns/${encodeURIComponent(ctx.turn)}/ask`, { agent_id: args.agent, request: args.request.trim() })
+          : noTurn,
+    },
+  ];
+}

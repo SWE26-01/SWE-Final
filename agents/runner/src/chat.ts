@@ -7,12 +7,15 @@ import { type ContentPart, type FunctionTool, type LlmMessage, LlmError, type Se
 import { seoulNow } from "./net.ts";
 import { type HistoryMessage, Sessions } from "./sessions.ts";
 
+/** What a tool may know of the turn it runs in: the Hub's turn of a person's chat message (orchestrate.ts). */
+export type ToolContext = { turn?: string };
+
 export type ChatTool = {
   name: string;
   description: string;
   parameters: unknown;
   maxOutput?: number; // bytes of its answer the model gets (default TOOL_OUTPUT_MAX)
-  run(args: any): Promise<unknown>;
+  run(args: any, ctx?: ToolContext): Promise<unknown>;
 };
 
 export type ChatAgent = {
@@ -25,7 +28,7 @@ export type ChatAgent = {
   serverTools?: ServerTool[]; // OpenRouter runs these inside the call (web search, reading a page)
 };
 
-export type ChatInput = { session?: string; messages: HistoryMessage[]; images?: string[] };
+export type ChatInput = { session?: string; messages: HistoryMessage[]; images?: string[]; turn?: string };
 
 export const MAX_IMAGES = 3;
 export const IMAGE_MAX = 4_000_000; // characters of one image's data: URL (about 3 MB)
@@ -96,7 +99,7 @@ export function createChat(o: {
   const sessions = o.sessions ?? new Sessions();
   const maxRounds = o.maxRounds ?? MAX_ROUNDS;
 
-  async function runTool(agent: ChatAgent, call: ToolCall): Promise<string> {
+  async function runTool(agent: ChatAgent, call: ToolCall, ctx: ToolContext): Promise<string> {
     const tool = agent.tools.find((t) => t.name === call.function?.name);
     if (!tool) return JSON.stringify({ error: "unknown tool", tools: agent.tools.map((t) => t.name) });
     let args: unknown;
@@ -108,7 +111,7 @@ export function createChat(o: {
     const problems = agent.check?.(tool, args) ?? [];
     if (problems.length) return JSON.stringify({ error: "invalid arguments", problems });
     try {
-      return capped(JSON.stringify((await tool.run(args)) ?? null), tool.maxOutput);
+      return capped(JSON.stringify((await tool.run(args, ctx)) ?? null), tool.maxOutput);
     } catch (err) {
       return JSON.stringify({ error: `the tool failed: ${(err as Error)?.message ?? err}` });
     }
@@ -145,7 +148,7 @@ export function createChat(o: {
         messages.push({ role: "assistant", content: answer.content, tool_calls: answer.tool_calls });
         for (const call of answer.tool_calls) {
           if (signal.aborted) throw new LlmError("the turn took too long", 504);
-          const output = await runTool(agent, call);
+          const output = await runTool(agent, call, { turn: input.turn });
           messages.push({ role: "tool", tool_call_id: call.id, content: output });
           // Which tool and how it ended, never the person's words or a value.
           console.log(`[chat] ${agent.id} round ${round + 1}: ${call.function?.name ?? "?"}(${shape(call.function?.arguments)}) -> ${outcome(output)}`);

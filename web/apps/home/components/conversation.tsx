@@ -9,13 +9,13 @@
 import { ArrowRight, ArrowUp, ChevronDown, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { type ApiError, api } from "@workspace/core/api"
+import { api } from "@workspace/core/api"
 import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@workspace/core/components/inbox"
 import { Markdown } from "@workspace/core/components/markdown"
 import { agentIconOf } from "@workspace/core/icons"
 import { MEDICAL_NOTE, clockText, nameOf } from "@workspace/core/labels"
 import { MAX_PHOTOS, type Photo, preparePhoto } from "@workspace/core/photos"
-import type { Agent, ChatReply, ChatRoute, InboxItem, TraceStep } from "@workspace/core/types"
+import type { Agent, ChatReply, InboxItem, TraceStep } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
@@ -32,8 +32,8 @@ type Line = {
   routed?: boolean
   connected?: ChatReply["connected"]
   trace?: TraceStep[]
-  /** the agent LG Home Agent asked: its answer, shown before LG Home Agent's closing words (`text`) */
-  consulted?: { id: string; name: string; text: string }
+  /** the agents LG Home Agent asked: their answers, shown before LG Home Agent's own (`text`) */
+  consulted?: { id: string; name: string; text: string }[]
 }
 type Entry = { key: string; ts: number; line?: Line; item?: InboxItem }
 
@@ -107,20 +107,21 @@ function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; 
 function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[]; onOpenAgent: (id: string) => void }) {
   const id = line.agent || "root"
   const name = nameFor(id, line.agentName, agents)
-  const asked = line.consulted
+  // An older line kept in this browser may hold one answer instead of a list.
+  const asked = Array.isArray(line.consulted) ? line.consulted : line.consulted ? [line.consulted as { id: string; name: string; text: string }] : []
   return (
     <>
-      {asked && (
-        // The agent LG Home Agent asked answers first; LG Home Agent closes the turn below.
-        <li className="grid grid-cols-[32px_1fr] gap-x-3">
-          <Tile id={asked.id} />
+      {asked.map((a, i) => (
+        // The agents LG Home Agent asked answer first; LG Home Agent's own word closes the turn below.
+        <li key={`${a.id}-${i}`} className="grid grid-cols-[32px_1fr] gap-x-3">
+          <Tile id={a.id} />
           <div className="grid min-w-0 gap-1.5">
-            <Speaker id={asked.id} name={nameFor(asked.id, asked.name, agents)} ts={line.ts} via />
-            <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={asked.text} /></div>
+            <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via />
+            <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
           </div>
         </li>
-      )}
-      <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={!asked && Boolean(line.routed && id !== "root")} />
+      ))}
+      <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={asked.length === 0 && Boolean(line.routed && id !== "root")} />
     </>
   )
 }
@@ -213,7 +214,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
   const [photos, setPhotos] = useState<Photo[]>([])
   const [preparing, setPreparing] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
-  const [talking, setTalking] = useState<{ id: string; name: string } | null>(null)
+  const [talking, setTalking] = useState<{ id: string; text: string } | null>(null)
   const asking = talking !== null
   const [error, setError] = useState<string | null>(null)
   const { busy, answer, merge } = useProposalAnswers(inbox.reload)
@@ -283,21 +284,26 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
     setText("")
     if (attached.length) setPhotos([])
     requestAnimationFrame(grow)
-    setTalking({ id: "root", name: nameOf("root") })
+    const home = nameOf("root")
+    setTalking({ id: "root", text: `${home}가 메시지를 확인하는 중` })
     setError(null)
-    try {
-      // Who LG Home Agent will ask, so the screen can say so while it waits. A Hub without routing
-      // answers 404: then LG Home Agent answers itself.
-      let route: ChatRoute | null = null
+    // Every message goes to LG Home Agent; while it reads the A2A cards and asks an agent, the screen
+    // asks the Hub who is talking now in this message's turn.
+    const turn = newId()
+    const watch = window.setInterval(async () => {
       try {
-        route = await api<ChatRoute>("hub/agents/root/route", { method: "POST", body: { message, photos: attached.length } })
-        setTalking({ id: route.agent_id, name: nameFor(route.agent_id, route.agent_name, agents) })
-      } catch (err) {
-        if ((err as ApiError).status === 401) throw err
+        const now = await api<{ stage: string; agent_id?: string; agent_name?: string }>(`hub/turns/${turn}`, { redirect: false })
+        if (now.stage === "cards") setTalking({ id: "root", text: `${home}가 A2A 카드를 확인하는 중` })
+        else if (now.stage === "asking" && now.agent_id)
+          setTalking({ id: now.agent_id, text: `${home} → ${withParticle(nameFor(now.agent_id, now.agent_name, agents))} A2A로 대화 중` })
+        else if (now.stage === "closing") setTalking({ id: "root", text: `${home}가 집 상태를 확인하고 마무리하는 중` })
+      } catch {
+        // not open yet, or over: the answer is on its way
       }
+    }, 1000)
+    try {
       const images = attached.length ? { images: attached.map((p) => p.url) } : {}
-      const body = route ? { message, agent_id: route.agent_id, ...images } : { message, ...images }
-      const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body })
+      const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body: { message, turn, ...images } })
       write((now) => [
         ...now,
         {
@@ -307,7 +313,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
           text: r.reply || "답이 비어 있어요. 다시 보내 주세요",
           agent: r.agent_id ?? "root",
           agentName: r.agent_name ?? null,
-          ...(r.consulted ? { consulted: { id: r.consulted.agent_id, name: r.consulted.agent_name, text: r.consulted.reply } } : {}),
+          ...(r.consulted?.length ? { consulted: r.consulted.map((c) => ({ id: c.agent_id, name: c.agent_name, text: c.reply })) } : {}),
           routed: r.routed ?? false,
           connected: r.connected ?? [],
           trace: r.trace ?? [],
@@ -317,6 +323,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
     } catch (err) {
       setError((err as Error).message)
     } finally {
+      window.clearInterval(watch)
       setTalking(null)
     }
   }
@@ -371,7 +378,7 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
             {talking && (
               <li className="grid grid-cols-[32px_1fr] items-center gap-x-3" aria-live="polite">
                 <Tile id={talking.id} />
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">{withParticle(talking.name)} 대화 중<Typing /></p>
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">{talking.text}<Typing /></p>
               </li>
             )}
           </ol>

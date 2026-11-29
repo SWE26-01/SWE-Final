@@ -25,6 +25,8 @@ export type Agent = {
   installs: number
   /** where it answers, when the Hub stores them apart from `url` (docs/evening-scenario.md §6) */
   card_url?: string | null
+  /** what it can do: the skills of its A2A Agent Card (the 기능 tab) */
+  abilities?: { name: string; description: string; examples: string[]; photos: boolean }[]
   a2a_url?: string | null
   /** values the agent needs per install, asked when connecting */
   settings_schema?: SettingField[] | null
@@ -180,8 +182,8 @@ export type ChatReply = {
   connected?: { id: string; name: string; permissions: string[] }[]
   /** the A2A path the answer took: Hub catalog, connect, SendMessage, the agent's own queries */
   trace?: TraceStep[]
-  /** the agent the Hub asked: its answer came first, then LG Home Agent closed the turn (`reply`) */
-  consulted?: { agent_id: string; agent_name: string; reply: string; state?: string | null } | null
+  /** the agents LG Home Agent asked over A2A: their answers come first, then LG Home Agent's own (`reply`) */
+  consulted?: { agent_id: string; agent_name: string; reply: string; state?: string | null }[]
 }
 
 /** One step of a routed chat (labels only, never a value). */

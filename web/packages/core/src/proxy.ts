@@ -17,12 +17,12 @@ export const SERVICES: Record<string, Service> = {
 const ID = "[a-z0-9][a-z0-9_-]{0,63}"
 export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
   hub: {
-    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/],
+    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/, /^turns\/[a-z0-9-]{8,64}$/],
     POST: [
       /^connections$/,
       /^agents\/discover$/,
       new RegExp(`^agents/${ID}/(refresh|share|star|chat|run)$`),
-      /^agents\/root\/route$/, // who LG Home Agent will ask, before the chat itself
+      /^agents\/root\/route$/, // which agent fits a message (the chat itself goes to LG Home Agent)
       /^scenarios\/evening\/(next|play|reset)$/,
       /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
       /^oauth\/google\/start$/, // answers Google's sign-in address; Google comes back to app/api/oauth/google/callback

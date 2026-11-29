@@ -128,7 +128,7 @@ def direct(reply: str, state: str | None, agent: str = "notes") -> dict:
         "reason": None,
         "connected": [],
         "trace": [],  # only the routed chat of LG Home Agent tells how
-        "consulted": None,
+        "consulted": [],
     }
 
 
@@ -154,18 +154,19 @@ def test_lg_home_agent_answers_through_the_home_runner():
                     "from": "hub",
                     "to": "root",
                     "kind": "route",
-                    "label": "집 기기와 일상 대화는 LG Home Agent가 직접 답해요",
+                    "label": "모든 요청은 LG Home Agent가 먼저 받아요",
                 }
             ],
-            "consulted": None,
+            "consulted": [],
         }
-    assert home.calls == [
-        (
-            "POST",
-            "/chat",
-            {"id": "root", "port": 19040, "session": "hub-home_user", "message": "거실 조명 켜 줘"},
-        )
-    ]
+    ((method, path, body),) = home.calls
+    assert (method, path) == ("POST", "/chat") and len(body.pop("turn")) == 32
+    assert body == {
+        "id": "root",
+        "port": 19040,
+        "session": "hub-home_user",
+        "message": "거실 조명 켜 줘",
+    }
     assert runtime.calls == []  # the cloud runtime runs only Studio's agents
 
 

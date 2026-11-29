@@ -272,6 +272,7 @@ class Chats:
         message: str,
         images: list[str] | None = None,
         timeout: float = 180,
+        turn: str | None = None,
     ) -> tuple[str, str | None, list[Any], list[dict[str, Any]]]:
         """(reply, A2A task state for external agents, the agent's own trace steps unchecked:
         `agent_steps` filters them, the device changes it asked LG Home Agent for: `home_changes`
@@ -289,6 +290,8 @@ class Chats:
             body = {"id": row.id, "port": port, "session": f"hub-{user}", "message": message}
         if images:
             body["images"] = list(images)
+        if turn:  # LG Home Agent's door tools ask the Hub within this turn
+            body["turn"] = turn
         for again in (True, False):
             try:
                 return runner.chat(body, timeout=timeout), None, [], []

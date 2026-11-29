@@ -138,8 +138,10 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
   DataPart에 `trace` (`[{"from", "to", "kind", "label"}]`, 에이전트 id와 한국어 라벨만, 값 없음)를 담으면 Hub가 LG Home
   Agent 대화에 그 과정을 보여 준다. 답하는 동안 LG Home Agent에게 `device.control`을 보냈다면 같은 DataPart의 `home`
   (`[{"device", "command", "value", "accepted", "reason_code"}]`, 기기 id와 값과 결과만)에 담는다. Hub는 그 답을 사람에게
-  보여 주고, 대화의 마지막은 LG Home Agent가 맡는다: Hub가 사람의 말, 답한 에이전트, `home`만 LG Home Agent에게 넘기고
-  (에이전트의 답 내용은 사람의 기록이 있어 넘기지 않는다) LG Home Agent가 집에서 바뀐 것을 확인해 마지막으로 답한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
+  보여 준다. 폰 대화의 모든 메시지는 LG Home Agent가 먼저 받는다: LG Home Agent가 그 사람이 쓸 수 있는 에이전트들의 A2A
+  카드를 읽고(Hub `GET /turns/{id}/cards`) 맞는 에이전트에게 요청하면(`POST /turns/{id}/ask`) Hub가 그 사람으로서 위의
+  `SendMessage`를 보낸다. LG Home Agent에게는 답했는지와 `home`만 돌아가고(에이전트의 답 내용은 사람의 기록이 있어 넘기지
+  않는다), LG Home Agent가 집에서 바뀐 것을 확인해 마지막으로 답한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
 - Hub가 발급한 토큰은 에이전트 호출자로 인정된다: `POST /tokens/verify`, `GET /runtime/peers`, `GET /runtime/acl/<자기 id>`,
   `POST /inbox`, Collector `POST /events`.
 

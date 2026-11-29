@@ -47,12 +47,16 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Studio agents via their runtime, external agents over A2A v1.0); chat text is never stored or
   logged by the Hub. A chat may carry up to 3 photos (`images`, data: URLs the screens shrank):
   they go only to the agent that answers (the runner's `/chat` body, or A2A file parts with
-  `raw` and `mediaType`), never stored or logged; the router learns only how many there are. `POST /agents/root/chat` is routed (`agenthub/router.py`): the Hub picks who
-  answers from the cards the person may see (Haiku, else keywords) and connects a picked agent
-  for them with its `context:` grants only, never `request:`/`device:` (logs: ids and the
-  decision kind only, never the text or the router's reason). `POST /agents/root/route` tells
-  the screen that decision first and changes nothing; the reply's `trace` copies an agent's own
-  steps only through `chat.agent_steps` (known ids, short one-line labels).
+  `raw` and `mediaType`), never stored or logged; the router learns only how many there are. `POST /agents/root/chat` goes to LG Home Agent first (main.py `door_chat`, a turn in
+  `agenthub/turns.py`): LG Home Agent reads the A2A cards of the agents this person may use
+  (`GET /turns/{id}/cards`) and asks the one that fits (`POST /turns/{id}/ask`, LG Home Agent's
+  token only): the Hub connects it for the person with its `context:` grants only, never
+  `request:`/`device:`, sends the person's words and photos as them, shows the agent's answer to
+  the person (`consulted`) and gives LG Home Agent only whether it answered and the device
+  changes it asked for (`home`), never the answer. The screen asks `GET /turns/{id}` who is
+  talking. `POST /agents/root/route` (`agenthub/router.py`) only says which agent fits and
+  changes nothing (logs: ids and counts only, never the text). The reply's `trace` copies an
+  agent's own steps only through `chat.agent_steps` (known ids, short one-line labels).
 - Studio (`studio/`): the LLM only fills the slot form (`studio/slots.py`, enums from the catalogs).
   It never writes device ids, permissions, settings, tools or paths: `studio/compile.py` does.
   Studio never makes an agent that owns devices (LG Home Agent owns them all; such a request is

@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type Agent, createAgent } from "../../home-a2a-plugin/src/agent.ts";
 import { BASE, a2aRoute } from "../../home-a2a-plugin/src/http.ts";
 import { type Tool, checkArgs, toolsFor } from "../../home-a2a-plugin/src/tools.ts";
+import { ASK_TOOL, CARDS_TOOL, checkAskArgs, orchestrationTools } from "./orchestrate.ts";
 import type { Chat, ChatAgent } from "./chat.ts";
 import { HttpError, bearerOk, closeServer, listen, readJson, sendJson } from "./net.ts";
 import type { Profile } from "./profile.ts";
@@ -57,8 +58,17 @@ export function chatMessages(raw: unknown): HistoryMessage[] {
 export async function startHost(p: Profile, deps: { chat: Chat; logger?: Logger }): Promise<Hosted> {
   const logger = deps.logger ?? prefixed(p.id);
   const agent = createAgent(p.plugin, logger);
+  // LG Home Agent, the home's one door, also reads the A2A cards and asks the agent that fits (orchestrate.ts).
+  const token = p.plugin.token || p.plugin.tokens?.[p.id];
+  const door = p.id === "root" && p.plugin.hubUrl && token ? orchestrationTools({ hubUrl: p.plugin.hubUrl, token }) : [];
   const tools = toolsFor(p.plugin, agent);
-  const chatAgent: ChatAgent = { id: p.id, guide: p.guide, model: p.model, tools, check: (t, args) => checkArgs(t as Tool, args) };
+  const chatAgent: ChatAgent = {
+    id: p.id,
+    guide: p.guide,
+    model: p.model,
+    tools: [...tools, ...door],
+    check: (t, args) => (t.name === ASK_TOOL ? checkAskArgs(args) : t.name === CARDS_TOOL ? [] : checkArgs(t as Tool, args)),
+  };
   const a2a = a2aRoute(agent);
 
   async function completions(req: IncomingMessage, res: ServerResponse) {
