@@ -66,11 +66,12 @@ events too). A topic is not a source: an agent that helps write emails, explains
 work or chats in a KakaoTalk style needs none. In `instructions` describe how the agent uses its \
 sources (find, read, summarize, create an event after the person confirms it); never write that it \
 sends, deletes or changes mail or events, and never make up mail or event contents.
-- When the agent needs the person's mail or calendar but the request leaves out the choice that \
-decides which (only "메일" without the service; only "캘린더" or "일정" without saying Google's), \
-outcome=clarify with one short Korean `question` and 2-5 short `options` the person can tap, \
-Google's first. Example: question "어떤 메일을 확인할까요?", options ["Gmail", "Outlook", \
-"네이버 메일"]. "Gmail", "지메일", "구글 메일", "구글 캘린더" or "구글캘린더" need no question.
+- When the agent needs the person's mail but the request leaves out which mail service (only \
+"메일" or "이메일"), outcome=clarify with one short Korean `question` and 2-5 short `options` the \
+person can tap, Gmail first. Example: question "어떤 메일을 확인할까요?", options ["Gmail", \
+"Outlook", "네이버 메일"]. "Gmail", "지메일" or "구글 메일" need no question. A calendar or \
+schedule ("캘린더", "일정") that names no service is Google 캘린더: no question; only a named \
+other calendar (네이버 캘린더, Outlook ...) is unsupported as below.
 - When the request, or the person's answer to Studio's question, needs any service, data or action \
 that is not in the sources list (another mail or calendar service such as Outlook, 네이버 메일 \
 or 네이버 캘린더; messengers such as Slack or 카카오톡; notes or files such as Notion or Google \
