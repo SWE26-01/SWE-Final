@@ -4,7 +4,7 @@
 // to it, the catalog to find more, and Studio to make one) and 채팅 (one conversation with LG Home
 // Agent, which hands questions on to the agent that fits, plus what the agents tell and propose).
 // Devices are read only here: only a device's owning agent commands it (the Gateway checks).
-import { Activity, Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Sun, Trash2, User } from "lucide-react"
+import { Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Search, Sun, Trash2, User } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -14,8 +14,9 @@ import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-shee
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
-import { SPACE_ICONS, kindIcon } from "@workspace/core/icons"
+import { SPACE_ICONS, agentIcon, kindIcon } from "@workspace/core/icons"
 import { actionLine, agentNote, codeText, countText, displayName, nameOf, spaceName, stateOf, timeAgo, valuesText } from "@workspace/core/labels"
+import { toneOf } from "@workspace/core/tones"
 import type { Agent, AgentStatus, Device, Flow, InboxItem, Me, Space } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@workspace/ui/components/drawer"
@@ -26,6 +27,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentCatalog } from "./agent-catalog"
 import { Conversation, clearConversation } from "./conversation"
+import { FloorPlan } from "./floor-plan"
 import { StudioScreen } from "./studio-screen"
 
 const POLL = 4000
@@ -160,19 +162,21 @@ function roomLines(devices: Dev[]) {
     .map(({ d, s }) => `${d.name.replace(/^(거실|침실)\s*/, "")} · ${s.text}`)
 }
 
-/** The home at a glance: LG Home Agent and its two rooms, a room warm when its light is on. */
+/** The home at a glance, the screen's one bright card: LG Home Agent and its two rooms. A room
+ * tile turns warm when its light is on. Opens the floor plan. */
 function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
   const root = home.agents.find((a) => a.id === "root")
   const total = home.spaces.reduce((n, s) => n + s.devices.length, 0)
+  const on = home.spaces.reduce((n, s) => n + s.devices.filter(isOn).length, 0)
   return (
-    <button type="button" onClick={onOpen} className="grid gap-4 rounded-xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 공간과 기기 보기">
+    <button type="button" onClick={onOpen} className="grid gap-4 rounded-2xl bg-primary p-4 text-left text-primary-foreground shadow-[0_8px_24px_rgba(37,99,235,0.18)] transition-transform active:scale-[0.99]" aria-label="우리 집 구조도 보기">
       <span className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.5} /></span>
+        <span className="grid size-10 place-items-center rounded-[10px] bg-white/15"><House className="size-[18px]" strokeWidth={1.75} /></span>
         <span className="grid min-w-0 flex-1">
-          <span className="text-[15px] font-medium">{nameOf("root")}</span>
-          <span className="truncate text-xs text-muted-foreground">우리 집 기기 {total}개를 모두 맡아요</span>
+          <span className="text-base font-medium">{nameOf("root")}</span>
+          <span className="truncate text-xs text-white/75">기기 {total}개 중 {on}개 켜짐 · {root?.connected ? (home.online.root === false ? "응답 없음" : "동작 중") : "연결 안 됨"}</span>
         </span>
-        {root?.connected ? <Status online={home.online.root} /> : <span className="text-xs text-muted-foreground">연결 안 됨</span>}
+        <span className="flex items-center gap-1 text-xs text-white/80">구조도<ChevronRight className="size-4" strokeWidth={1.75} /></span>
       </span>
       <span className="grid grid-cols-2 gap-2">
         {home.spaces.map((space) => {
@@ -180,13 +184,13 @@ function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
           const Icon = SPACE_ICONS[space.id] ?? House
           const lines = roomLines(space.devices)
           return (
-            <span key={space.id} className={cn("grid content-start gap-2 rounded-lg p-3", lit ? "bg-amber-50 dark:bg-amber-200/10" : "bg-muted")}>
-              <span className="flex items-center gap-2 text-sm">
-                <Icon className="size-4 text-muted-foreground" strokeWidth={1.5} />
+            <span key={space.id} className={cn("grid content-start gap-2 rounded-xl p-3", lit ? "bg-amber-50 text-amber-950" : "bg-white/12 text-white")}>
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <Icon className="size-4 opacity-70" strokeWidth={1.75} />
                 {spaceName(space.id)}
-                <Lamp className={cn("ml-auto size-4", lit ? "text-amber-600 dark:text-amber-300" : "text-muted-foreground/50")} strokeWidth={1.5} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
+                <Lamp className={cn("ml-auto size-4", lit ? "text-amber-500" : "opacity-50")} strokeWidth={1.75} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
               </span>
-              <span className="grid gap-0.5 text-xs text-muted-foreground">
+              <span className={cn("grid gap-0.5 text-xs", lit ? "text-amber-900/75" : "text-white/75")}>
                 {lines.length ? lines.map((l) => <span key={l} className="truncate">{l}</span>) : <span>쉬는 중</span>}
               </span>
             </span>
@@ -197,46 +201,42 @@ function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
   )
 }
 
-function MyAgents({ home, open, onHome, onActivity, unseenFlow, onFind, onStudio }: {
-  home: Home; open: Open; onHome: () => void; onActivity: () => void; unseenFlow: boolean; onFind: () => void; onStudio: () => void
-}) {
+/** A connected agent as a tile in its own colour: what it is and whether it is running. */
+function AgentTile({ agent, online, onClick, idle }: { agent: Agent; online?: boolean; onClick: () => void; idle?: boolean }) {
+  const tone = toneOf(agent.id)
+  const Icon = agentIcon(agent)
+  return (
+    <button type="button" onClick={onClick} className={cn("grid min-h-32 content-between gap-3 rounded-2xl border p-3.5 text-left transition-transform active:scale-[0.98]", idle ? "border-dashed bg-card" : tone.tile)}>
+      <span className="flex items-start justify-between">
+        <span className={cn("grid size-10 place-items-center rounded-xl", tone.icon)}><Icon className="size-5" strokeWidth={1.75} /></span>
+        {idle ? <span className="text-xs text-primary">추가</span> : online !== undefined && <i className={cn("mt-1 size-2 rounded-full", online ? tone.dot : "bg-muted-foreground/40")} aria-label={online ? "동작 중" : "꺼짐"} />}
+      </span>
+      <span className="grid gap-0.5">
+        <span className="text-[15px] leading-snug font-medium">{displayName(agent)}</span>
+        <span className="line-clamp-2 text-xs text-muted-foreground">{agent.description || agentNote(agent)}</span>
+      </span>
+    </button>
+  )
+}
+
+function MyAgents({ home, open, onHome, onFind }: { home: Home; open: Open; onHome: () => void; onFind: () => void }) {
   const connected = home.agents.filter((a) => a.connected && a.id !== "root").sort((a, b) => displayName(a).localeCompare(displayName(b), "ko"))
   const madeIdle = home.agents.filter((a) => a.mine && !a.connected && !a.removed)
   return (
     <div className="grid gap-6">
       <HomeCard home={home} onOpen={onHome} />
       <Section title="연결된 에이전트" aside={<span className="text-xs tabular-nums">{connected.length}</span>}>
-        {connected.length === 0 ? (
-          <div className="grid gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-            <p>채팅에서 물어보면 LG Home Agent가 알맞은 에이전트를 찾아 연결해요. 직접 고를 수도 있어요</p>
-            <Button variant="outline" className="h-9 w-fit" onClick={onFind}>에이전트 찾기</Button>
-          </div>
-        ) : (
-          <List>{connected.map((a) => <AgentRow key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}</List>
-        )}
+        <div className="grid grid-cols-2 gap-3">
+          {connected.map((a) => <AgentTile key={a.id} agent={a} online={home.online[a.id]} onClick={() => open({ agent: a.id })} />)}
+          {madeIdle.map((a) => <AgentTile key={a.id} agent={a} idle onClick={() => open({ agent: a.id, tab: "connect" })} />)}
+          <button type="button" onClick={onFind} className="grid min-h-32 place-content-center justify-items-center gap-2 rounded-2xl border border-dashed text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary">
+            <Search className="size-5" strokeWidth={1.75} />
+            에이전트 찾기
+          </button>
+        </div>
+        {connected.length === 0 && <p className="px-1 text-xs text-muted-foreground">채팅에서 물어보면 LG Home Agent가 알맞은 에이전트를 찾아 연결해요</p>}
       </Section>
-      {madeIdle.length > 0 && (
-        <Section title="내가 만든 에이전트">
-          <List>{madeIdle.map((a) => <AgentRow key={a.id} agent={a} action="추가" onClick={() => open({ agent: a.id, tab: "connect" })} />)}</List>
-        </Section>
-      )}
-      <List>
-        <Row icon={House} title="공간과 기기" sub="거실과 침실의 기기 상태" onClick={onHome} />
-        <Row icon={Activity} title="활동" sub="에이전트가 보낸 요청과 결과" right={unseenFlow ? <i className="size-2 rounded-full bg-primary" aria-label="새 활동" /> : null} onClick={onActivity} />
-        <Row icon={Plus} title="에이전트 만들기" sub="원하는 일을 한 문장으로" onClick={onStudio} />
-      </List>
     </div>
-  )
-}
-
-function SpacesList({ home, open }: { home: Home; open: Open }) {
-  return (
-    <List>
-      {home.spaces.map((space) => {
-        const on = space.devices.filter(isOn).length
-        return <Row key={space.id} icon={SPACE_ICONS[space.id] ?? House} active={isLit(space.devices)} title={spaceName(space.id)} sub={`기기 ${space.devices.length}개${on ? ` · ${on}개 켜짐` : ""}`} onClick={() => open({ space: space.id })} />
-      })}
-    </List>
   )
 }
 
@@ -494,13 +494,16 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
       {screen === "hub" && (
         <>
           <Header title="허브">
-            <Button variant="outline" className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
+            <Button variant="ghost" size="icon" className="relative size-9 text-muted-foreground" onClick={openActivity} aria-label={unseenFlow ? "활동, 새 활동 있음" : "활동"}>
+              <Bell strokeWidth={1.75} />{unseenFlow && <i className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
+            </Button>
+            <Button className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
             {meMenu}
           </Header>
           <div className="shrink-0 px-4 pb-3">
             <div role="tablist" aria-label="허브 보기" className="grid grid-cols-2 rounded-lg bg-muted p-1">
               {([["mine", "내 에이전트"], ["find", "찾기"]] as const).map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={hubTab === id} onClick={() => setHubTab(id)} className={cn("h-8 rounded-md text-sm transition-colors", hubTab === id ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted-foreground hover:text-foreground")}>
+                <button key={id} type="button" role="tab" aria-selected={hubTab === id} onClick={() => setHubTab(id)} className={cn("h-8 rounded-md text-sm transition-colors", hubTab === id ? "bg-card font-medium text-primary shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted-foreground hover:text-foreground")}>
                   {label}
                 </button>
               ))}
@@ -519,7 +522,7 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
             ) : loading ? (
               <div className="grid gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20 rounded-xl" />)}</div>
             ) : (
-              <MyAgents home={home} open={open} onHome={() => go("home")} onActivity={openActivity} unseenFlow={unseenFlow} onFind={() => setHubTab("find")} onStudio={() => go("studio")} />
+              <MyAgents home={home} open={open} onHome={() => go("home")} onFind={() => setHubTab("find")} />
             )}
           </main>
         </>
@@ -543,7 +546,7 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
 
       {screen === "home" && (
         <>
-          <Header title={spaceId ? spaceName(spaceId) : "공간과 기기"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
+          <Header title={spaceId ? spaceName(spaceId) : "우리 집"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             {loading ? (
               <div className="grid gap-3">{[0, 1].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>
@@ -551,7 +554,15 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
               <SpaceView home={home} spaceId={spaceId} open={open} />
             ) : (
               <div className="grid gap-6">
-                <SpacesList home={home} open={open} />
+                <FloorPlan spaces={home.spaces} onDevice={(entity) => open({ device: entity })} />
+                <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
+                  <span className="grid size-9 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.75} /></span>
+                  <span className="grid min-w-0 flex-1">
+                    <span className="text-sm font-medium">{nameOf("root")}가 모든 기기를 맡아요</span>
+                    <span className="truncate text-xs text-muted-foreground">기기를 누르면 자세히 보여요. 바꾸려면 채팅에서 말하세요</span>
+                  </span>
+                  <Button size="sm" className="h-8" onClick={() => go("chat")}>대화</Button>
+                </div>
                 {home.spaces.map((space) => (
                   <Section key={space.id} title={spaceName(space.id)}>
                     <List>{space.devices.map((d) => <DeviceRow key={d.entity} device={d} home={home} onClick={() => open({ device: d.entity })} />)}</List>
@@ -573,7 +584,7 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
       {tabbed && (
         <nav aria-label="주 메뉴" className="grid shrink-0 grid-cols-2 border-t bg-background pb-[env(safe-area-inset-bottom)]">
           {([["hub", "허브", LayoutGrid], ["chat", "채팅", MessageCircle]] as const).map(([id, label, Icon]) => (
-            <button key={id} type="button" onClick={() => go(id)} aria-current={screen === id ? "page" : undefined} className={cn("relative grid h-14 place-items-center content-center gap-1 text-xs transition-colors", screen === id ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <button key={id} type="button" onClick={() => go(id)} aria-current={screen === id ? "page" : undefined} className={cn("relative grid h-14 place-items-center content-center gap-1 text-xs transition-colors", screen === id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
               <Icon className="size-5" strokeWidth={screen === id ? 2 : 1.5} />
               {label}
               {id === "chat" && unreadChat && <i className="absolute top-2.5 left-[calc(50%+8px)] size-2 rounded-full bg-primary" aria-label="새 메시지" />}

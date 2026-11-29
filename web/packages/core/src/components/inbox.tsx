@@ -16,6 +16,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { type ApiError, api, useApi } from "../api.ts"
 import { agentIconOf } from "../icons.tsx"
+import { toneOf } from "../tones.ts"
 import { MEDICAL_NOTE, clockText, codeText, nameOf } from "../labels.ts"
 import type { Agent, InboxItem, Proposal } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
@@ -32,13 +33,7 @@ export function useInbox(run?: string | null, { enabled = true }: { enabled?: bo
 
 export type InboxFeed = ReturnType<typeof useInbox>
 
-const TONES: Record<string, string> = {
-  workout: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
-  diet: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  health: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-}
-/** Each agent keeps its colour, so a glance tells who is talking. */
-export const agentTone = (id: string) => TONES[id] ?? "bg-primary/10 text-primary"
+export const agentTone = (id: string) => toneOf(id).icon
 
 type Decision = "accept" | "decline"
 
