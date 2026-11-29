@@ -226,8 +226,19 @@ detail `auto: chat`, 클라우드 에이전트에는 토큰 전달, Studio 에�
   그때부터 에이전트가 일한다. 해제하면 `DELETE /launch/<id>`(카드는 남음), 삭제하면 `DELETE /deploy/<id>`. 실행기가 에이전트를 잃었으면
   (재시작) Hub가 Studio `GET /drafts/{id}/files`로 파일을 받아 다시 올리고, 대화 중이면 새 토큰으로 다시 띄운다.
 - **Studio가 만드는 것:** 루틴(정해진 시각에 켜기·끄기를 LG Home Agent에게 부탁)과 비서(대화)뿐이다. 기기를 맡는 에이전트를 원하는 요청은
-  "기기는 LG Home Agent가 맡아요. 정해진 시각에 기기를 켜고 끄는 일은 루틴으로 만들어 주세요."로 거절한다. 요청이 사람 자신의
-  일정·캘린더를 말하면(코드 규칙) 비서에 Google 설정과 `google_calendar_events` 도구가 붙는다. 승인 응답은 `link`, `card_url`, `a2a_url`.
+  "기기는 LG Home Agent가 맡아요. 정해진 시각에 기기를 켜고 끄는 일은 루틴으로 만들어 주세요."로 거절한다. 승인 응답은 `link`, `card_url`, `a2a_url`.
+- **비서가 읽는 데이터(코드 규칙, LLM이 정하지 않음):** 요청이 사람 자신의 일정·캘린더를 말하면 Google 캘린더, 자기 메일(최근 메일,
+  받은편지함, Gmail …)을 말하면 Gmail이 비서의 데이터 원천이다(`studio/templates.py` `SOURCES`, `compile.data_sources`). 비서는 Google 로그인
+  설정 하나(`scopes`는 그 원천의 읽기 전용 범위만: `calendar.readonly`, `gmail.readonly`)와 그 원천의 읽기 전용 도구만 받는다: 캘린더는
+  `google_calendar_events`, Gmail은 `gmail_messages`·`gmail_read`. 메일 서비스를 말하지 않은 메일 요청은 LLM을 부르기 전에 묻는다
+  (`status: "clarify"`, `question: "어떤 메일을 확인할까요?"`, `options: ["Gmail", "Outlook", "네이버 메일"]`, 답은
+  `POST /drafts/{id}/answer {answer}`). Gmail(또는 "구글")이면 만들고, 그 밖의 답이나 다른 메일·캘린더 서비스를 말한 요청은 `unsupported`
+  ("아직 Gmail만 연결할 수 있어요. Gmail로 다시 만들어 보세요"). 연결할 수 없는 외부 서비스가 필요한 요청(Slack, 카카오톡, Notion,
+  Google Drive, 문자, 웹 검색, 뉴스, 날씨 …)과 메일을 보내거나 지우는 요청도 `unsupported`이고, 이유에 지금 연결할 수 있는 것(Google 캘린더,
+  Gmail)을 적는다. 데이터에 닿지 못하면서 읽는 척하는 비서는 만들지 않는다. 로그인이 필요한 초안은
+  `needs: [{kind: "login", provider: "google", service: "Gmail" | "Google 캘린더", scopes: [범위 URL], why: "<한 줄>"}]`(원천마다 하나,
+  없으면 `[]`)로 알리고, 요약은 그 에이전트가 실제로 하는 일과 못 하는 일, 가진 도구를 그대로 말한다(예: "Gmail에서 최근 메일을 읽기 전용으로
+  찾아 읽고 요약·질문에 답해요", "메일을 보내거나 지우거나 바꾸지 않아요", "추가할 때 Google 계정으로 로그인해요 (Gmail 읽기 권한)").
 - **기기는 부탁만:** Studio 에이전트는 기기를 소유하지 않는다. 설치할 때 승인받은 `request:<entity>` 기기만 LG Home Agent에게
   `device.control`로 부탁한다(운동·식단·건강 에이전트와 같은 방식).
 - **설정 칸:** 에이전트가 설치에 필요한 설정을 선언하면(Hub 에이전트 필드 `settings_schema`:
@@ -246,9 +257,13 @@ detail `auto: chat`, 클라우드 에이전트에는 토큰 전달, Studio 에�
   연결할 때 붙는다). Hub는 refresh token을 암호화해 연결에 저장하고, 에이전트는 필요할 때 자기 Hub 토큰으로
   `GET /connections/{id}/oauth/google/token`을 불러 짧은 access token만 받는다(`{access_token, expires_in}`; 클라이언트 비밀 값과
   refresh token은 Hub 밖으로 안 나감, 캘린더 읽기 권한을 허용하지 않으면 422 `GOOGLE_SCOPE_MISSING`).
-  Studio 비서 에이전트가 Google 연결을 가지면 읽기 전용 도구 `google_calendar_events`를 쓸 수 있다. 일정 제목은 그 에이전트의
-  사용자와의 대화에만 나오고, 다른 에이전트·로그·Collector로는 가지 않는다. 시연에서는 일단 사용자(팀) 계정으로 연결해 둔다.
-  준비물: Google Cloud OAuth 클라이언트(웹 애플리케이션, Calendar API 사용, 리디렉션 URI = Agent Cloud 주소 + `/api/oauth/google/callback`).
+  Studio 비서 에이전트는 자기 Google 로그인의 `scopes`에 맞는 읽기 전용 도구만 쓴다(`agents/runner` google.ts, gmail.ts):
+  `calendar.readonly`(범위가 없는 예전 설정도) → `google_calendar_events`, `gmail.readonly` → `gmail_messages {query?, max?}`(Gmail 검색어,
+  기본 받은편지함, 1~20개: id, 보낸 사람, 제목, 날짜, 미리보기, 안 읽음)와 `gmail_read {id}`(보낸 사람, 받는 사람, 제목, 날짜, 본문 텍스트
+  4000자까지). 일정 제목과 메일 내용은 그 에이전트의 사용자와의 대화에만 나오고, 다른 에이전트·로그·Collector로는 가지 않는다.
+  시연에서는 일단 사용자(팀) 계정으로 연결해 둔다. 준비물: Google Cloud OAuth 클라이언트(웹 애플리케이션, Calendar API와 Gmail API 사용,
+  리디렉션 URI = Agent Cloud 주소 + `/api/oauth/google/callback`). `gmail.readonly`는 Google의 제한된(restricted) 범위다: OAuth 동의 화면에
+  이 범위를 넣어야 하고, 앱이 검증되기 전(테스트 모드)에는 동의 화면의 테스트 사용자로 등록한 Google 계정만 로그인할 수 있다.
 
 ## 8. 설정 값 (.env)
 

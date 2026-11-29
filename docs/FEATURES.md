@@ -117,11 +117,11 @@ Vercel에서는 두 앱의 도메인이 달라서 로그인도 앱마다 따로�
 | | 공간 선택 | 자동 / 거실 / 침실. 고른 공간은 LLM이 바꿀 수 없다 | `GET hub/spaces` |
 | | 예시 | 예시 문장을 눌러서 채운다 | |
 | 2. 만들기 | 진행 표시 | 입력 안전 검사 → LLM 양식 채우기 → 규칙·지침 만들기 → 도구 잠금 검사 | |
-| 2-1. 종류 결정 | 루틴 / 대화형 | "밤 10시 반에 침실 조명 꺼 줘"처럼 시각과 켜기·끄기 기기가 있으면 **루틴 에이전트**(기기를 갖지 않고 정한 시각에 LG Home Agent에게 부탁, `request:<기기>` 권한만). 그 밖의 요청(운동 코치, 식단 돌아보기 …)은 **대화형 에이전트**(LLM이 쓴 한 줄 지침, 기기·권한 없음). 사람 자신의 일정·캘린더를 말하면(코드 규칙) 비서에 Google 로그인 설정과 읽기 전용 `google_calendar_events` 도구가 붙는다. 기기를 맡는 에이전트는 만들지 않는다("기기는 LG Home Agent가 맡아요") | |
+| 2-1. 종류 결정 | 루틴 / 대화형 | "밤 10시 반에 침실 조명 꺼 줘"처럼 시각과 켜기·끄기 기기가 있으면 **루틴 에이전트**(기기를 갖지 않고 정한 시각에 LG Home Agent에게 부탁, `request:<기기>` 권한만). 그 밖의 요청(운동 코치, 식단 돌아보기 …)은 **대화형 에이전트**(LLM이 쓴 한 줄 지침, 기기·권한 없음). 사람 자신의 일정·캘린더나 메일을 말하면(코드 규칙, LLM이 아님) 비서에 그 읽기 전용 범위만 요청하는 Google 로그인 설정과 읽기 전용 도구가 붙는다(캘린더 `google_calendar_events`, Gmail `gmail_messages`·`gmail_read`). 연결할 수 없는 외부 서비스(Slack, 카카오톡, Notion, 웹 검색, 뉴스 …)가 필요한 요청은 읽는 척하는 비서 대신 `unsupported`. 기기를 맡는 에이전트는 만들지 않는다("기기는 LG Home Agent가 맡아요") | |
 | 3. 결과 | 막힘 (`blocked`) | `rm -rf`, `sudo`, 프롬프트 인젝션 같은 위험한 내용은 LLM에 보내지 않는다 | |
-| | 질문 (`clarify`) | Studio가 묻고, 사람이 답하면 다시 만든다 | `POST studio/drafts/{id}/answer` |
+| | 질문 (`clarify`) | Studio가 묻고, 사람이 답하면 다시 만든다. 메일 서비스를 말하지 않은 메일 요청은 LLM 전에 "어떤 메일을 확인할까요?"와 `options`(Gmail, Outlook, 네이버 메일)를 준다: Gmail만 연결되고 다른 답은 `unsupported` | `POST studio/drafts/{id}/answer` |
 | | 지원 안 함 / 실패 | 명령 실행, 파일, 결제·구매, 다른 집 제어, 기기 소유, 해로운 일은 거절한다(`unsupported`). 만들다 실패하면 `invalid`·`failed` | |
-| | 승인 대기 (`ready`) | 요약(대화형이면 지침 줄마다), 연결할 때 요청할 권한, 알아 둘 점, 에이전트 정의(안전 검사 통과) | |
+| | 승인 대기 (`ready`) | 요약(대화형이면 지침 줄마다, 하는 일·못 하는 일·가진 도구), 연결할 때 요청할 권한, 필요한 로그인(`needs`: Google 로그인과 읽기 전용 범위, 이유), 에이전트 정의(안전 검사 통과) | |
 | 4. 승인 | 승인하고 등록 | 확인 모달 후 등록한다. Hub가 AWS 실행기(`runtime`)에 바로 배포해서 공개 링크 `<CLOUD_URL>/agents/<id>`, Agent Card 주소, A2A 주소가 나온다. 등록된 에이전트는 **만든 사람만** 본다 | `POST studio/drafts/{id}/approve` |
 | 5. 추가 | Hub에서 보기·추가 | 에이전트 시트의 연결 탭으로 간다. 연결하면 바로 일한다 | Hub 연결 |
 | 6. 대화 | 대화 탭 | 대화형 에이전트와 이야기한다 | `POST hub/agents/{id}/chat` |
@@ -229,7 +229,7 @@ CloudFront를 거친 요청(`x-swe-edge: 1`)은 각 서비스의 공개 경로�
 
 | 메서드 | 경로 | 누가 | 설명 |
 |---|---|---|---|
-| POST | `/drafts` | 사람 | `{request, space?}` → 초안. 상태는 `blocked`, `clarify`, `unsupported`, `invalid`, `failed`, `ready` 중 하나 |
+| POST | `/drafts` | 사람 | `{request, space?}` → 초안. 상태는 `blocked`, `clarify`, `unsupported`, `invalid`, `failed`, `ready` 중 하나. `options`(Studio 코드가 물은 질문의 답 목록, 아니면 null), `needs`(`[{kind: "login", provider: "google", service, scopes, why}]`) |
 | GET | `/drafts` · `/drafts/{id}` | 사람·대시보드 | 내 초안(관리자 토큰은 전부). 남의 초안은 404 |
 | POST | `/drafts/{id}/answer` | 사람 | `{answer}` 질문에 답하고 다시 만든다 |
 | POST | `/drafts/{id}/approve` | 사람 | Hub에 `RUNTIME_PUBLIC_BASE_URL/agents/<id>`로 파일과 함께 등록 → `registered`, 응답에 `link`, `card_url`, `a2a_url` |

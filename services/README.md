@@ -66,7 +66,7 @@ DB는 없으면 시작할 때 만들고, 예전 볼륨의 테이블에는 새 �
 
 | Studio (`:8500`) | 누가 | 하는 일 |
 |---|---|---|
-| `POST /drafts {request, space?}` | 사용자 (초안은 쓴 계정의 것: 다른 계정에는 404) | 요청 → 초안. `space`는 화면에서 고른 공간: LLM이 바꿀 수 없다. 시각과 켜기·끄기 기기가 있으면 루틴, 그 밖에는 대화형. 기기를 맡는 에이전트는 `unsupported`. 상태: `blocked`(입력 차단) · `clarify`(질문) · `unsupported` · `invalid`(수리 2회 후에도 실패) · `failed`(LLM 호출 실패) · `ready` |
+| `POST /drafts {request, space?}` | 사용자 (초안은 쓴 계정의 것: 다른 계정에는 404) | 요청 → 초안. `space`는 화면에서 고른 공간: LLM이 바꿀 수 없다. 시각과 켜기·끄기 기기가 있으면 루틴, 그 밖에는 대화형. 기기를 맡는 에이전트는 `unsupported`. 자기 일정·메일을 말하면 그 읽기 전용 Google 도구가 붙고(코드 규칙), 메일 서비스를 말하지 않으면 LLM 전에 묻는다(`clarify` + `options`, Gmail만 연결). 연결할 수 없는 외부 서비스가 필요하면 `unsupported`. 초안의 `needs`는 필요한 로그인. 상태: `blocked`(입력 차단) · `clarify`(질문) · `unsupported` · `invalid`(수리 2회 후에도 실패) · `failed`(LLM 호출 실패) · `ready` |
 | `POST /drafts/{id}/answer {answer}` | 사용자 | `clarify` 질문에 답하고 다시 만든다 |
 | `POST /drafts/{id}/approve` | 사용자 | Hub에 `RUNTIME_PUBLIC_BASE_URL/agents/<id>`로 파일(`agent.json`·`AGENTS.md`)과 함께 등록하고(Hub가 실행기에 배포), `STUDIO_GENERATED_DIR`이 있으면 거기에도 쓴다. 응답에 `link`, `card_url`, `a2a_url` |
 | `GET /drafts`, `GET /drafts/{id}` | 사용자·대시보드 | 요약(`summary`), 요청 권한, 생성 파일 미리보기 |
@@ -97,7 +97,7 @@ DB는 없으면 시작할 때 만들고, 예전 볼륨의 테이블에는 새 �
 **Studio 하네스**(`studio/harness.py`): ① 요청에 `rm -rf`, `sudo`, `curl … | sh`, 디스크 삭제, 프롬프트 인젝션 등이 있으면 LLM을
 부르지 않고 `blocked`. ② LLM은 템플릿·공간·기기 종류를 목록(enum)에서 고르기만 하고, 기기 id·권한·설정·도구는 코드가 만든다.
 ③ 이름·설명·대화형 지침 같은 자유 문장도 같은 규칙과 한 줄·마크업 금지로 검사한다. ④ 만든 에이전트는 설정이 정해진 목록에서만 오고,
-도구는 캘린더 읽기 도구(`google_calendar_events`, 캘린더 요청일 때만) 말고는 없다(`harness.check_agent`). ⑤ 사용자가 승인해야 등록된다.
+도구는 Google 로그인이 요청하는 읽기 전용 범위의 도구뿐이다(캘린더 요청이면 `google_calendar_events`, Gmail 요청이면 `gmail_messages`·`gmail_read`; `harness.check_agent`). ⑤ 사용자가 승인해야 등록된다.
 문제가 나오면 LLM에게 돌려보내 최대 2번 다시 채우게 한다. LLM은 `STUDIO_LLM`(기본 LangChain + `OPENROUTER_API_KEY`,
 `STUDIO_MODEL` 기본 `anthropic/claude-haiku-5.5`), `STUDIO_LLM=rules`는 키 없이 도는 키워드 채우기다.
 

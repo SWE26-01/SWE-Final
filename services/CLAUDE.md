@@ -57,12 +57,21 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   `unsupported`). Requests with a time of day and an on/off device become a `routine_agent`: it
   owns nothing and gets only `request:<entity>` permissions; at its time it asks LG Home Agent.
   Everything else becomes an `assistant_agent`: no device, no permission, and the LLM's one-line
-  `instructions` (at most 10, each through `harness.check_text`) go into its AGENTS.md. Only a
-  code rule on the request (`compile.wants_calendar`) gives an assistant the Google login setting
-  and the read-only `google_calendar_events` tool; the LLM may add text settings from a fixed
-  list only. Studio writes `agent.json` and AGENTS.md, and the capability lock
-  (`harness.check_agent`) must pass before an agent is registered: settings only from the
-  catalog, no tool but that calendar tool. Approving registers it at
+  `instructions` (at most 10, each through `harness.check_text`) go into its AGENTS.md. Its data
+  sources are code rules on the request, never the LLM (`compile.data_sources`,
+  `templates.SOURCES`): the person's own calendar (`google_calendar_events`) and own mail (Gmail:
+  `gmail_messages`, `gmail_read`) give it one Google login setting whose `scopes` are exactly
+  those sources' read-only scopes, those tools only, and the draft's `needs`. Before any LLM call
+  `compile.gate` asks which mail service (`clarify` with `options`; only Gmail connects, any other
+  answer is a final `unsupported`) and refuses a request that needs an outside service Studio
+  cannot connect (`compile.OUTSIDE`: messengers, notes, Drive, SMS, web search, news, weather ...)
+  or would send or delete mail, naming what can be connected: never an assistant that pretends to
+  read data it cannot reach. The LLM may add text settings from a fixed list only. Studio writes
+  `agent.json` and AGENTS.md, and the capability lock (`harness.check_agent`) must pass before an
+  agent is registered: settings only from the catalog, tools only the read-only ones of the
+  scopes its Google login asks for. Gmail's read-only scope is restricted at Google: the OAuth
+  consent screen must list it, and while the app is unverified only its test users can sign in.
+  Approving registers it at
   `RUNTIME_PUBLIC_BASE_URL/agents/<id>` with its files (the Hub deploys them); the runtime may
   fetch them again with `GET /drafts/{id}/files`. There is no Skill Marketplace. A new runtime is
   one class in `runtime.RUNTIMES`; AgentSpec and the Hub stay as they are. New dangerous patterns
