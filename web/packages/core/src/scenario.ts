@@ -1,4 +1,4 @@
-// The evening scenario's clock and words (docs/evening-scenario.md §4), for Agent Cloud and the showcase.
+// The evening scenario's clock and words (docs/evening-scenario.md §4), for Agent Cloud and the phone app.
 import type { FlowEvent, ScenarioState, Scene } from "./types.ts"
 
 /**

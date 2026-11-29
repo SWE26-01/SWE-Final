@@ -1,14 +1,14 @@
-// Where the three screens live. In the cloud they share one host: Agent Cloud at "/", the smart home
-// app at "/home" and the showcase at "/showcase" (each app's next.config basePath). Run locally, each
-// has its own port. The addresses are read on the server at request time (CLOUD_APP_URL, HOME_APP_URL,
-// SHOWCASE_APP_URL), never baked into a build, and handed to the pages (LinksProvider).
+// Where the two screens live. On one host: Agent Cloud at "/" and the smart home app at "/home" (each
+// app's next.config basePath); on Vercel each has its own domain; run locally, each has its own port.
+// The addresses are read on the server at request time (CLOUD_APP_URL, HOME_APP_URL), never baked into
+// a build, and handed to the pages (LinksProvider).
 
-export type AppLinks = { cloud: string; home: string; showcase: string }
+export type AppLinks = { cloud: string; home: string }
 
 /** One host behind CloudFront. */
-export const SAME_HOST: AppLinks = { cloud: "/", home: "/home", showcase: "/showcase" }
+export const SAME_HOST: AppLinks = { cloud: "/", home: "/home" }
 /** `next dev` without the variables: the apps' own ports. */
-export const DEV_LINKS: AppLinks = { cloud: "http://127.0.0.1:3000", home: "http://127.0.0.1:3001/home", showcase: "http://127.0.0.1:3002/showcase" }
+export const DEV_LINKS: AppLinks = { cloud: "http://127.0.0.1:3000", home: "http://127.0.0.1:3001/home" }
 
 /** The apps' addresses from `env` (pass process.env during dynamic rendering, after `await connection()`). */
 export function appLinks(env: Record<string, string | undefined>): AppLinks {
@@ -16,7 +16,6 @@ export function appLinks(env: Record<string, string | undefined>): AppLinks {
   return {
     cloud: env.CLOUD_APP_URL || fallback.cloud,
     home: env.HOME_APP_URL || fallback.home,
-    showcase: env.SHOWCASE_APP_URL || fallback.showcase,
   }
 }
 

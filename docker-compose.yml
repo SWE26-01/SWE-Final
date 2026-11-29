@@ -102,13 +102,10 @@ services:
       hub: {condition: service_started}
     ports: ["127.0.0.1:8500:8500"]
 
-  # The screens (web/: a shadcn/ui monorepo). One image, three servers; on 127.0.0.1 they share the
-  # login cookie. The other apps' addresses (CLOUD/HOME/SHOWCASE_APP_URL) are read at request time.
+  # The screens (web/: a shadcn/ui monorepo). One image, two servers; on 127.0.0.1 they share the
+  # login cookie. The other app's address (CLOUD_APP_URL, HOME_APP_URL) is read at request time.
   cloud-web:
-    build:
-      context: ./web
-      args:
-        HOME_APP_ORIGIN: http://home-web:3001  # the showcase serves the phone app at /home on its own host
+    build: ./web
     image: swe-final-web
     command: ["node", "cloud/apps/cloud/server.js"]
     env_file: .env  # DASHBOARD_TOKEN, read on the server side only; people log in with accounts
@@ -120,7 +117,6 @@ services:
       GATEWAY_URL: http://gateway:8100
       CLOUD_APP_URL: http://127.0.0.1:3000
       HOME_APP_URL: http://127.0.0.1:3001/home
-      SHOWCASE_APP_URL: http://127.0.0.1:3002/showcase
     depends_on: [hub, studio, collector, gateway]
     ports: ["127.0.0.1:3000:3000"]
     restart: unless-stopped
@@ -138,28 +134,8 @@ services:
       GATEWAY_URL: http://gateway:8100
       CLOUD_APP_URL: http://127.0.0.1:3000
       HOME_APP_URL: http://127.0.0.1:3001/home
-      SHOWCASE_APP_URL: http://127.0.0.1:3002/showcase
     depends_on: [cloud-web, hub, studio, collector, gateway]
     ports: ["127.0.0.1:3001:3001"]
-    restart: unless-stopped
-
-  # The presentation page: floor plan, agents and the phone app in a frame, live from the services.
-  showcase-web:
-    image: swe-final-web  # built by cloud-web
-    pull_policy: never
-    command: ["node", "showcase/apps/showcase/server.js"]
-    env_file: .env
-    environment:
-      PORT: "3002"
-      HUB_URL: http://hub:8400
-      STUDIO_URL: http://studio:8500
-      COLLECTOR_URL: http://collector:8200
-      GATEWAY_URL: http://gateway:8100
-      CLOUD_APP_URL: http://127.0.0.1:3000
-      HOME_APP_URL: http://127.0.0.1:3001/home
-      SHOWCASE_APP_URL: http://127.0.0.1:3002/showcase
-    depends_on: [cloud-web, home-web, hub, collector, gateway]
-    ports: ["127.0.0.1:3002:3002"]
     restart: unless-stopped
 
   # Cloud partner agents of the evening scenario (partners/, Python a2a-sdk): one image, one agent

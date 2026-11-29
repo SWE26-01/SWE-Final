@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { reasonText } from "./labels.ts"
 
 /**
- * This app's base path ("" for Agent Cloud, "/home" for the smart home app, "/showcase"): next.config
+ * This app's base path ("" for Agent Cloud, "/home" for the smart home app): next.config
  * passes its `basePath` as NEXT_PUBLIC_BASE_PATH. Links and the router add it themselves; fetch() and
  * window.location do not, so every call here does.
  */
@@ -40,7 +40,7 @@ export async function logout() {
 type Call = {
   method?: string
   body?: unknown
-  /** false: a 401 only throws (the showcase stays as it is), instead of sending the person to log in */
+  /** false: a 401 only throws (the page stays as it is), instead of sending the person to log in */
   redirect?: boolean
 }
 

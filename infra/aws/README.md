@@ -1,10 +1,10 @@
 # AWS 배포 (ap-northeast-2)
 
 시연 때는 노트북에서 아무것도 돌리지 않는다. 백엔드와 집(LG Home Agent, Device Gateway)은 전부 AWS에서,
-화면 세 개(Agent Cloud, 폰 앱, showcase)는 Vercel에서 돈다. 로컬 `docker-compose.yml`은 개발용으로만 남는다.
+화면 두 개(Agent Cloud, 폰 앱)는 Vercel에서 돈다. 로컬 `docker-compose.yml`은 개발용으로만 남는다.
 
 ```
-Vercel: Agent Cloud · 폰 앱 · showcase  ──(서버 프록시, HTTPS)──┐
+Vercel: Agent Cloud · 폰 앱  ──(서버 프록시, HTTPS)──┐
                                                                ▼
 CloudFront (https://dxxxx.cloudfront.net, 기본 인증서)  ── 웹사이트 없음, 아래 경로 말고는 404
   /hub/*  /studio/*  /collector/*   접두어를 떼고 x-swe-edge: 1 → core
@@ -79,21 +79,21 @@ export AWS_PROFILE=sw26a2a           # 00 말고 모든 스크립트가 이것�
 runtime 제어 경로 404, ALB에 직접 연결 불가, 서비스마다 작업 1개 실행 중. `.env`에 `DASHBOARD_TOKEN`이 있으면 집의
 기기 수와 LG Home Agent 상태도 본다.
 
-## 3. Vercel 프로젝트 (화면 세 개)
+## 3. Vercel 프로젝트 (화면 두 개)
 
-각 프로젝트(`web/apps/cloud`, `web/apps/home`, `web/apps/showcase`)를 `vercel --prod`로 배포하고, Settings →
+각 프로젝트(`web/apps/cloud`, `web/apps/home`)를 `vercel --prod`로 배포하고, Settings →
 Environment Variables에 넣는다. 변수 이름과 의미는 `web/README.md`가 기준이다.
 
-| 변수 | 값 | cloud | home | showcase |
-|---|---|---|---|---|
-| `HUB_URL` | `<CLOUD_URL>/hub` | ✓ | ✓ | ✓ |
-| `STUDIO_URL` | `<CLOUD_URL>/studio` | ✓ | ✓ | |
-| `COLLECTOR_URL` | `<CLOUD_URL>/collector` | ✓ | ✓ | ✓ |
-| `GATEWAY_URL` | `<CLOUD_URL>/gateway` | ✓ | ✓ | ✓ |
-| `DASHBOARD_TOKEN` | `.env`의 값 (서버에서만 읽음) | ✓ | ✓ | ✓ |
-| `SESSION_COOKIE_SECURE` | `true` | ✓ | ✓ | ✓ |
-| `CLOUD_APP_URL` / `HOME_APP_URL` / `SHOWCASE_APP_URL` | 각 Vercel 프로젝트 주소 | ✓ | ✓ | ✓ |
-| `GOOGLE_OAUTH_REDIRECT_URI` | `https://<cloud 프로젝트>/api/oauth/google/callback` (쓸 때만) | ✓ | | |
+| 변수 | 값 | cloud | home |
+|---|---|---|---|
+| `HUB_URL` | `<CLOUD_URL>/hub` | ✓ | ✓ |
+| `STUDIO_URL` | `<CLOUD_URL>/studio` | ✓ | ✓ |
+| `COLLECTOR_URL` | `<CLOUD_URL>/collector` | ✓ | ✓ |
+| `GATEWAY_URL` | `<CLOUD_URL>/gateway` | ✓ | ✓ |
+| `DASHBOARD_TOKEN` | `.env`의 값 (서버에서만 읽음) | ✓ | ✓ |
+| `SESSION_COOKIE_SECURE` | `true` | ✓ | ✓ |
+| `CLOUD_APP_URL` / `HOME_APP_URL` | 각 Vercel 프로젝트 주소 | ✓ | ✓ |
+| `GOOGLE_OAUTH_REDIRECT_URI` | `https://<cloud 프로젝트>/api/oauth/google/callback` (쓸 때만) | ✓ | |
 
 `<CLOUD_URL>`은 `60_edge.sh`가 출력한 주소(`aws ssm get-parameter --name /swe/edge/cloud_url`). 화면은 서비스
 토큰을 브라우저에 주지 않고 서버 프록시로만 부른다. CloudFront를 거친 요청에는 `x-swe-edge: 1`이 붙어서 Hub·

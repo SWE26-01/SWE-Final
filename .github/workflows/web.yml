@@ -20,5 +20,5 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm test
-      - run: npx turbo run typecheck --filter=cloud --filter=home --filter=showcase
-      - run: npx turbo run build --filter=cloud --filter=home --filter=showcase
+      - run: npx turbo run typecheck --filter=cloud --filter=home
+      - run: npx turbo run build --filter=cloud --filter=home

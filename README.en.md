@@ -170,7 +170,7 @@ SWE-Final/
 │   ├── agenthub/           Agent Hub: accounts, registry, search, sharing, connections, device owners (PostgreSQL)
 │   ├── studio/             Agent Studio: words → agent (LangChain + OpenRouter), safety checks
 │   └── config/             devices.yaml (virtual devices), agents.yaml (callers), skills.yaml (built-in skills)
-├── web/                    the screens (Next.js + shadcn/ui): apps/cloud = Agent Cloud, apps/home = smart home app, apps/showcase = demo page for the presentation (work in progress)
+├── web/                    the screens (Next.js + shadcn/ui): apps/cloud = Agent Cloud, apps/home = smart home app
 ├── spec/home-a2a.md        the messages agents exchange
 ├── scripts/                setup, run and check scripts
 ├── training/               EXAONE training experiment (record)

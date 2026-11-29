@@ -7,11 +7,11 @@ import { appLinks, appUrl, publicUrl } from "./links.ts"
 const headers = (values: Record<string, string>) => ({ get: (name: string) => values[name] ?? null })
 
 test("addresses come from the environment, else one host (or the dev ports under next dev)", () => {
-  assert.deepEqual(appLinks({}), { cloud: "/", home: "/home", showcase: "/showcase" })
+  assert.deepEqual(appLinks({}), { cloud: "/", home: "/home" })
   assert.equal(appLinks({ NODE_ENV: "development" }).home, "http://127.0.0.1:3001/home")
   assert.deepEqual(
-    appLinks({ CLOUD_APP_URL: "http://127.0.0.1:3000", HOME_APP_URL: "http://127.0.0.1:3001/home", SHOWCASE_APP_URL: "http://127.0.0.1:3002/showcase" }),
-    { cloud: "http://127.0.0.1:3000", home: "http://127.0.0.1:3001/home", showcase: "http://127.0.0.1:3002/showcase" },
+    appLinks({ CLOUD_APP_URL: "http://127.0.0.1:3000", HOME_APP_URL: "http://127.0.0.1:3001/home" }),
+    { cloud: "http://127.0.0.1:3000", home: "http://127.0.0.1:3001/home" },
   )
 })
 

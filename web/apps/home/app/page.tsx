@@ -4,7 +4,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
 
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
 
-/** ?screen=chat opens the conversation; &follow=1 opens it again on every new proposal (the showcase's phone frame). */
+/** ?screen=chat opens the conversation; &follow=1 opens it again on every new proposal (a phone left on the conversation during a demo). */
 export default async function Page({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams
   const screen = first(params.screen)

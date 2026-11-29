@@ -150,15 +150,13 @@ type InboxItem = {
 
 시연에서는 LG 분들이 자기 폰으로 폰 앱을 열어 직접 써 본다.
 
-- **주소:** 화면 세 개는 각자 Vercel 프로젝트로 배포한다(`vercel --prod`): Agent Cloud(Hub와 Studio가 한 플랫폼, Hub의 "+"가
-  Studio로 간다), 폰 앱(경로 `/home`), showcase(경로 `/showcase`). 백엔드(Hub·Studio·Collector, 집 기기 읽기)는 AWS CloudFront
-  한 도메인의 `/hub`, `/studio`, `/collector`, `/gateway`이고, 화면의 서버 쪽 프록시만 부른다. showcase는 `/home`을 폰 앱으로
-  프록시(외부 rewrite)해서 폰 프레임 iframe이 같은 출처가 되고, showcase에 한 번 로그인하면 폰 화면도 같이 쓴다. 로컬은
-  `http://127.0.0.1:3000`, `:3001/home`, `:3002/showcase`. 앱끼리의 주소는 서버 환경 변수 `CLOUD_APP_URL`, `HOME_APP_URL`,
-  `SHOWCASE_APP_URL`로 정한다. showcase 구석에 폰 앱 공개 주소(`HOME_APP_PUBLIC_URL`)의 QR 코드를 띄운다.
+- **주소:** 화면 두 개는 각자 Vercel 프로젝트로 배포한다(`vercel --prod`): Agent Cloud(Hub와 Studio가 한 플랫폼, Hub의 "+"가
+  Studio로 간다)와 폰 앱(경로 `/home`). 백엔드(Hub·Studio·Collector, 집 기기 읽기)는 AWS CloudFront 한 도메인의 `/hub`,
+  `/studio`, `/collector`, `/gateway`이고, 화면의 서버 쪽 프록시만 부른다. 로컬은 `http://127.0.0.1:3000`, `:3001/home`.
+  앱끼리의 주소는 서버 환경 변수 `CLOUD_APP_URL`, `HOME_APP_URL`로 정한다. (발표용 showcase 화면은 2026-11-29에 뺐다.)
 - **계정:** `scripts/demo_seed.sh`가 체험용 계정 `lg01`~`lg10`(비밀번호 `.env`의 `DEMO_PASSWORD`)을 만든다. `HUB_SIGNUP_CODE`가
   있으면 그 코드로 직접 가입할 수도 있다. 집은 하나라서 모두 같은 집을 본다(수락은 먼저 누른 사람 것, 나중 사람은 409).
-- **해 볼 수 있는 것:** 저녁 시나리오를 큰 화면(showcase)으로 보면서 폰 대화에서 제안을 수락하기, LG Home Agent와 대화하기
+- **해 볼 수 있는 것:** 저녁 시나리오를 큰 화면(Agent Cloud `/scenario`)으로 보면서 폰 대화에서 제안을 수락하기, LG Home Agent와 대화하기
   ("거실 조명을 간접 조명으로 바꿔 줘"), 외부 연결 탭에서 기존 A2A 에이전트를 찾아 권한을 승인하고 설치한 뒤 대화하기.
 - **기존 A2A 에이전트(생태계):** 공개된 오픈소스 A2A v1.0 에이전트를 이미지 그대로 띄워 카탈로그에 올린다. inference-gateway의
   `google-calendar-agent`(mock 모드, Google 계정 없음), `n8n-agent`, `documentation-agent`, `mock-agent`, 가능하면 `browser-agent`.
