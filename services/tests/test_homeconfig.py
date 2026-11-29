@@ -54,9 +54,9 @@ def test_every_owner_of_a_device_is_an_agent_with_a_url():
 
 def test_devices_start_off_or_on_their_first_option():
     devices = load_config(env=ENV).devices
-    assert devices["input_boolean.room1_light"].initial == "off"
+    assert devices["input_boolean.room1_light"].initial_state == "off"
     mode = devices["input_select.room1_light_mode"]
-    assert (mode.initial, mode.name) == ("normal", "내 방 조명 모드")
+    assert (mode.initial_state, mode.name) == ("normal", "내 방 조명 모드")
 
 
 def test_missing_token_is_reported(cfg_dir):
@@ -101,6 +101,99 @@ def test_the_gateway_keeps_only_simple_devices(cfg_dir):
     assert "device 'light.lamp': the Gateway keeps only" in found
     assert "device 'input_select.fan': options are for (and required by) input_select" in found
     assert "device 'input_boolean.z': options are for (and required by) input_select" in found
+
+
+def number(**kw) -> dict:
+    """An input_number in the living room, like the bedroom's air conditioner temperature."""
+    device = {"entity": "input_number.x", "space": "living_room", "owner": "root", "kind": "volume"}
+    return device | {"min": 18, "max": 28, "step": 0.5} | kw
+
+
+def add(cfg_dir: Path, *devices: dict) -> None:
+    edit(cfg_dir / "devices.yaml", lambda d: d["devices"].extend(devices))
+
+
+def test_a_number_has_a_range_a_step_and_starts_on_it(cfg_dir):
+    add(cfg_dir, number(initial=24, unit="°C"), number(entity="input_number.y"))
+    devices = load_config(cfg_dir, ENV).devices
+    x, y = devices["input_number.x"], devices["input_number.y"]
+    assert (x.min, x.max, x.step, x.initial, x.unit) == (18, 28, 0.5, 24, "°C")
+    assert x.initial_state == "24.0"  # Home Assistant's state string for a number
+    assert (y.initial, y.initial_state, y.unit) == (18, "18.0", None)  # starts at min
+    assert x.value_problem(26.5) is None
+    assert x.value_problem(28.5) == "28.5 is outside 18..28"
+    assert x.value_problem(24.3) == "24.3 is not a step of 0.5 from 18"
+
+
+@pytest.mark.parametrize(
+    "device, problem",
+    [
+        (number(step=None), "device 'input_number.x': input_number needs step"),
+        (number(min=None, max=None), "input_number needs min, max"),
+        (number(min=28, max=18), "min 28 must be less than max 18"),
+        (number(min=18, max=18), "min 18 must be less than max 18"),
+        (number(step=0), "step 0 must be greater than 0"),
+        (number(step=-0.5), "step -0.5 must be greater than 0"),
+        (number(initial=30), "initial 30 is outside 18..28"),
+        (number(initial=17.5), "initial 17.5 is outside 18..28"),
+        (number(initial=24.3), "initial 24.3 is not a step of 0.5 from 18"),
+        (
+            {"entity": "input_boolean.x", "space": "living_room", "owner": "root", "min": 1},
+            "min, max, step, initial and unit are for input_number only (it has min)",
+        ),
+        (
+            {
+                "entity": "input_select.x",
+                "space": "living_room",
+                "owner": "root",
+                "options": ["a"],
+                "initial": 1,
+                "unit": "%",
+            },
+            "are for input_number only (it has initial, unit)",
+        ),
+    ],
+)
+def test_number_checks(cfg_dir, device, problem):
+    add(cfg_dir, device)
+    assert problem in problems(cfg_dir)
+
+
+def append_yaml(cfg_dir: Path, fields: str) -> None:
+    """One more device, written as YAML text (so YAML itself reads the values)."""
+    text = (cfg_dir / "devices.yaml").read_text().rstrip("\n")
+    device = f"{{space: living_room, owner: root, {fields}}}"
+    (cfg_dir / "devices.yaml").write_text(f"{text}\n  - {device}\n")
+
+
+@pytest.mark.parametrize("raw", ["yes", "'18'", ".nan", ".inf", "-.inf", "[18]"])
+def test_number_fields_are_finite_numbers(cfg_dir, raw):
+    append_yaml(cfg_dir, f"entity: input_number.x, min: {raw}, max: 28, step: 0.5")
+    assert ".min: Input should be a" in problems(cfg_dir)  # a valid / a finite number
+
+
+@pytest.mark.parametrize(
+    "options, problem",
+    [
+        ("[on, off]", "booleans in YAML"),  # YAML reads them as true and false
+        ("[normal, yes]", "booleans in YAML"),
+        ("[normal, 'on']", "booleans in YAML"),  # quoted: still not an option name
+        ("[Bright]", "String should match pattern"),
+        ("['very bright']", "String should match pattern"),
+        (f"[{'a' * 33}]", "String should match pattern"),
+        ("[1]", "Input should be a valid string"),
+        ("[normal, normal]", "device 'input_select.x': options must be unique"),
+    ],
+)
+def test_option_names(cfg_dir, options, problem):
+    append_yaml(cfg_dir, f"entity: input_select.x, options: {options}")
+    assert problem in problems(cfg_dir)
+
+
+def test_ordinary_option_names_pass(cfg_dir):
+    names = ["none", "meal_warning", "x2.5", "slow-er", "a" * 32]
+    append_yaml(cfg_dir, f"entity: input_select.x, options: [{', '.join(names)}]")
+    assert load_config(cfg_dir, ENV).devices["input_select.x"].options == names
 
 
 def test_caller_cannot_be_agent_and_operator(cfg_dir):

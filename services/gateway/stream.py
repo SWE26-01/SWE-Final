@@ -11,9 +11,13 @@ class DeviceState(BaseModel):
     entity: str = Field(description="device id (HA entity id format), from config/devices.yaml")
     space: str
     owner: str = Field(description="the only agent that may command this device")
-    state: str | None = Field(description="device state ('on', 'meeting', ...); null if unknown")
+    state: str | None = Field(
+        description="device state ('on', 'bright', '24.0' ...); null if unknown"
+    )
     attributes: dict[str, Any] = Field(
-        default_factory=dict, description="attributes, e.g. friendly_name, options"
+        default_factory=dict,
+        description="friendly_name and kind (config/devices.yaml); options of an input_select; "
+        "min, max, step and unit_of_measurement of an input_number",
     )
     last_changed: AwareDatetime | None = None
 

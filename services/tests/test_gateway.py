@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
-from support import DASHBOARD, DESKTOP, ENV, HOME, ROOM1, ROOM2, bearer
+from support import DASHBOARD, DESKTOP, ENV, HOME, ROOM1, ROOM2, bearer, config_with
 
 from gateway.main import create_app
 from homeconfig import load_config
@@ -35,8 +35,10 @@ def test_devices_start_in_their_initial_state(client):
     assert listed[MODE]["state"] == "normal"
     assert listed[MODE]["attributes"] == {
         "friendly_name": "내 방 조명 모드",
+        "kind": "light_mode",
         "options": ["normal", "meeting", "eco"],
     }
+    assert listed[LIGHT]["attributes"] == {"friendly_name": "내 방 조명", "kind": "light"}
     assert (listed[MODE]["owner"], listed[MODE]["space"]) == ("room1", "my_room")
 
 
@@ -162,3 +164,84 @@ def test_cors_only_for_configured_origins():
 def test_no_cors_by_default(client):
     r = client.get("/devices", headers={**DASHBOARD, "Origin": "http://localhost:3000"})
     assert "access-control-allow-origin" not in r.headers
+
+
+# --- numbers (input_number): a finite value in range and on the step, checked before any change ---
+
+TEMP = "input_number.living_temperature"
+VOLUME = "input_number.living_volume"
+NUMBERS = [
+    {
+        "entity": TEMP,
+        "space": "living_room",
+        "owner": "root",
+        "kind": "ac_temperature",
+        "name": "거실 에어컨 온도",
+        "min": 18,
+        "max": 28,
+        "step": 0.5,
+        "initial": 24,
+        "unit": "°C",
+    },
+    {"entity": VOLUME, "space": "living_room", "owner": "root", "min": 0, "max": 10, "step": 1},
+]
+
+
+@pytest.fixture
+def numbers(tmp_path) -> Iterator[TestClient]:
+    with TestClient(create_app(config_with(tmp_path, devices=NUMBERS))) as c:
+        yield c
+
+
+def set_value(client: TestClient, entity, value) -> httpx.Response:
+    return call(client, HOME, "input_number/set_value", entity_id=entity, value=value)
+
+
+def test_a_number_starts_at_its_initial_value_and_shows_its_range(numbers):
+    listed = {d["entity"]: d for d in numbers.get("/devices", headers=DASHBOARD).json()}
+    assert listed[TEMP]["state"] == "24.0" and listed[VOLUME]["state"] == "0.0"
+    assert listed[TEMP]["attributes"] == {
+        "friendly_name": "거실 에어컨 온도",
+        "kind": "ac_temperature",
+        "min": 18.0,
+        "max": 28.0,
+        "step": 0.5,
+        "unit_of_measurement": "°C",
+    }
+
+
+def test_the_owner_sets_a_number(numbers):
+    r = set_value(numbers, TEMP, 26)
+    assert r.status_code == 200 and r.json()[0]["state"] == "26.0"
+    assert set_value(numbers, TEMP, 18.5).json()[0]["state"] == "18.5"
+    assert set_value(numbers, TEMP, 28).status_code == 200  # the range includes max
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, "26", None, [26], {"v": 26}, 17.5, 28.5, 26.3, -1, 10**400],
+)
+def test_bad_numbers_change_nothing(numbers, value):
+    before = numbers.get("/devices", headers=DASHBOARD).json()
+    r = set_value(numbers, TEMP, value)
+    assert r.status_code == 400, r.json()
+    assert "message" in r.json()
+    assert numbers.get("/devices", headers=DASHBOARD).json() == before
+
+
+@pytest.mark.parametrize("literal", [b"NaN", b"Infinity", b"-Infinity"])
+def test_numbers_must_be_finite(numbers, literal):
+    # Python's JSON parser reads these literals as floats; the Gateway must not take them.
+    body = b'{"entity_id": "' + TEMP.encode() + b'", "value": ' + literal + b"}"
+    r = numbers.post("/api/services/input_number/set_value", content=body, headers=HOME)
+    assert r.status_code == 400 and "finite" in r.json()["message"]
+    assert state_of(numbers, TEMP) == "24.0"
+
+
+def test_every_number_is_checked_before_any_changes(numbers):
+    r = set_value(numbers, [TEMP, VOLUME], 20)  # fine for the temperature, too loud for the volume
+    assert r.status_code == 400 and "outside 0..10" in r.json()["message"]
+    assert (state_of(numbers, TEMP), state_of(numbers, VOLUME)) == ("24.0", "0.0")
+    assert set_value(numbers, [TEMP, VOLUME], 10).status_code == 400  # 10 is below 18
+    r = set_value(numbers, f"{TEMP}, {VOLUME}", 9)
+    assert r.status_code == 400 and state_of(numbers, VOLUME) == "0.0"
