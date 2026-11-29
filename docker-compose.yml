@@ -84,6 +84,7 @@ services:
       HUB_AGENTS_HOST: agents  # read the agents' cards
       HUB_COLLECTOR_URL: http://collector:8200  # request flows for GET /agents/{id}/activity
       HUB_LAUNCHER_URL: http://agents:18700  # start/stop Studio agents on connect/disconnect
+      HUB_STUDIO_URL: http://studio:8500  # an approved agent's files, when the runner lost them
     depends_on:
       postgres: {condition: service_healthy}
     ports: ["127.0.0.1:8400:8400"]

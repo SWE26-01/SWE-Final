@@ -170,20 +170,31 @@ type InboxItem = {
 - **만들면 바로 뜬다:** Studio에서 승인하면 Hub가 등록하고, 클라우드 실행기(`runtime`, `RUNNER_MODE=cloud`)에
   `POST /deploy {id, files}`로 올린다. 에이전트는 공개 주소 `<CLOUD_URL>/agents/<id>`를 갖고, 카드는
   `<CLOUD_URL>/agents/<id>/.well-known/agent-card.json`, A2A는 `<CLOUD_URL>/agents/<id>/a2a/v1`이다. Studio 화면에 링크와 카드 주소를 보여 준다.
-- **추가만 누르면 설치:** 사람이 Hub에서 "추가"(연결)를 누르면 Hub가 토큰을 발급해 `POST /launch {id, token, settings}`로 넘기고,
-  그때부터 에이전트가 일한다. 해제하면 `DELETE /launch/<id>`(카드는 남음), 삭제하면 `DELETE /deploy/<id>`.
+- **추가만 누르면 설치:** 사람이 Hub에서 "추가"(연결)를 누르면 Hub가 토큰을 발급해
+  `POST /launch {id, token, settings, connection_id}`로 넘기고(`settings`는 text·secret 값만, Google 로그인은 Hub에 남음),
+  그때부터 에이전트가 일한다. 해제하면 `DELETE /launch/<id>`(카드는 남음), 삭제하면 `DELETE /deploy/<id>`. 실행기가 에이전트를 잃었으면
+  (재시작) Hub가 Studio `GET /drafts/{id}/files`로 파일을 받아 다시 올리고, 대화 중이면 새 토큰으로 다시 띄운다.
+- **Studio가 만드는 것:** 루틴(정해진 시각에 켜기·끄기를 LG Home Agent에게 부탁)과 비서(대화)뿐이다. 기기를 맡는 에이전트를 원하는 요청은
+  "기기는 LG Home Agent가 맡아요. 정해진 시각에 기기를 켜고 끄는 일은 루틴으로 만들어 주세요."로 거절한다. 요청이 사람 자신의
+  일정·캘린더를 말하면(코드 규칙) 비서에 Google 설정과 `google_calendar_events` 도구가 붙는다. 승인 응답은 `link`, `card_url`, `a2a_url`.
 - **기기는 부탁만:** Studio 에이전트는 기기를 소유하지 않는다. 설치할 때 승인받은 `request:<entity>` 기기만 LG Home Agent에게
   `device.control`로 부탁한다(운동·식단·건강 에이전트와 같은 방식).
 - **설정 칸:** 에이전트가 설치에 필요한 설정을 선언하면(Hub 에이전트 필드 `settings_schema`:
   `[{name, label, type: "text" | "secret" | "oauth", provider?: "google", required, help?}]`), 연결 화면에 입력 칸이 나온다.
   값은 `POST /connections {agent_id, permissions, settings}`, 나중에 `PUT /connections/{id}/settings`로 저장한다. Hub는 비밀 값을
-  `HUB_SECRET`에서 만든 키로 암호화해 두고, 화면에는 다시 보여 주지 않는다("저장됨"). 실행기에는 `/launch`와
-  `PUT /agents/<id>/settings`로 전달한다. 외부 A2A 에이전트는 카드의 표준 `securitySchemes`(API 키, Bearer)를 설정 칸으로 보여 주고,
-  Hub가 그 에이전트를 부를 때 그 방식대로 붙인다.
-- **Google 계정 연결:** 설정 타입 `oauth`(provider `google`)는 "Google 계정 연결" 버튼이다. 화면이 `POST /oauth/google/start`로 받은
-  주소로 이동하고, Google은 Agent Cloud의 `/api/oauth/google/callback`으로 돌아오며, 그 서버 라우트가 `{code, state}`를 Hub
-  `POST /oauth/google/callback`으로 넘긴다. Hub는 refresh token을 암호화해 연결에 저장하고, 에이전트는 필요할 때 자기 Hub 토큰으로
-  `GET /connections/{id}/oauth/google/token`을 불러 짧은 access token만 받는다(클라이언트 비밀 값과 refresh token은 Hub 밖으로 안 나감).
+  `HUB_SECRET`에서 만든 키로 암호화해 두고, 화면에는 다시 보여 주지 않는다: 연결과 에이전트 출력의
+  `settings_status`는 `{name: {saved, email}}`(email은 Google 설정에만, 연결한 사람에게만)이다. `PUT`은 `{"settings": {name: 값 | null}}`
+  (null·빈 값은 지움, Google 설정을 지우면 계정 연결 해제). 실행기에는 `/launch`와
+  `PUT /agents/<id>/settings`로 전달한다. 외부 A2A 에이전트는 카드의 표준 `securitySchemes`(API 키, HTTP Bearer·Basic → secret,
+  Google OAuth/OIDC → Google 로그인, 그 밖의 OAuth → `unsupported: true`)를 설정 칸으로 보여 주고, Hub가 그 에이전트를 부를 때
+  그 방식대로 붙인다. Hub가 토큰을 전달한 에이전트(`HUB_PARTNER_HOSTS`)와의 대화는 `Bearer <hub_key>`로 부른다.
+- **Google 계정 연결:** 설정 타입 `oauth`(provider `google`)는 "Google 계정 연결" 버튼이다. 화면이
+  `POST /oauth/google/start {connection_id}`(연결 전이면 `{agent_id}`)로 받은 `{url}`로 이동하고, Google은 Agent Cloud의
+  `/api/oauth/google/callback`으로 돌아오며, 그 서버 라우트가 `{code, state}`를 Hub `POST /oauth/google/callback`으로 넘긴다
+  (세션이 없어도 서명된 state가 사람을 정함; 응답 `{agent_id, connection_id}`, 연결 전이면 `connection_id: null`이고 그 로그인은
+  연결할 때 붙는다). Hub는 refresh token을 암호화해 연결에 저장하고, 에이전트는 필요할 때 자기 Hub 토큰으로
+  `GET /connections/{id}/oauth/google/token`을 불러 짧은 access token만 받는다(`{access_token, expires_in}`; 클라이언트 비밀 값과
+  refresh token은 Hub 밖으로 안 나감, 캘린더 읽기 권한을 허용하지 않으면 422 `GOOGLE_SCOPE_MISSING`).
   Studio 비서 에이전트가 Google 연결을 가지면 읽기 전용 도구 `google_calendar_events`를 쓸 수 있다. 일정 제목은 그 에이전트의
   사용자와의 대화에만 나오고, 다른 에이전트·로그·Collector로는 가지 않는다. 시연에서는 일단 사용자(팀) 계정으로 연결해 둔다.
   준비물: Google Cloud OAuth 클라이언트(웹 애플리케이션, Calendar API 사용, 리디렉션 URI = Agent Cloud 주소 + `/api/oauth/google/callback`).
@@ -203,4 +214,8 @@ type InboxItem = {
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Hub | Google 계정 연결용 OAuth 클라이언트(없으면 버튼이 "설정되지 않음") |
 | `GOOGLE_OAUTH_REDIRECT_URI` | Hub, Agent Cloud | Agent Cloud 주소 + `/api/oauth/google/callback` |
 | `RUNNER_MODE`, `PUBLIC_BASE_URL` | 실행기 | `home`(집, 기본) / `cloud`(Studio 에이전트, 공개 주소 기준) |
+| `RUNTIME_PUBLIC_BASE_URL` | Studio | Studio 에이전트의 공개 주소 기준(`<값>/agents/<id>`로 등록). 로컬 `http://127.0.0.1:18700`, AWS는 CloudFront 주소 |
+| `HUB_LAUNCHER_URL` | Hub | Studio 에이전트를 돌리는 실행기 제어 주소(AWS `http://runtime.swe.internal:18700`). 그 카드도 여기서 읽는다 |
+| `HUB_HOME_RUNNER_URL` | Hub | LG Home Agent와의 대화를 받는 집 실행기(AWS `http://home.swe.internal:18700`, 비면 `HUB_LAUNCHER_URL`) |
+| `HUB_STUDIO_URL` | Hub | 실행기가 잃은 에이전트의 파일을 Studio에서 다시 받을 때(로컬 `http://studio:8500`) |
 | `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |
