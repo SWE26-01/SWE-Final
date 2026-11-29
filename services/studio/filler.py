@@ -57,20 +57,19 @@ sentences only: no tool names, code, links, headings or markup. If the user want
 papers and the agent has no web source, say the agent explains which well-known research or \
 guidelines its advice follows and says when it is unsure.
 - sources (assistant_agent): the data the agent needs for its job, only from this list. Studio \
-connects them (the Google ones through the person's Google login, the Naver searches through the \
-Hub's Naver Search key) and gives the agent the matching tools; there is no other data an agent \
-can reach:
+connects them (the Google ones through the person's Google login; web search and reading a page \
+need nothing) and gives the agent the matching tools; there is no other data an agent can reach:
 """
     + "\n".join(f"  - {s.id}: {s.meaning}" for s in SOURCES.values())
     + """
   Pick every source the job needs and nothing more (to make events pick calendar.write: it reads \
-events too). Product prices, deals or the cheapest price, also on a named mall such as 쿠팡, \
-11번가 or G마켓: shopping.search (it sees what the malls list on Naver Shopping; never refuse a \
-mall's prices as outside). News, facts from the web or blog posts: web.search; a page at an \
-address the person gives: web.read (add it to web.search when the agent should read what it \
-found). A topic is not a source: an agent that helps write emails, explains how calendars work or \
-chats in a KakaoTalk style needs none. In `instructions` describe how the agent uses its sources \
-(find, read, compare prices, summarize, create an event after the person confirms it); never \
+events too). News, facts from the web, blog posts, product prices, deals or the cheapest \
+price, also on a named mall such as 쿠팡, 11번가 or G마켓: web.search (never refuse a mall's \
+prices as outside). A page at an address the person gives: web.read (add it to web.search when \
+the agent should read what it found). A topic is not a source: an agent that helps write \
+emails, explains how calendars work or chats in a KakaoTalk style needs none. In \
+`instructions` describe how the agent uses its sources (find, read, compare prices, summarize, \
+create an event after the person confirms it); never \
 write that it buys, sends, deletes or changes anything, and never make up contents or prices.
 - every / at (assistant_agent, optional): when the person wants the agent to check by itself and \
 tell them ("10분마다 최저가 확인해서 알려 줘", "매시간", "매일 아침 8시에 뉴스 요약해서 보내 줘"), \
@@ -210,8 +209,7 @@ OUTSIDE_WORDS = {
     "네이버 메일": ["네이버 메일", "네이버메일"],
     "날씨": ["날씨"],
 }
-SHOPPING_WORDS = ["최저가", "가격", "쇼핑", "쿠팡", "특가", "할인"]
-WEB_WORDS = ["웹 검색", "인터넷 검색", "뉴스", "검색해"]
+WEB_WORDS = ["웹 검색", "인터넷 검색", "뉴스", "검색해", "최저가", "가격", "쇼핑", "쿠팡", "특가"]
 EVERY = re.compile(r"(\d{1,4})\s*(분|시간)\s*마다")
 MAIL_WORDS = ["메일", "mail", "편지함", "inbox"]
 GMAIL_WORDS = ["gmail", "지메일", "구글"]
@@ -280,8 +278,6 @@ class RuleFiller:
             sources.append("gmail.read")
         if any(w in text for w in CALENDAR_WORDS):
             sources.append("calendar.write" if MAKE_EVENT.search(text) else "calendar.read")
-        if any(w in text for w in SHOPPING_WORDS):
-            sources.append("shopping.search")
         if any(w in text for w in WEB_WORDS):
             sources.append("web.search")
         if "http://" in text or "https://" in text:

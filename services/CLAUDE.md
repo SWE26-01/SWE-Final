@@ -45,7 +45,9 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Hub and agents borrow access tokens with their own Hub token. People talk to connected agents
   only through `POST /agents/{id}/chat` (`agenthub/chat.py`: root via `HUB_HOME_RUNNER_URL`,
   Studio agents via their runtime, external agents over A2A v1.0); chat text is never stored or
-  logged by the Hub. `POST /agents/root/chat` is routed (`agenthub/router.py`): the Hub picks who
+  logged by the Hub. A chat may carry up to 3 photos (`images`, data: URLs the screens shrank):
+  they go only to the agent that answers (the runner's `/chat` body, or A2A file parts with
+  `raw` and `mediaType`), never stored or logged; the router learns only how many there are. `POST /agents/root/chat` is routed (`agenthub/router.py`): the Hub picks who
   answers from the cards the person may see (Haiku, else keywords) and connects a picked agent
   for them with its `context:` grants only, never `request:`/`device:` (logs: ids and the
   decision kind only, never the text or the router's reason). `POST /agents/root/route` tells
@@ -59,7 +61,7 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   Everything else becomes an `assistant_agent`: no device, no permission, and the LLM's one-line
   `instructions` (at most 10, each through `harness.check_text`) go into its AGENTS.md. The LLM
   decides its data sources, only as ids from the fixed list (`templates.SOURCES`: `calendar.read`,
-  `calendar.write`, `gmail.read`, `shopping.search`, `web.search`, `web.read`; any other id is
+  `calendar.write`, `gmail.read`, `web.search`, `web.read`; any other id is
   dropped by `slots.py`), its own schedule (`every` minutes, at least 10, or a daily `at`; code
   writes agent.json `watch` and adds `notify_user` and `save_note`), whether to ask first
   (`clarify` with its `question` and `options`, e.g. which mail service) and what the request
@@ -70,10 +72,10 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   exactly theirs (making events: `calendar.events` only), their tools (`google_calendar_events`,
   `google_calendar_create_event`, `gmail_messages`, `gmail_read`), the draft's `needs`, the summary
   and the guide's rules (an event is made only after the person says yes; no tool changes or
-  deletes one): never an assistant that pretends to reach data it cannot. The Naver sources
-  (`shopping_search`, `web_search`) search through the Hub with the platform's key, `web_page`
-  reads public pages in the runtime (private and cloud-internal addresses refused), and a
-  watcher's scheduled check messages its person through the Hub inbox. Without a key
+  deletes one): never an assistant that pretends to reach data it cannot. Web search and reading
+  a page (`web_search`, `web_page`) are OpenRouter's server tools, run by OpenRouter inside the
+  agent's LLM call (nothing to set up, paid per use), and a watcher's scheduled check messages
+  its person through the Hub inbox. Without a key
   (`STUDIO_LLM=rules`) a few keywords stand in for the LLM. The LLM may add text settings from a
   fixed list only. Studio writes `agent.json` and AGENTS.md, and the capability lock
   (`harness.check_agent`) must pass before an agent is registered: settings only from the
@@ -104,8 +106,3 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   `/sim/*` and never commands a device. Requests from the cloud edge (`X-Swe-Edge`) reach only the
   routes in `common/edge.py`: add a route there only when a screen or an agent needs it. A Studio
   agent's inbox message is for the person who connected it (`account`); others never see it.
-- Naver Search (`agenthub/search.py`): the platform's key comes from `NAVER_CLIENT_ID`/
-  `NAVER_CLIENT_SECRET` or is set once through the screens (`PUT /search/naver/setup`, checked at
-  Naver, sealed like the Google client) and never leaves the Hub. Only connected Studio agents
-  call `POST /search/naver` (inside the cloud, never through the edge), with a per-agent hourly
-  and a daily limit; queries and results are never logged.

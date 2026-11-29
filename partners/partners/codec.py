@@ -7,6 +7,7 @@ compare and print as the sender wrote them.
 
 from __future__ import annotations
 
+import base64
 import math
 from collections.abc import Sequence
 from typing import Any
@@ -44,3 +45,21 @@ def first_data(parts: Sequence[Part]) -> dict[str, Any] | None:
 def first_text(parts: Sequence[Part]) -> str | None:
     texts = get_text_parts(parts)
     return texts[0] if texts else None
+
+
+PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+PHOTO_MAX = 3_000_000  # bytes of one photo
+PHOTOS_MAX = 3
+
+
+def photos_of(parts: Sequence[Part]) -> list[str]:
+    """The photos the person sent with their words (A2A file parts: raw bytes and an image
+    mediaType), as data: URLs for the LLM; at most PHOTOS_MAX, each at most PHOTO_MAX bytes."""
+    found = []
+    for part in parts:
+        if part.WhichOneof("content") != "raw" or part.media_type not in PHOTO_TYPES:
+            continue
+        if 0 < len(part.raw) <= PHOTO_MAX:
+            data = base64.b64encode(part.raw).decode()
+            found.append(f"data:{part.media_type};base64,{data}")
+    return found[:PHOTOS_MAX]

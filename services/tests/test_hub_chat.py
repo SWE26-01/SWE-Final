@@ -452,3 +452,62 @@ def test_an_unreachable_external_agent():
         discover_and_connect(hub, "http://notes.test")
         r = say(hub, "notes")
     assert r.status_code == 502 and r.json()["detail"]["reason_code"] == "AGENT_UNREACHABLE"
+
+
+# --- photos ---------------------------------------------------------------------------------------
+
+PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD"
+
+
+def test_a_photo_goes_to_the_agent_that_answers_and_nowhere_else():
+    home = Runner("home")
+    with hub_for(home=home) as hub:
+        r = hub.post(
+            "/agents/root/chat",
+            json={"message": "이거 뭐야?", "images": [PHOTO]},
+            headers=USER,
+        )
+        assert r.status_code == 200, r.text
+        route = hub.post(
+            "/agents/root/route", json={"message": "이거 뭐야?", "photos": 1}, headers=USER
+        )
+        assert route.status_code == 200 and route.json()["agent_id"] == "root"
+    assert home.calls[-1][2]["images"] == [PHOTO]  # the runner reads it with the words
+
+
+def test_an_external_agent_gets_the_photo_as_an_a2a_file_part():
+    seen: list[list[dict]] = []
+
+    def reply(method: str, params: dict) -> dict:
+        seen.append(params["message"]["parts"])
+        return text_message("떡볶이네요")
+
+    agent = Agent(
+        "http://notes.test/.well-known/agent-card.json", card("http://notes.test/a2a"), reply
+    )
+    with hub_for(agent) as hub:
+        discover_and_connect(hub, "http://notes.test")
+        r = hub.post(
+            "/agents/notes/chat", json={"message": "먹어도 돼?", "images": [PHOTO]}, headers=USER
+        )
+        assert r.status_code == 200 and r.json()["reply"] == "떡볶이네요"
+    assert seen == [
+        [
+            {"text": "먹어도 돼?"},
+            {"raw": PHOTO.split(",", 1)[1], "mediaType": "image/jpeg", "filename": "photo-1.jpg"},
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    "images",
+    [
+        ["https://example.com/a.jpg"],  # only the photo itself, never an address to fetch
+        ["data:image/svg+xml;base64,PHN2Zz4="],
+        [PHOTO] * 4,
+    ],
+)
+def test_only_up_to_three_photos_of_the_known_kinds(images):
+    with hub_for(home=Runner("home")) as hub:
+        r = hub.post("/agents/root/chat", json={"message": "봐 줘", "images": images}, headers=USER)
+        assert r.status_code == 422

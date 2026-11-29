@@ -2,7 +2,7 @@
 // round cap, sessions and errors. Nothing anyone wrote may reach the console.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
-import { type ChatAgent, MAX_ROUNDS, ROUND_CAP_REPLY, TOOL_OUTPUT_MAX, capped, createChat } from "./chat.ts";
+import { type ChatAgent, MAX_ROUNDS, ROUND_CAP_REPLY, TOOL_OUTPUT_MAX, capped, checkImages, createChat } from "./chat.ts";
 import { fakeService } from "./fixtures.ts";
 import { Sessions } from "./sessions.ts";
 
@@ -162,5 +162,45 @@ describe("sessions", () => {
     assert.equal(s.history("root", "p104").length, 2);
     s.clear("root");
     assert.equal(s.count("root"), 0);
+  });
+});
+
+describe("photos and server tools", () => {
+  const PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD";
+
+  test("a turn with photos sends them after the words, on the vision model, and history keeps only a mark", async () => {
+    const sessions = new Sessions();
+    const chat = createChat({ apiKey: "k", llmUrl: llm.url, now: fixedNow, sessions, visionModel: "anthropic/claude-haiku-5.5" });
+    script = [() => said("떡볶이 사진이네요")];
+    const [status, out] = await chat.turn({ ...agent, model: "z-ai/glm-5.3" }, { session: "s1", messages: user("이거 먹어도 돼?"), images: [PHOTO] });
+    assert.equal(status, 200);
+    assert.deepEqual(out, { reply: "떡볶이 사진이네요" });
+    const sent = llm.calls[0].body;
+    assert.equal(sent.model, "anthropic/claude-haiku-5.5");
+    assert.deepEqual(sent.messages.at(-1).content, [
+      { type: "text", text: "이거 먹어도 돼?" },
+      { type: "image_url", image_url: { url: PHOTO } },
+    ]);
+    assert.deepEqual(sessions.history("root", "s1")[0], { role: "user", content: "[사진 1장] 이거 먹어도 돼?" });
+    script = [() => said("네")];
+    await chat.turn({ ...agent, model: "z-ai/glm-5.3" }, { session: "s1", messages: user("고마워") });
+    assert.equal(llm.calls[1].body.model, "z-ai/glm-5.3"); // words only: the agent's own model
+  });
+
+  test("server tools ride along with the functions", async () => {
+    const chat = createChat({ apiKey: "k", llmUrl: llm.url, now: fixedNow });
+    script = [() => ({ body: { choices: [{ message: { role: "assistant", content: "7,880원이에요" } }], usage: { server_tool_use_details: { web_search_requests: 2 } } } })];
+    const [, out] = await chat.turn({ ...agent, serverTools: [{ type: "openrouter:web_search", parameters: { max_uses: 3 } }] }, { messages: user("계란 최저가") });
+    assert.deepEqual(out, { reply: "7,880원이에요" });
+    assert.deepEqual(llm.calls[0].body.tools.map((t: any) => t.type), ["function", "openrouter:web_search"]);
+  });
+
+  test("only up to three images of the known kinds pass", () => {
+    assert.equal(checkImages(undefined), null);
+    assert.equal(checkImages([PHOTO]), null);
+    assert.ok(checkImages([PHOTO, PHOTO, PHOTO, PHOTO]));
+    assert.ok(checkImages(["https://example.com/a.jpg"]));
+    assert.ok(checkImages(["data:image/svg+xml;base64,PHN2Zz4="]));
+    assert.ok(checkImages("data:image/jpeg;base64,AAAA"));
   });
 });

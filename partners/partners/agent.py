@@ -266,15 +266,20 @@ class Partner:
     # --- inbound A2A (the executor calls these) ----------------------------------------------
 
     async def handle(
-        self, caller: str, data: dict[str, Any] | None, text: str | None = None
+        self,
+        caller: str,
+        data: dict[str, Any] | None,
+        text: str | None = None,
+        photos: list[str] | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         """A new message from an authenticated caller: (result DataPart, reply text or None).
-        A message with text and no DataPart is the person's chat, if the Hub sent it."""
+        A message with text and no DataPart is the person's chat, if the Hub sent it; photos may
+        come with it (never stored, logged or passed on)."""
         kind = data.get("type") if isinstance(data, dict) else None
         reply = None
         if data is None and text and caller == HUB_CALLER:
             kind = "user.message"
-            answer, reply = await self.chat(text)
+            answer, reply = await self.chat(text, photos or [])
         elif not isinstance(kind, str):
             answer = result(False, "BAD_REQUEST", "expected one DataPart with a `type`")
         else:
@@ -350,10 +355,11 @@ class Partner:
         except RecordError as e:
             return result(False, "BAD_REQUEST", str(e))
 
-    async def chat(self, text: str) -> tuple[dict[str, Any], str]:
-        """The person's words (TextPart through the Hub). The LLM answers with its tools (its own
-        records, the other agents' conclusions over A2A); without it, chat.py's rules do."""
-        answered = await self.assistant.answer(text)
+    async def chat(self, text: str, photos: list[str] | None = None) -> tuple[dict[str, Any], str]:
+        """The person's words (TextPart through the Hub) and their photos, if any. The LLM answers
+        with its tools (its own records, the other agents' conclusions over A2A); without it,
+        chat.py's rules do (from the words only)."""
+        answered = await self.assistant.answer(text, photos or [])
         if answered is not None:
             reply, trace = answered
             return result(True, "OK", "chat", trace=trace), reply

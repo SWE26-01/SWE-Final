@@ -7,7 +7,7 @@ Studio makes two kinds of agents, and neither owns a device (LG Home Agent, `roo
 - assistant_agent: a conversational helper. The LLM's one-line instructions go into its guide
   (AGENTS.md) after the harness checked every line. The LLM decides which data sources it needs,
   only by id from the fixed list (templates.SOURCES: reading the person's Google calendar, making
-  events in it, reading their Gmail, Naver Shopping and web search, reading a public page; slots.py
+  events in it, reading their Gmail, web search, reading a web page; slots.py
   drops any other id). Code maps them: one Google login setting with exactly the Google ones'
   scopes, their tools, the draft's `needs`, the summary and the guide's rules. With `every`
   (minutes) or `at` (a daily time) it also checks by itself on that schedule (`watch`) and gets
@@ -61,7 +61,7 @@ class AgentSpec(BaseModel):
     tools: list[
         str
     ] = []  # an assistant's data sources' tools (templates.SOURCES), then WATCH_TOOLS
-    sources: list[str] = []  # an assistant's sources without a Google login (Naver, web pages)
+    sources: list[str] = []  # an assistant's sources without a Google login (web search, pages)
     # an assistant that checks by itself: {"every_minutes": N} or {"at": "HH:MM"} (Asia/Seoul)
     watch: dict | None = None
 
@@ -73,23 +73,8 @@ def data_sources(slots: Slots) -> list[Source]:
 
 def needs_of(spec: dict | None) -> list[dict]:
     """What has to be there before the agent works (DraftOut.needs): the person's Google login,
-    one entry per Google data source, and the Hub's Naver Search key (set once, for every agent)."""
-    spec = spec or {}
-    naver = [s for s in other_sources(spec.get("sources") or []) if s.provider == "naver"]
-    key = (
-        [
-            {
-                "kind": "key",
-                "provider": "naver",
-                "service": "네이버 검색",
-                "why": naver[0].why,
-                "sources": [s.id for s in naver],
-            }
-        ]
-        if naver
-        else []
-    )
-    return login_needs(spec.get("settings") or []) + key
+    one entry per Google data source. Web search and reading pages need nothing (OpenRouter)."""
+    return login_needs((spec or {}).get("settings") or [])
 
 
 def login_needs(settings: list[dict]) -> list[dict]:

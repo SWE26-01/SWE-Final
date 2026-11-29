@@ -3,8 +3,10 @@
 // The home's one conversation, in time order: what the person says to LG Home Agent and who answered
 // (the Hub may hand a message to the agent that fits, connecting it first without device permissions),
 // and what the agents tell and propose on their own (Hub inbox; 수락 runs it right away). The person's
-// own lines and the replies stay only in this browser; the inbox comes from the Hub.
-import { ArrowRight, ArrowUp, Link2, ShieldCheck } from "lucide-react"
+// own lines and the replies stay only in this browser; the inbox comes from the Hub. Photos go with the
+// words to the agent that answers (shrunk here first, @workspace/core/photos); this browser keeps only a
+// small thumbnail of each in its history.
+import { ArrowRight, ArrowUp, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { type ApiError, api } from "@workspace/core/api"
@@ -12,6 +14,7 @@ import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@wo
 import { Markdown } from "@workspace/core/components/markdown"
 import { agentIconOf } from "@workspace/core/icons"
 import { MEDICAL_NOTE, clockText, nameOf } from "@workspace/core/labels"
+import { MAX_PHOTOS, type Photo, preparePhoto } from "@workspace/core/photos"
 import type { Agent, ChatReply, ChatRoute, InboxItem, TraceStep } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
@@ -21,6 +24,8 @@ type Line = {
   ts: number
   from: "me" | "agent"
   text: string
+  /** the person's photos, as small thumbnails (the photos themselves were sent, not kept) */
+  photos?: string[]
   /** who answered (root unless the Hub handed the message on) */
   agent?: string | null
   agentName?: string | null
@@ -33,6 +38,7 @@ type Entry = { key: string; ts: number; line?: Line; item?: InboxItem }
 const KEY = "conversation:v1"
 const KEEP = 60
 const SUGGESTIONS = ["저녁 뭐 먹으면 좋을까", "오늘 운동 뭐 할까", "거실 조명 은은하게 해 줘", "내 혈당 기록 보여줘"]
+const PHOTO_ONLY = "이 사진을 봐 줘" // what the agent reads when the person sends photos without words
 
 function load(): Line[] {
   try {
@@ -171,6 +177,9 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
 }) {
   const [lines, setLines] = useState<Line[]>([])
   const [text, setText] = useState("")
+  const [photos, setPhotos] = useState<Photo[]>([])
+  const [preparing, setPreparing] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
   const [talking, setTalking] = useState<{ id: string; name: string } | null>(null)
   const asking = talking !== null
   const [error, setError] = useState<string | null>(null)
@@ -212,12 +221,34 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`
   }
 
+  const addPhotos = async (files: FileList | null) => {
+    const room = MAX_PHOTOS - photos.length
+    const picked = Array.from(files ?? []).slice(0, Math.max(0, room))
+    if (files && files.length > room) setError(`사진은 한 번에 ${MAX_PHOTOS}장까지 보낼 수 있어요`)
+    if (!picked.length) return
+    setPreparing(true)
+    try {
+      for (const file of picked) {
+        const photo = await preparePhoto(file)
+        setPhotos((now) => (now.length < MAX_PHOTOS ? [...now, photo] : now))
+      }
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setPreparing(false)
+      if (picker.current) picker.current.value = "" // the same photo can be picked again
+    }
+  }
+
   const send = async (said = text) => {
-    const message = said.trim()
-    if (!message || asking) return
+    const words = said.trim()
+    const attached = said === text ? photos : [] // a suggestion chip sends only its words
+    const message = words || (attached.length ? PHOTO_ONLY : "")
+    if (!message || asking || preparing) return
     stick.current = true
-    write((now) => [...now, { id: newId(), ts: Date.now(), from: "me", text: message }])
+    write((now) => [...now, { id: newId(), ts: Date.now(), from: "me", text: words, ...(attached.length ? { photos: attached.map((p) => p.thumb) } : {}) }])
     setText("")
+    if (attached.length) setPhotos([])
     requestAnimationFrame(grow)
     setTalking({ id: "root", name: nameOf("root") })
     setError(null)
@@ -226,12 +257,13 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
       // answers 404: then LG Home Agent answers itself.
       let route: ChatRoute | null = null
       try {
-        route = await api<ChatRoute>("hub/agents/root/route", { method: "POST", body: { message } })
+        route = await api<ChatRoute>("hub/agents/root/route", { method: "POST", body: { message, photos: attached.length } })
         setTalking({ id: route.agent_id, name: nameFor(route.agent_id, route.agent_name, agents) })
       } catch (err) {
         if ((err as ApiError).status === 401) throw err
       }
-      const body = route ? { message, agent_id: route.agent_id } : { message }
+      const images = attached.length ? { images: attached.map((p) => p.url) } : {}
+      const body = route ? { message, agent_id: route.agent_id, ...images } : { message, ...images }
       const r = await api<ChatReply>("hub/agents/root/chat", { method: "POST", body })
       write((now) => [
         ...now,
@@ -284,7 +316,17 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
                   <li key={`sep-${e.key}`} className="text-center text-xs text-muted-foreground">{newRun ? "새 저녁 시나리오" : day}</li>
                 ) : null,
                 e.line?.from === "me" ? (
-                  <li key={e.key} className="ml-auto max-w-[80%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-primary-foreground">{e.line.text}</li>
+                  <li key={e.key} className="ml-auto grid max-w-[80%] justify-items-end gap-1.5">
+                    {e.line.photos && e.line.photos.length > 0 && (
+                      <span className="flex flex-wrap justify-end gap-1.5">
+                        {e.line.photos.map((src, i) => (
+                          // eslint-disable-next-line @next/next/no-img-element -- a data: URL thumbnail kept in this browser
+                          <img key={i} src={src} alt={`보낸 사진 ${i + 1}`} className="size-28 rounded-2xl border object-cover" />
+                        ))}
+                      </span>
+                    )}
+                    {e.line.text && <span className="rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-primary-foreground">{e.line.text}</span>}
+                  </li>
                 ) : e.line ? (
                   <AgentLine key={e.key} line={e.line} agents={agents} onOpenAgent={onOpenAgent} />
                 ) : (
@@ -313,7 +355,25 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
             ))}
           </div>
         )}
-        <form className="flex items-end gap-2 rounded-xl border bg-card p-1.5 pl-3.5 focus-within:border-primary/40" onSubmit={(e) => { e.preventDefault(); void send() }}>
+        <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => void addPhotos(e.target.files)} />
+        {(photos.length > 0 || preparing) && (
+          <div className="mb-2 flex gap-2" aria-label="보낼 사진">
+            {photos.map((p, i) => (
+              <span key={i} className="relative">
+                {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL preview */}
+                <img src={p.thumb} alt={`보낼 사진 ${i + 1}`} className="size-16 rounded-xl border object-cover" />
+                <button type="button" onClick={() => setPhotos((now) => now.filter((_, j) => j !== i))} aria-label={`사진 ${i + 1} 빼기`} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-foreground text-background">
+                  <X className="size-3" strokeWidth={2.5} />
+                </button>
+              </span>
+            ))}
+            {preparing && <span className="grid size-16 place-items-center rounded-xl border text-muted-foreground"><Loader2 className="size-4 animate-spin" /></span>}
+          </div>
+        )}
+        <form className="flex items-end gap-1.5 rounded-xl border bg-card p-1.5 focus-within:border-primary/40" onSubmit={(e) => { e.preventDefault(); void send() }}>
+          <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 rounded-lg text-muted-foreground" onClick={() => picker.current?.click()} disabled={asking || photos.length >= MAX_PHOTOS} aria-label="사진 넣기">
+            <ImagePlus strokeWidth={1.75} />
+          </Button>
           <textarea
             ref={field}
             value={text}
@@ -321,11 +381,11 @@ export function Conversation({ inbox, agents, onOpenAgent, onConnected }: {
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
             rows={1}
             maxLength={2000}
-            placeholder="메시지"
+            placeholder={photos.length ? "사진에 대해 물어보세요" : "메시지"}
             aria-label="LG Home Agent에게 보낼 메시지"
-            className="max-h-32 min-h-9 flex-1 resize-none bg-transparent py-2 text-base leading-snug outline-none placeholder:text-muted-foreground"
+            className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-base leading-snug outline-none placeholder:text-muted-foreground"
           />
-          <Button type="submit" size="icon" className="size-9 shrink-0 rounded-lg" disabled={asking || !text.trim()} aria-label="보내기">
+          <Button type="submit" size="icon" className="size-9 shrink-0 rounded-lg" disabled={asking || preparing || (!text.trim() && photos.length === 0)} aria-label="보내기">
             <ArrowUp strokeWidth={2} />
           </Button>
         </form>

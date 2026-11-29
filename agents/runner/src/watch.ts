@@ -7,7 +7,29 @@
 // Texts are never logged.
 import type { ChatTool } from "./chat.ts";
 import { seoulNow } from "./net.ts";
-import { type HubAccess, hubPost } from "./search.ts";
+
+/** What a tool needs to reach the Hub as this agent. */
+export type HubAccess = { hubUrl: string; token: () => string | null };
+
+/** POST <hub><path> as the agent; the Hub's JSON, or the error the model gets. Never throws. */
+export async function hubPost(o: HubAccess, path: string, body: unknown): Promise<unknown> {
+  const token = o.token();
+  if (!token) return { error: "this agent is not connected" };
+  const res = await fetch(`${o.hubUrl.replace(/\/+$/, "")}${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(12_000),
+  }).catch(() => null);
+  if (!res) return { error: "the Hub could not be reached" };
+  const data = (await res.json().catch(() => null)) as any;
+  if (!res.ok) {
+    const detail = data?.detail;
+    const message = typeof detail?.message === "string" ? detail.message : `the Hub answered ${res.status}`;
+    return { error: message, ...(typeof detail?.reason_code === "string" ? { reason_code: detail.reason_code } : {}) };
+  }
+  return data;
+}
 
 export const NOTIFY_TOOL = "notify_user";
 export const NOTE_TOOL = "save_note";

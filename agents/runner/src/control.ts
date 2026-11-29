@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 import { readBody } from "../../home-a2a-plugin/src/http.ts";
 import { hubClient } from "../../home-a2a-plugin/src/hub.ts";
 import { textOf, textTask } from "./a2atext.ts";
-import type { Chat, ChatResult } from "./chat.ts";
+import { type Chat, type ChatResult, checkImages } from "./chat.ts";
 import { type Hosted, type Logger, prefixed, startHost } from "./host.ts";
 import { type Audience, type LightAgent, type Mode, type RoutineRun, deployLight } from "./light.ts";
 import { HttpError, bearerOk, closeServer, listen, readJson, sendJson } from "./net.ts";
@@ -261,8 +261,10 @@ export function createRunner(o: RunnerOptions) {
   }
 
   async function chat(body: any): Promise<ChatResult> {
-    const { id, session, message } = body ?? {};
+    const { id, session, message, images } = body ?? {};
     if (typeof message !== "string" || !message.trim() || message.length > 2000) throw new HttpError(400, "bad message");
+    const badImages = checkImages(images);
+    if (badImages) throw new HttpError(400, badImages);
     const e = typeof id === "string" ? agents.get(id) : undefined;
     if (!e) throw new HttpError(404, "that agent is not here");
     if (e.kind === "profile" && !e.hosted.profile.chat) throw new HttpError(404, "chat is off for that agent");
@@ -270,7 +272,7 @@ export function createRunner(o: RunnerOptions) {
     const agent = e.kind === "light" ? e.light.chatAgent("user") : e.hosted.chatAgent;
     const user = typeof session === "string" && SESSION.test(session) ? session : "hub";
     // The same session as the agent's own chat endpoint with user "conv:<session>" (what OpenClaw used).
-    return o.chat.turn(agent, { session: `conv:${user}`, messages: [{ role: "user", content: message }] });
+    return o.chat.turn(agent, { session: `conv:${user}`, messages: [{ role: "user", content: message }], images });
   }
 
   async function run(id: string): Promise<RoutineRun | { status: number }> {
@@ -379,7 +381,7 @@ export function createRunner(o: RunnerOptions) {
       const settings = path.match(/^\/agents\/([^/]+)\/settings$/);
       if (req.method === "PUT" && settings) return void sendJson(res, 200, await updateSettings(settings[1], await readJson(req, 64 * 1024)));
       if (req.method === "POST" && path === "/chat") {
-        const [status, out] = await chat(await readJson(req, 16384));
+        const [status, out] = await chat(await readJson(req, 13 << 20)); // up to 3 photos
         return void sendJson(res, status, out);
       }
       const routine = path.match(/^\/run\/([^/]+)$/);

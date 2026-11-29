@@ -11,7 +11,7 @@
    asks permission for; settings come only from Studio's catalog; the only tools are those of
    the data sources whose scope the assistant's Google login asks for (reading the Google
    calendar, making events with calendar.events only, reading Gmail), of the other sources it
-   names (Naver Shopping and web search, reading a public page), and notify_user and save_note
+   names (web search, reading a page: OpenRouter's server tools), and notify_user and save_note
    when it checks by itself on a schedule (`watch`). The guide is scanned like the input.
 5. The user approves the draft before anything is registered or deployed (studio/main.py).
 """

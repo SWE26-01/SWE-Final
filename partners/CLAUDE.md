@@ -13,7 +13,9 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
   person sees or adds raw records: `records.read`/`records.write` or a TextPart from the Hub with
   this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. The person's chat is answered
   by an LLM with tools (`assistant.py`, since 2026-11-29 at the user's request): their own records
-  may go into that one LLM call answering that same person, nothing else. Nothing may send them to
+  may go into that one LLM call answering that same person, nothing else. Photos the person sends
+  with their words (A2A file parts) go into that same LLM call only (`VISION_MODEL`), never stored,
+  logged or passed on. Nothing may send them to
   another agent, the Hub inbox, the Collector, a scene's LLM sentence (`llm.py`), or log them. Shared fields are
   conclusion labels or small integers from `config.yaml`. `tests/test_privacy.py` and
   `tests/test_records.py` must keep passing.

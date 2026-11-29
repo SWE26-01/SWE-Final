@@ -210,6 +210,7 @@ class Settings:
     llm: bool = True
     openrouter_key: str | None = None
     llm_model: str = "anthropic/claude-haiku-5.5"
+    llm_vision_model: str = "anthropic/claude-haiku-5.5"  # a chat with photos
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_timeout: float = 4.0
     data_dir: Path = DATA_DIR  # seed files: data/<agent>/
@@ -257,6 +258,7 @@ class Settings:
             llm=(env.get("PARTNER_LLM") or "on").strip().lower() not in ("off", "0", "false"),
             openrouter_key=env.get("OPENROUTER_API_KEY") or None,
             llm_model=env.get("PARTNER_LLM_MODEL") or "anthropic/claude-haiku-5.5",
+            llm_vision_model=env.get("VISION_MODEL") or "anthropic/claude-haiku-5.5",
             llm_base_url=url("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
             data_dir=Path(env.get("PARTNERS_DATA") or DATA_DIR),
             work_dir=Path(env["PARTNERS_WORK"]) / agent_id if env.get("PARTNERS_WORK") else None,

@@ -128,8 +128,7 @@ class DraftOut(BaseModel):
     needs: list[dict[str, Any]] = Field(
         default_factory=list,
         description="what has to be there before it works: [{kind: login, provider: google, "
-        "service, scopes, why}] one per Google data source, and [{kind: key, provider: naver, "
-        "service, why, sources}] for the Hub's Naver Search key",
+        "service, scopes, why}], one per Google data source",
     )
     agent_id: str | None
     port: int | None

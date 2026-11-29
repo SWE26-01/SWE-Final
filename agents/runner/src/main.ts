@@ -46,7 +46,11 @@ const runner = createRunner({
   calendarUrl: trim(env.GOOGLE_CALENDAR_URL) || undefined,
   gmailUrl: trim(env.GMAIL_API_URL) || undefined,
   controlPort: PORT,
-  chat: createChat({ apiKey: env.OPENROUTER_API_KEY ?? "", llmUrl: trim(env.LLM_BASE_URL) || "https://openrouter.ai/api/v1" }),
+  chat: createChat({
+    apiKey: env.OPENROUTER_API_KEY ?? "",
+    llmUrl: trim(env.LLM_BASE_URL) || "https://openrouter.ai/api/v1",
+    visionModel: trim(env.VISION_MODEL) || "anthropic/claude-haiku-5.5", // a turn with photos (AGENT_MODEL may not read them)
+  }),
 });
 
 const internal = join(AGENTS, "internal");

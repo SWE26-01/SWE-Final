@@ -40,7 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .agent import RUN, Busy, Partner, make_partner
 from .card import build_card
-from .codec import data_part, first_data, first_text
+from .codec import data_part, first_data, first_text, photos_of
 from .config import CLOCK, Settings
 from .hub import HubError
 from .tasks import HUB_CALLER
@@ -117,12 +117,13 @@ class PartnerExecutor(AgentExecutor):
         caller = user.user_name if user is not None and user.is_authenticated else ""
         data = first_data(context.message.parts) if context.message else None
         text = first_text(context.message.parts) if context.message else None
+        photos = photos_of(context.message.parts) if context.message else []
         stored = context.current_task
         if stored is None:
             task = _new_task(context)
             await event_queue.enqueue_event(task)
             updater = TaskUpdater(event_queue, task.id, task.context_id)
-            answer, reply = await self.partner.handle(caller, data, text)
+            answer, reply = await self.partner.handle(caller, data, text, photos)
             if reply is not None:  # the person's chat: the reply text first, then the result
                 parts = [new_text_part(reply), data_part(answer)]
                 await updater.add_artifact(parts, self.RESULT, self.RESULT)

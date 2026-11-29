@@ -370,13 +370,20 @@ class Stack:
     def token(self, agent: str) -> str:
         return self.cloud.connections[agent].token
 
-    async def chat(self, agent: str, text: str, context_id: str = "ctx-person") -> dict[str, Any]:
-        """The Hub relaying the person's words: one TextPart, the hub_key, one contextId."""
+    async def chat(
+        self,
+        agent: str,
+        text: str,
+        context_id: str = "ctx-person",
+        photos: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """The Hub relaying the person's words: one TextPart (and the photos' file parts), the
+        hub_key, one contextId."""
         message = {
             "messageId": str(uuid.uuid4()),
             "role": "ROLE_USER",
             "contextId": context_id,
-            "parts": [{"text": text}],
+            "parts": [{"text": text}, *(photos or [])],
         }
         return await self.a2a(agent, self.cloud.connections[agent].hub_key, {"message": message})
 

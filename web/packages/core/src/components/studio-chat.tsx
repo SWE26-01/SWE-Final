@@ -17,10 +17,9 @@ import { api, useApi } from "../api.ts"
 import { permission, timeAgo } from "../labels.ts"
 import type { Device } from "../types.ts"
 import { GoogleSetupForm, useGoogleSetup } from "./google-setup.tsx"
-import { NaverSetupForm, useNaverSetup } from "./naver-setup.tsx"
 
-/** What has to be there first: the person's Google login, or the Hub's Naver Search key. */
-type Need = { kind: string; provider: string; service: string; scopes?: string[]; why: string; sources?: string[] }
+/** What has to be there first: the person's Google login. */
+type Need = { kind: string; provider: string; service: string; scopes?: string[]; why: string }
 type Watch = { every_minutes?: number; at?: string }
 
 export type Draft = {
@@ -70,8 +69,7 @@ const TOOL_WORDS: Record<string, string> = {
   google_calendar_create_event: "일정 만들기 (확인 후)",
   gmail_messages: "메일 찾기",
   gmail_read: "메일 읽기",
-  shopping_search: "상품 가격 찾기",
-  web_search: "웹·뉴스 찾기",
+  web_search: "웹 검색",
   web_page: "웹 페이지 읽기",
   notify_user: "채팅으로 알리기",
   save_note: "메모 남기기",
@@ -215,17 +213,11 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
 }) {
   const ready = live && draft.status === "ready"
   const google = ready && Boolean(draft.needs?.some((n) => n.provider === "google"))
-  const naver = ready && Boolean(draft.needs?.some((n) => n.provider === "naver"))
   const googleSetup = useGoogleSetup(google)
-  const naverSetup = useNaverSetup(naver)
-  const missing = [
-    ...(google && googleSetup.data && !googleSetup.data.configured ? (["google"] as const) : []),
-    ...(naver && naverSetup.data && !naverSetup.data.configured ? (["naver"] as const) : []),
-  ]
-  // Until both answers are in, 만들기 waits (it would show, then vanish).
-  const checking = (google && !googleSetup.data && !googleSetup.error) || (naver && !naverSetup.data && !naverSetup.error)
-  const [setupOpen, setSetupOpen] = useState<"google" | "naver" | null>(null)
-  const SETUP_LINE = { google: "Google 연결 정보가 아직 없어요", naver: "네이버 검색 키가 아직 없어요" }
+  const missing = google && googleSetup.data && !googleSetup.data.configured
+  // Until the answer is in, 만들기 waits (it would show, then vanish).
+  const checking = google && !googleSetup.data && !googleSetup.error
+  const [setupOpen, setSetupOpen] = useState(false)
   return (
     <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
       <StudioMark className="mt-0.5" />
@@ -253,22 +245,21 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
           <>
             <p className="text-[15px] leading-relaxed">{draft.status === "registered" ? "만들었어요. 우리 집에 추가하면 바로 일을 시작해요" : "이렇게 만들 수 있어요. 확인하고 만들어 주세요"}</p>
             <AgentCard draft={draft} devices={devices} />
-            {missing.map((kind) => (
-              <div key={kind} className="flex items-center gap-3 rounded-2xl border bg-card py-2.5 pr-2.5 pl-4">
-                <span className="min-w-0 flex-1 text-sm">{SETUP_LINE[kind]}. 한 번만 넣으면 만들 수 있어요</span>
-                <Button size="sm" className="h-8 shrink-0 rounded-full px-3.5" onClick={() => setSetupOpen(kind)}>넣기</Button>
+            {missing && (
+              <div className="flex items-center gap-3 rounded-2xl border bg-card py-2.5 pr-2.5 pl-4">
+                <span className="min-w-0 flex-1 text-sm">Google 연결 정보가 아직 없어요. 한 번만 넣으면 만들 수 있어요</span>
+                <Button size="sm" className="h-8 shrink-0 rounded-full px-3.5" onClick={() => setSetupOpen(true)}>넣기</Button>
               </div>
-            ))}
-            <Dialog open={setupOpen !== null} onOpenChange={(open) => { if (!open) setSetupOpen(null) }}>
-              <DialogContent className="max-h-[90svh] overflow-y-auto break-keep sm:max-w-md" aria-describedby={undefined}>
-                <DialogTitle className="sr-only">{setupOpen === "naver" ? "네이버 검색 키" : "Google 연결 정보"}</DialogTitle>
-                {setupOpen === "google" && googleSetup.data && (
-                  <GoogleSetupForm setup={googleSetup.data} onDone={() => { setSetupOpen(null); void googleSetup.reload() }} />
-                )}
-                {setupOpen === "naver" && <NaverSetupForm onDone={() => { setSetupOpen(null); void naverSetup.reload() }} />}
-              </DialogContent>
-            </Dialog>
-            {ready && !checking && missing.length === 0 && (
+            )}
+            {google && googleSetup.data && (
+              <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
+                <DialogContent className="max-h-[90svh] overflow-y-auto break-keep sm:max-w-md" aria-describedby={undefined}>
+                  <DialogTitle className="sr-only">Google 연결 정보</DialogTitle>
+                  <GoogleSetupForm setup={googleSetup.data} onDone={() => { setSetupOpen(false); void googleSetup.reload() }} />
+                </DialogContent>
+              </Dialog>
+            )}
+            {ready && !checking && !missing && (
               <div className="flex gap-2">
                 <Button className="h-10 rounded-full px-5" disabled={Boolean(busy)} onClick={onApprove}>
                   {busy === "approve" ? <Loader2 className="animate-spin" /> : <Check />}만들기
@@ -278,7 +269,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
             {live && draft.status === "registered" && draft.agent_id && (
               <div className="grid gap-2">
                 <Button className="h-10 w-fit rounded-full px-5" onClick={() => onAdd(draft.agent_id!)}>
-                  {draft.needs?.some((n) => n.provider === "google") ? "로그인하고 우리 집에 추가" : "우리 집에 추가"}
+                  {draft.needs?.length ? "로그인하고 우리 집에 추가" : "우리 집에 추가"}
                 </Button>
                 <span className="text-xs text-muted-foreground">지금은 나만 보여요. 에이전트 화면에서 허브에 공유할 수 있어요</span>
               </div>

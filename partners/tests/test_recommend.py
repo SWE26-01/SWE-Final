@@ -414,3 +414,42 @@ async def test_the_llm_answers_with_its_tools(caplog: pytest.LogCaptureFixture) 
     assert health_text.endswith(DISCLAIMER)  # health always ends with it, whatever the LLM says
     lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
     assert not any(final[:20] in line or "엽기떡볶이" in line for line in lines)
+
+
+async def test_a_photo_with_the_words_goes_to_the_llm_on_the_vision_model(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The Hub relays a photo as an A2A file part: the agent's LLM sees it after the words, on the
+    vision model; it is never logged or stored, and the trace says only that a photo was seen."""
+    caplog.set_level(logging.DEBUG)
+    photo = "/9j/4CB0dGVva2Jva2tpIHBob3Rv"  # base64 of a JPEG's first bytes and some more
+    asked: list[dict[str, Any]] = []
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):
+            return httpx.Response(500)
+        asked.append(body)
+        message = {"role": "assistant", "content": "떡볶이네요. 오늘은 반만 드세요."}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        part = {"raw": photo, "mediaType": "image/jpeg", "filename": "photo-1.jpg"}
+        text, data = reply_of(await stack.chat("diet", "이거 먹어도 돼?", photos=[part]))
+        await stack.settle()
+    finally:
+        await stack.close()
+    assert text == "떡볶이네요. 오늘은 반만 드세요."
+    body = asked[0]
+    assert body["model"] == "anthropic/claude-haiku-5.5"
+    assert body["messages"][1]["content"] == [
+        {"type": "text", "text": "이거 먹어도 돼?"},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{photo}"}},
+    ]
+    assert data and ("diet", "diet", "llm") in [
+        (s["from"], s["to"], s["kind"]) for s in data["trace"]
+    ]
+    lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpcore")]
+    assert not any(photo[:12] in line for line in lines)

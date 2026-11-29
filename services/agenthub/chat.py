@@ -5,6 +5,9 @@
 - Agents made in Studio: the runtime that runs them (HUB_LAUNCHER_URL, POST /chat). When it no
   longer runs a connected agent (a restart of the cloud runtime), the Hub launches it again with a
   new token once and retries.
+Photos the person adds (data: URLs, at most 3) go with the words: in the runner's /chat body as
+`images`, and to external agents as A2A v1.0 file parts (`raw` bytes with their `mediaType`).
+They are never stored or logged, like the words.
 - External A2A agents: A2A v1.0 `SendMessage` with one TextPart to the JSON-RPC interface their
   card advertises (stored as `a2a_url`; not always `<base>/a2a/v1`), header `A2A-Version: 1.0`,
   with the credentials their card asks for from the connection's settings; an agent the Hub
@@ -90,6 +93,17 @@ def apply_external_card(row: AgentRow, card: dict[str, Any], card_url: str | Non
         row.card_url = card_location(card_url)
     row.a2a_url = a2a_endpoint(card)
     row.settings_schema = schema_from_card(card) or None
+
+
+def photo_parts(images: list[str]) -> list[dict[str, str]]:
+    """data:image/<kind>;base64,<bytes> -> A2A v1.0 file parts: {raw, mediaType, filename}."""
+    parts = []
+    for i, url in enumerate(images, 1):
+        head, _, raw = url.partition(",")
+        kind = head.removeprefix("data:").removesuffix(";base64")
+        ext = kind.split("/")[-1].replace("jpeg", "jpg")
+        parts.append({"raw": raw, "mediaType": kind, "filename": f"photo-{i}.{ext}"})
+    return parts
 
 
 def _texts(parts: Any) -> list[str]:
@@ -189,12 +203,18 @@ class Chats:
         self.poll_every, self.budget, self.sleep, self.clock = poll_every, budget, sleep, clock
 
     def turn(
-        self, db: Session, row: AgentRow, conn: ConnectionRow, user: str, message: str
+        self,
+        db: Session,
+        row: AgentRow,
+        conn: ConnectionRow,
+        user: str,
+        message: str,
+        images: list[str] | None = None,
     ) -> tuple[str, str | None, list[Any]]:
         """(reply, A2A task state for external agents, the agent's own trace steps unchecked:
         `agent_steps` filters them)."""
         if row.origin == "external":
-            return self._external(db, row, conn, user, message)
+            return self._external(db, row, conn, user, message, images or [])
         runner = self.home_runner if row.origin == "platform" else self.runtime
         if runner is None:
             raise problem(
@@ -204,6 +224,8 @@ class Chats:
         port = _port(row.url)
         if port is not None:
             body = {"id": row.id, "port": port, "session": f"hub-{user}", "message": message}
+        if images:
+            body["images"] = list(images)
         for again in (True, False):
             try:
                 return runner.chat(body), None, []
@@ -227,7 +249,13 @@ class Chats:
     # --- external agents over A2A v1.0 ------------------------------------------------------------
 
     def _external(
-        self, db: Session, row: AgentRow, conn: ConnectionRow, user: str, message: str
+        self,
+        db: Session,
+        row: AgentRow,
+        conn: ConnectionRow,
+        user: str,
+        message: str,
+        images: list[str],
     ) -> tuple[str, str | None, list[Any]]:
         url = row.a2a_url or a2a_endpoint(row.card)
         if not url:
@@ -254,7 +282,7 @@ class Chats:
             db.add(ctx)
         try:
             reply, state, context_id, task_id, steps = self._send(
-                row.id, url, message, headers, params, ctx
+                row.id, url, message, headers, params, ctx, images
             )
         except RpcError as e:
             if not (ctx.context_id or ctx.task_id):
@@ -262,7 +290,7 @@ class Chats:
             ctx.context_id = ctx.task_id = None  # its context is gone (a restart?): start afresh
             try:
                 reply, state, context_id, task_id, steps = self._send(
-                    row.id, url, message, headers, params, ctx
+                    row.id, url, message, headers, params, ctx, images
                 )
             except RpcError as again:
                 raise problem(
@@ -293,13 +321,14 @@ class Chats:
         headers: dict[str, str],
         params: dict[str, str],
         ctx: ChatContextRow,
+        images: list[str] | None = None,
     ) -> tuple[str, str | None, str | None, str | None, list[Any]]:
         """(reply, state, contextId, taskId to continue next time, the agent's trace steps)."""
         deadline = self.clock() + self.budget
         message: dict[str, Any] = {
             "messageId": uuid.uuid4().hex,
             "role": "ROLE_USER",
-            "parts": [{"text": text}],
+            "parts": [{"text": text}, *photo_parts(images or [])],
         }
         if ctx.context_id:
             message["contextId"] = ctx.context_id

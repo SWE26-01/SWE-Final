@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agenthub import oauth, search
+from agenthub import oauth
 from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
 from agenthub.callers import make_callers
@@ -155,8 +155,21 @@ class StarRequest(_In):
     starred: bool
 
 
+# A photo the person adds to a chat: a data: URL of a JPEG, PNG, WebP or GIF (about 3 MB at most).
+Photo = Annotated[
+    str,
+    Field(
+        max_length=4_000_000,
+        pattern=r"^data:image/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$",
+    ),
+]
+
+
 class RouteRequest(_In):
     message: Annotated[str, Field(min_length=1, max_length=2000)]
+    photos: Annotated[int, Field(ge=0, le=3)] = Field(
+        default=0, description="POST /agents/root/route: how many photos come with the message"
+    )
 
 
 class ChatRequest(RouteRequest):
@@ -164,6 +177,10 @@ class ChatRequest(RouteRequest):
         default=None,
         description="POST /agents/root/chat: who answers, as POST /agents/root/route said "
         "(skips routing when the caller may see that agent)",
+    )
+    images: Annotated[list[Photo], Field(max_length=3)] = Field(
+        default_factory=list,
+        description="photos with the message, for the agent that answers (never stored or logged)",
     )
 
 
@@ -602,10 +619,6 @@ def create_app(
         else None
     )
     a2a = httpx.Client(transport=options.a2a_transport)
-    # Naver Search for Studio's agents: the environment's key, else one set through the screens.
-    naver = search.NaverSearch(
-        options.naver, sealer, httpx.Client(transport=options.naver_transport), clock=options.clock
-    )
     kakao = (
         Kakao(
             options.kakao,
@@ -1138,11 +1151,11 @@ def create_app(
         (`routed_chat`). The message and the reply are not stored or logged here."""
         row = seen_agent(db, agent_id, who)
         if row.id == HOME_AGENT:
-            return routed_chat(db, row, who, body.message, body.agent_id)
+            return routed_chat(db, row, who, body.message, body.agent_id, body.images)
         conn = active_connection(db, agent_id)
         if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {agent_id} first")
-        reply, state, _ = chats.turn(db, row, conn, who.id, body.message)
+        reply, state, _ = chats.turn(db, row, conn, who.id, body.message, body.images)
         return ChatReply(reply=reply, state=state, agent_id=row.id, agent_name=row.name)
 
     # --- the routed chat of LG Home Agent (agenthub/router.py) -------------------------------
@@ -1155,7 +1168,9 @@ def create_app(
         connected, sent or remembered here."""
         home = seen_agent(db, HOME_AGENT, who)
         found = chat_candidates(db, who)
-        decision = router.route(body.message, [c for _, c in found.values()], who.id)
+        decision = router.route(
+            with_photos(body.message, body.photos), [c for _, c in found.values()], who.id
+        )
         log.info("route: %s (%s)", decision.agent, decision.kind)  # ids only
         if decision.agent not in found:
             return RouteOut(agent_id=home.id, agent_name=home.name, will_connect=False)
@@ -1205,8 +1220,17 @@ def create_app(
             found[r.id] = (r, candidate(r.id, r.name, r.description, r.card, builtin))
         return found
 
+    def with_photos(message: str, photos: int) -> str:
+        """What the router reads: the words, and that photos come with them (never the photos)."""
+        return f"{message}\n(사진 {photos}장을 함께 보냈어요)" if photos else message
+
     def routed_chat(
-        db: Session, home: AgentRow, who: Caller, message: str, given: str | None = None
+        db: Session,
+        home: AgentRow,
+        who: Caller,
+        message: str,
+        given: str | None = None,
+        images: list[str] | None = None,
     ) -> ChatReply:
         """The home's main conversation: LG Home Agent answers, or the agent the router picks
         (or `given`, what POST /agents/root/route told the screen, if the person may see it),
@@ -1215,13 +1239,15 @@ def create_app(
         if given is not None and (given == home.id or given in found):
             decision = Decision(given, "given")
         else:
-            decision = router.route(message, [c for _, c in found.values()], who.id)
+            decision = router.route(
+                with_photos(message, len(images or [])), [c for _, c in found.values()], who.id
+            )
         log.info("chat: %s answers (%s)", decision.agent, decision.kind)  # ids only
         if decision.agent not in found:
             conn = active_connection(db, home.id)
             if conn is None:
                 raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
-            reply, state, _ = chats.turn(db, home, conn, who.id, message)
+            reply, state, _ = chats.turn(db, home, conn, who.id, message, images)
             router.answered(who.id, home.id)
             trace = [
                 step("hub", home.id, "route", "집 기기와 일상 대화는 LG Home Agent가 직접 답해요")
@@ -1257,7 +1283,7 @@ def create_app(
             else step(HOME_AGENT, row.id, "chat", "에이전트 실행기로 질문 전달")
         )
         try:
-            reply, state, raw = chats.turn(db, row, conn, who.id, message)
+            reply, state, raw = chats.turn(db, row, conn, who.id, message, images)
         except HTTPException as e:
             code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
             if code in ("SETTINGS_MISSING", "GOOGLE_NOT_CONNECTED"):
@@ -1573,7 +1599,6 @@ def create_app(
     )
     connection_settings.install(app, routes)  # PUT /connections/{id}/settings
     oauth.install(app, routes)  # /oauth/google/*, GET /connections/{id}/oauth/google/token
-    search.install(app, routes, naver, callers.agent)  # /search/naver (setup, agents' searches)
     # The evening scenario (docs/evening-scenario.md 5.1): the inbox and the scenario runner.
     register_inbox(app, get_db, callers, partners)
     register_scenarios(

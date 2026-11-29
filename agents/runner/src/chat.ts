@@ -1,7 +1,9 @@
 // One chat turn with an agent: OpenRouter's tool calling over the agent's tools (home-a2a plugin),
 // with its AGENTS.md and the home's clock as the system prompt. Sessions stay in memory (sessions.ts).
-// Nothing a person or the model wrote is ever logged: not the messages, not the tool arguments.
-import { type FunctionTool, type LlmMessage, LlmError, type ToolCall, complete } from "./llm.ts";
+// A turn may carry photos (data: URLs): they go to the model with the person's words, and the turn runs on
+// the vision model (VISION_MODEL) when the agent's own may not read images; history keeps only "[사진 N장]".
+// Nothing a person or the model wrote is ever logged: not the messages, not the photos, not the tool arguments.
+import { type ContentPart, type FunctionTool, type LlmMessage, LlmError, type ServerTool, type ToolCall, complete } from "./llm.ts";
 import { seoulNow } from "./net.ts";
 import { type HistoryMessage, Sessions } from "./sessions.ts";
 
@@ -20,9 +22,24 @@ export type ChatAgent = {
   tools: ChatTool[];
   check?: (tool: ChatTool, args: unknown) => string[]; // problems with a model's arguments
   extra?: () => string; // more system prompt, e.g. a routine's last run
+  serverTools?: ServerTool[]; // OpenRouter runs these inside the call (web search, reading a page)
 };
 
-export type ChatInput = { session?: string; messages: HistoryMessage[] };
+export type ChatInput = { session?: string; messages: HistoryMessage[]; images?: string[] };
+
+export const MAX_IMAGES = 3;
+export const IMAGE_MAX = 4_000_000; // characters of one image's data: URL (about 3 MB)
+const IMAGE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** What is wrong with a turn's photos (null: fine). */
+export function checkImages(images: unknown): string | null {
+  if (images === undefined) return null;
+  if (!Array.isArray(images) || images.length > MAX_IMAGES) return `at most ${MAX_IMAGES} images`;
+  for (const image of images) {
+    if (typeof image !== "string" || image.length > IMAGE_MAX || !IMAGE.test(image)) return "each image must be a data:image/(jpeg|png|webp|gif);base64 URL";
+  }
+  return null;
+}
 export type ChatResult = [status: number, body: { reply: string } | { error: string }];
 
 export const MAX_ROUNDS = 8; // LLM calls per turn
@@ -74,6 +91,7 @@ export function createChat(o: {
   maxRounds?: number;
   deadlineMs?: number;
   now?: () => Date;
+  visionModel?: string; // the model of a turn with photos
 }) {
   const sessions = o.sessions ?? new Sessions();
   const maxRounds = o.maxRounds ?? MAX_ROUNDS;
@@ -102,14 +120,24 @@ export function createChat(o: {
     if (!last || last.role !== "user" || !last.content.trim()) return [400, { error: "the last message must be the person's" }];
     const history = input.session ? sessions.history(agent.id, input.session) : input.messages.slice(0, -1);
     const system = [agent.guide.trim(), `Current time in the home (Asia/Seoul): ${seoulNow(o.now?.()).text}.`, agent.extra?.() ?? ""].filter(Boolean).join("\n\n");
-    const messages: LlmMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: last.content }];
-    const tools: FunctionTool[] = agent.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    const images = input.images ?? [];
+    const asked: string | ContentPart[] = images.length
+      ? [{ type: "text", text: last.content }, ...images.map((url) => ({ type: "image_url" as const, image_url: { url } }))]
+      : last.content;
+    const model = images.length && o.visionModel ? o.visionModel : agent.model;
+    const messages: LlmMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: asked }];
+    const tools: (FunctionTool | ServerTool)[] = [
+      ...agent.tools.map((t): FunctionTool => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })),
+      ...(agent.serverTools ?? []),
+    ];
     const signal = AbortSignal.timeout(o.deadlineMs ?? DEADLINE_MS);
 
     let reply = ROUND_CAP_REPLY;
     try {
       for (let round = 0; round < maxRounds; round++) {
-        const answer = await complete({ url: o.llmUrl, key: o.apiKey, model: agent.model, messages, tools, signal });
+        const answer = await complete({ url: o.llmUrl, key: o.apiKey, model, messages, tools, signal });
+        // How many web searches or page reads OpenRouter ran for it (they cost per use), never what.
+        if (answer.serverUses) console.log(`[chat] ${agent.id} round ${round + 1}: ${answer.serverUses} server tool use(s)`);
         if (!answer.tool_calls.length) {
           reply = answer.content ?? "";
           break;
@@ -126,7 +154,8 @@ export function createChat(o: {
     } catch (err) {
       return err instanceof LlmError ? [err.status, { error: err.message }] : [502, { error: "the chat failed" }];
     }
-    if (input.session) sessions.add(agent.id, input.session, { user: last.content, assistant: reply });
+    const said = images.length ? `[사진 ${images.length}장] ${last.content}` : last.content;
+    if (input.session) sessions.add(agent.id, input.session, { user: said, assistant: reply });
     return [200, { reply }];
   }
 

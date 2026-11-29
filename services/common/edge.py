@@ -44,8 +44,6 @@ HUB: list[Rule] = [
     ("POST", "/oauth/google/(start|callback)"),
     ("GET", "/oauth/google/setup"),  # whether the Google client is set (never its values)
     ("PUT", "/oauth/google/setup"),  # set it once from the screens (sealed by the Hub)
-    ("GET", "/search/naver/setup"),  # whether the Naver Search key is set (never its values)
-    ("PUT", "/search/naver/setup"),  # set it once from the screens (sealed by the Hub)
     ("GET", f"/connections/{HEX}/oauth/google/token"),
     # agents and the home's runtime
     ("POST", "/tokens/verify"),

@@ -66,9 +66,6 @@ class Options:
     # Kakao login for people (agenthub/kakao.py): KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET,
     # KAKAO_REDIRECT_URI (exactly as registered at Kakao; comma separated for several sites).
     kakao: Any = None
-    # Naver Search for Studio's agents (agenthub/search.py): NAVER_CLIENT_ID, NAVER_CLIENT_SECRET,
-    # else the key set once through the screens. A search.NaverKey or None.
-    naver: Any = None
     # HUB_PARTNER_HOSTS: agents the Hub handed their token to; it signs its calls to them with
     # Bearer hub_key (spec/home-a2a.md 6), chats included.
     partner_hosts: frozenset[str] = frozenset()
@@ -78,7 +75,6 @@ class Options:
     a2a_transport: httpx.BaseTransport | None = None
     google_transport: httpx.BaseTransport | None = None
     kakao_transport: httpx.BaseTransport | None = None
-    naver_transport: httpx.BaseTransport | None = None
     poll_every: float = 1.0  # first wait between GetTask polls of an external agent
     chat_budget: float = 90.0  # longest wait for an external agent's working task
     sleep: Callable[[float], None] = time.sleep
@@ -108,13 +104,9 @@ class Options:
         )
         partners = env.get("HUB_PARTNER_HOSTS") or ""
         from agenthub.kakao import KakaoApp  # here: kakao.py imports the store
-        from agenthub.search import NaverKey
 
-        naver_id = (env.get("NAVER_CLIENT_ID") or "").strip()
-        naver_secret = (env.get("NAVER_CLIENT_SECRET") or "").strip()
         return cls(
             kakao=KakaoApp.from_env(env),
-            naver=NaverKey(naver_id, naver_secret) if naver_id and naver_secret else None,
             google_redirect_uri=env.get("GOOGLE_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT,
             hub_secret=env.get("HUB_SECRET") or None,
             home_runner_url=env.get("HUB_HOME_RUNNER_URL") or None,

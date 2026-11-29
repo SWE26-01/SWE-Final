@@ -2,11 +2,17 @@
 // only: neither the prompt nor the answer ever ends up in an error message or a log.
 
 export type ToolCall = { id: string; type?: "function"; function: { name: string; arguments?: string } };
+/** A user message with photos: its text, then each image as a data: URL. */
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type LlmMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | ContentPart[] }
   | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 export type FunctionTool = { type: "function"; function: { name: string; description: string; parameters: unknown } };
+/** One of OpenRouter's server tools (openrouter:web_search, openrouter:web_fetch): OpenRouter runs it inside the
+ * call and gives the model its results; the call's usage counts the uses. */
+export type ServerTool = { type: `openrouter:${string}`; parameters?: Record<string, unknown> };
 
 export class LlmError extends Error {
   status: number;
@@ -22,9 +28,9 @@ export async function complete(o: {
   key: string;
   model: string;
   messages: LlmMessage[];
-  tools?: FunctionTool[];
+  tools?: (FunctionTool | ServerTool)[];
   signal?: AbortSignal;
-}): Promise<{ content: string | null; tool_calls: ToolCall[] }> {
+}): Promise<{ content: string | null; tool_calls: ToolCall[]; serverUses: number }> {
   let res: Response;
   try {
     res = await fetch(`${o.url.replace(/\/+$/, "")}/chat/completions`, {
@@ -41,8 +47,10 @@ export async function complete(o: {
   const data: any = await res.json().catch(() => null);
   const message = data?.choices?.[0]?.message;
   if (!message || typeof message !== "object") throw new LlmError("the LLM answer had no message");
+  const used = data?.usage?.server_tool_use_details ?? {};
   return {
     content: typeof message.content === "string" ? message.content : null,
     tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls.filter((c: any) => c && typeof c.id === "string" && c.function) : [],
+    serverUses: Number(used.tool_calls_executed ?? used.web_search_requests ?? 0) || 0,
   };
 }

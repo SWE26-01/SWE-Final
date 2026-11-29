@@ -174,13 +174,16 @@ class Assistant:
         self.url = settings.llm_base_url.rstrip("/") + "/chat/completions"
         self.key = settings.openrouter_key
         self.model = settings.llm_model
+        self.vision_model = settings.llm_vision_model
 
-    async def answer(self, text: str) -> tuple[str, list[dict[str, str]]] | None:
+    async def answer(
+        self, text: str, photos: list[str] | None = None
+    ) -> tuple[str, list[dict[str, str]]] | None:
         if not self.enabled:
             return None
         trace: list[dict[str, str]] = []
         try:
-            reply = await asyncio.wait_for(self._run(text, trace), TIMEOUT)
+            reply = await asyncio.wait_for(self._run(text, trace, photos or []), TIMEOUT)
         except Exception as e:  # noqa: BLE001 - any failure: the rules answer instead
             log.info("chat: LLM answer failed (%s); rules answer", type(e).__name__)
             return None
@@ -191,15 +194,25 @@ class Assistant:
         trace.append(self.partner.step(self.partner.id, "llm", "LLM이 기록과 결론으로 답을 씀"))
         return reply, trace
 
-    async def _run(self, text: str, trace: list[dict[str, str]]) -> str | None:
+    async def _run(self, text: str, trace: list[dict[str, str]], photos: list[str]) -> str | None:
         p = self.partner
+        # Photos go after the words; such a turn runs on the vision model (the default reads them).
+        content: str | list[dict[str, Any]] = (
+            [{"type": "text", "text": text}]
+            + [{"type": "image_url", "image_url": {"url": url}} for url in photos]
+            if photos
+            else text
+        )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt(p, p.now_at)},
-            {"role": "user", "content": text},
+            {"role": "user", "content": content},
         ]
         offered = tools(p)
+        model = self.vision_model if photos else self.model
+        if photos:
+            trace.append(p.step(p.id, "llm", f"사진 {len(photos)}장을 함께 봄"))
         for _ in range(MAX_ROUNDS):
-            message = await self._complete(messages, offered)
+            message = await self._complete(messages, offered, model)
             calls = message.get("tool_calls") or []
             if not calls:
                 content = message.get("content")
@@ -214,12 +227,12 @@ class Assistant:
         return None
 
     async def _complete(
-        self, messages: list[dict[str, Any]], offered: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], offered: list[dict[str, Any]], model: str
     ) -> dict[str, Any]:
         res = await self.partner.http.post(
             self.url,
             headers={"Authorization": f"Bearer {self.key}"},
-            json={"model": self.model, "messages": messages, "tools": offered, "temperature": 0.2},
+            json={"model": model, "messages": messages, "tools": offered, "temperature": 0.2},
             timeout=httpx.Timeout(20.0),
         )
         res.raise_for_status()

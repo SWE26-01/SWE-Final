@@ -4,9 +4,10 @@
 //              only those its agent.json lists, and only while it talks with its own person (never another
 //              agent): the Google ones of the scopes its Google login asks for (google_calendar_events for
 //              calendar.readonly or calendar.events, google_calendar_create_event for calendar.events only,
-//              gmail_messages and gmail_read for gmail.readonly), shopping_search and web_search through the
-//              Hub (search.ts), web_page (web.ts). With `watch` it also checks by itself on that schedule: one
-//              chat turn with notify_user and save_note on top (watch.ts), whose reply goes nowhere.
+//              gmail_messages and gmail_read for gmail.readonly), and web_search and web_page as OpenRouter's
+//              server tools (openrouter:web_search, openrouter:web_fetch: OpenRouter runs them inside the LLM
+//              call, so the runtime itself never fetches a page). With `watch` it also checks by itself on that
+//              schedule: one chat turn with notify_user and save_note on top (watch.ts), whose reply goes nowhere.
 //   routine    at its time of day (Asia/Seoul) sends one device.control per approved device to the LG Home
 //              Agent with its own Hub token, through the plugin's agent.call (same Collector lines as any agent).
 // A deployed agent serves its card at once but acts only once connected (activate: its Hub token and the
@@ -22,12 +23,14 @@ import {
 import type { Logger } from "./host.ts";
 import { seoulNow } from "./net.ts";
 import type { LightSpec } from "./profile.ts";
-import { type HubAccess, SHOPPING_TOOL, WEB_SEARCH_TOOL, checkShoppingArgs, checkWebArgs, shoppingTool, webSearchTool } from "./search.ts";
+import type { ServerTool } from "./llm.ts";
 import { type Settings, settingTags, settingsPrompt } from "./settings.ts";
 import {
-  NOTE_TOOL, NOTIFY_TOOL, Notebook, checkNoteArgs, checkNotifyArgs, checkPrompt, due, notePrompt, noteTool, notifyTool,
+  type HubAccess, NOTE_TOOL, NOTIFY_TOOL, Notebook, checkNoteArgs, checkNotifyArgs, checkPrompt, due, notePrompt, noteTool, notifyTool,
 } from "./watch.ts";
-import { WEB_PAGE_TOOL, checkPageArgs, webPageTool } from "./web.ts";
+
+export const WEB_SEARCH_TOOL = "web_search";
+export const WEB_PAGE_TOOL = "web_page";
 
 /** Each tool's check of a model's arguments (chat.ts runs it before the tool). */
 const CHECKS: Record<string, (args: unknown) => string[]> = {
@@ -35,22 +38,17 @@ const CHECKS: Record<string, (args: unknown) => string[]> = {
   [CALENDAR_CREATE_TOOL]: checkCreateArgs,
   [GMAIL_MESSAGES]: checkMessagesArgs,
   [GMAIL_READ]: checkReadArgs,
-  [SHOPPING_TOOL]: checkShoppingArgs,
-  [WEB_SEARCH_TOOL]: checkWebArgs,
-  [WEB_PAGE_TOOL]: checkPageArgs,
   [NOTIFY_TOOL]: checkNotifyArgs,
   [NOTE_TOOL]: checkNoteArgs,
 };
 
-/** An assistant's tools without a Google login, those its agent.json lists: the Naver searches (through the Hub)
- * and reading a public page. */
-export function otherTools(spec: LightSpec, hub: HubAccess | null, pageTool: () => ChatTool = webPageTool): ChatTool[] {
+/** An assistant's web tools, those its agent.json lists, as OpenRouter's server tools: a few searches (5 results
+ * each) and page reads per LLM call at most, each paid per use from the OpenRouter key. */
+export function serverTools(spec: LightSpec): ServerTool[] {
   if (spec.kind !== "assistant" || !Array.isArray(spec.tools)) return [];
-  const listed = spec.tools;
   return [
-    ...(hub && listed.includes(SHOPPING_TOOL) ? [shoppingTool(hub)] : []),
-    ...(hub && listed.includes(WEB_SEARCH_TOOL) ? [webSearchTool(hub)] : []),
-    ...(listed.includes(WEB_PAGE_TOOL) ? [pageTool()] : []),
+    ...(spec.tools.includes(WEB_SEARCH_TOOL) ? [{ type: "openrouter:web_search", parameters: { max_results: 5, max_uses: 3 } } as ServerTool] : []),
+    ...(spec.tools.includes(WEB_PAGE_TOOL) ? [{ type: "openrouter:web_fetch", parameters: { max_uses: 3, max_content_tokens: 6000 } } as ServerTool] : []),
   ];
 }
 
@@ -85,7 +83,6 @@ export type LightOptions = {
   connectionOf?: (token: string) => Promise<string | undefined>; // the Hub connection of an agent token
   // A scheduled check (watch): one chat turn of the agent with this prompt; its HTTP-like status.
   runCheck?: (agent: ChatAgent, prompt: string) => Promise<number>;
-  pageTool?: () => ChatTool; // tests: web_page without the network
   tickMs?: number;
   now?: () => Date;
 };
@@ -142,8 +139,8 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
           connectionId: async () => connection ?? (token && o.connectionOf ? (connection = await o.connectionOf(token)) : undefined),
         })
       : []),
-    ...otherTools(spec, hub, o.pageTool),
   ];
+  const web = serverTools(spec);
   const listed = (name: string) => Array.isArray(spec.tools) && spec.tools.includes(name);
   const watchTools: ChatTool[] =
     spec.kind === "assistant" && spec.watch && hub
@@ -180,6 +177,7 @@ export function deployLight(spec: LightSpec, guide: string, o: LightOptions) {
       guide,
       model: o.model,
       tools: audience === "user" ? tools : [],
+      serverTools: audience === "user" ? web : [],
       check: (tool, args) => CHECKS[tool.name]?.(args) ?? [],
       extra: () =>
         [
