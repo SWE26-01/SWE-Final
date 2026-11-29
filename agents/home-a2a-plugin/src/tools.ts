@@ -21,6 +21,20 @@ const ActionParams = {
   value: Type.Optional(Type.Union([Type.String(), Type.Number()], { description: "For SET: an option name (input_select) or a number (input_number)" })),
 };
 
+/** a2a_control: one device of this agent, always named (whole-home energy saving has its own tool). */
+const ControlParams = {
+  device: Type.String({ description: "Device id from the device table, e.g. input_select.living_light_scene" }),
+  command: Type.Union([Type.Literal("TURN_ON"), Type.Literal("TURN_OFF"), Type.Literal("SET")], {
+    description: "TURN_ON / TURN_OFF for input_boolean devices, SET with a value for input_select and input_number devices",
+  }),
+  value: Type.Optional(Type.Union([Type.String(), Type.Number()], { description: "For SET: an option name (input_select) or a number (input_number)" })),
+};
+
+const CONTROL_EXAMPLES =
+  'Examples: {"device": "input_boolean.living_light", "command": "TURN_ON"}, ' +
+  '{"device": "input_select.living_light_scene", "command": "SET", "value": "indirect"}, ' +
+  '{"device": "input_number.bedroom_ac_temperature", "command": "SET", "value": 26}';
+
 /** Models sometimes write a number as text ("26"); an input_number device takes a real number. */
 function numeric(a: Action): Action {
   const text = typeof a.value === "string" ? a.value.trim() : "";
@@ -56,11 +70,16 @@ export function toolsFor(cfg: Config, agent: Agent): Tool[] {
     const owned = (cfg.owned ?? []).join(", ") || "none";
     add(
       "a2a_control",
-      cfg.role === "home"
-        ? `Control a device of this home. Owned: ${owned}. A device the user handed to another agent in the Hub is delegated to it, and that agent decides.`
-        : `Control a device. Owned: ${owned}. Non-owned devices are rejected.`,
-      ActionParams,
-      (action) => agent.control(numeric(action)),
+      (cfg.role === "home"
+        ? `Control one device of this home. Owned: ${owned}. A device the user handed to another agent in the Hub is delegated to it, and that agent decides.`
+        : `Control one device. Owned: ${owned}. Non-owned devices are rejected.`) +
+        ` Always name the device. One call per device. ${CONTROL_EXAMPLES}`,
+      ControlParams,
+      async (action) => {
+        const r = await agent.control(numeric(action));
+        // A malformed call: say how a right one looks, so the model fixes it instead of repeating it.
+        return r.reason_code === "BAD_REQUEST" ? { ...r, hint: `Call a2a_control again with a device id (${owned}) and a command. ${CONTROL_EXAMPLES}` } : r;
+      },
     );
     add(
       "a2a_query",

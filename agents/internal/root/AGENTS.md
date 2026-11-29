@@ -17,6 +17,7 @@ You are connected to those agents over A2A through the Agent Hub. In the phone c
 ## Devices (all yours)
 
 `a2a_control` takes TURN_ON or TURN_OFF for the on/off devices, and SET with one of the listed values for the others (for the temperature, a number).
+Always name the device by its id, one call per device, for example `{"device": "input_select.living_light_scene", "command": "SET", "value": "indirect"}` or `{"device": "input_boolean.living_light", "command": "TURN_ON"}`.
 
 | 공간 | 기기 | id | 값 (사람에게는 오른쪽 말로) |
 |---|---|---|---|

@@ -26,10 +26,22 @@ describe("tools", () => {
   it("describe their parameters as plain JSON Schema and check a model's arguments", () => {
     const [control] = toolsFor(cfgOf({ role: "home", tools: ["a2a_control"] }), createAgent(cfgOf({ role: "home" }), quiet));
     expect(JSON.parse(JSON.stringify(control.parameters))).toEqual(control.parameters);
-    expect(control.parameters).toMatchObject({ type: "object", required: ["command"] });
+    expect(control.parameters).toMatchObject({ type: "object", required: ["device", "command"] });
     expect(checkArgs(control, { device: "input_boolean.living_tv", command: "TURN_ON" })).toEqual([]);
+    expect(checkArgs(control, { command: "TURN_ON", value: 1 }).length).toBeGreaterThan(0); // no device: refused before running
+    expect(checkArgs(control, { command: "ENERGY_SAVING" }).length).toBeGreaterThan(0); // its own tool
     expect(checkArgs(control, { device: "input_boolean.living_tv", command: "TOGGLE" }).length).toBeGreaterThan(0);
     expect(checkArgs(control, "not an object").length).toBeGreaterThan(0);
+  });
+
+  it("say how a right call looks when the model's call was malformed", async () => {
+    const cfg = cfgOf({ role: "home" });
+    const agent = createAgent(cfg, quiet);
+    vi.spyOn(agent, "control").mockResolvedValue({ accepted: false, reason_code: "BAD_REQUEST", message: "SET needs an option name" });
+    const control = toolsFor(cfg, agent).find((t) => t.name === "a2a_control")!;
+    const r: any = await control.run({ device: "input_select.living_light_scene", command: "SET" });
+    expect(r.hint).toContain("input_select.living_light_scene");
+    expect(r.hint).toContain('"command": "SET"');
   });
 
   it("turn a number the model wrote as text into a number for input_number devices", async () => {
