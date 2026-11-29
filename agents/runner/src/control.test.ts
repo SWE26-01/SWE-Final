@@ -75,13 +75,14 @@ const cardAt = (port: number) => fetch(`http://127.0.0.1:${port}/plugins/a2a/.we
 
 describe("control API", () => {
   test("health is public and lists the agents", async () => {
-    assert.deepEqual((await ctl("GET", "/health", undefined, null)).body, { ok: true, agents: ["root"] });
+    assert.deepEqual((await ctl("GET", "/health", undefined, null)).body, { ok: true, agents: ["root"], deployed: [] });
   });
 
   test("every other call needs the runtime token", async () => {
     const calls: [string, string, unknown?][] = [
       ["GET", "/launch"], ["POST", "/launch", { id: "x", token: TOKEN1 }], ["DELETE", "/launch/x"], ["POST", "/chat", { id: "root", message: "hi" }],
-      ["POST", "/run/x"], ["POST", "/agents/root/stop"], ["POST", "/agents/root/start"],
+      ["POST", "/run/x"], ["POST", "/agents/root/stop"], ["POST", "/agents/root/start"], ["POST", "/deploy", { id: "x" }], ["DELETE", "/deploy/x"],
+      ["PUT", "/agents/x/settings", { settings: {} }],
     ];
     for (const [method, path, body] of calls)
       for (const token of [null, "wrong", `${RT}x`]) assert.equal((await ctl(method, path, body, token)).status, 401, `${method} ${path} ${token}`);
@@ -168,8 +169,14 @@ describe("control API", () => {
     assert.match(llm.calls.at(-1)!.body.messages[0].content, /## Last run/);
     assert.equal(llm.calls.at(-1)!.body.tools, undefined); // a light agent has no tools
 
-    await ctl("DELETE", "/launch/wake");
+    // Disconnected: it stops acting, its card stays until it is removed.
+    assert.deepEqual((await ctl("DELETE", "/launch/wake")).body, { id: "wake", stopped: true });
+    assert.equal((await ctl("GET", "/agents/wake/.well-known/agent-card.json", undefined, null)).status, 200);
+    assert.equal((await ctl("POST", "/run/wake")).status, 409);
+    assert.deepEqual((await ctl("GET", "/health")).body.deployed, ["wake"]);
+    assert.deepEqual((await ctl("DELETE", "/deploy/wake")).body, { id: "wake", removed: true });
     assert.equal((await ctl("GET", "/agents/wake/.well-known/agent-card.json", undefined, null)).status, 404);
+    assert.equal(existsSync(join(dir, "generated/wake")), false);
   });
 
   test("chats in-process with any hosted agent", async () => {
@@ -217,6 +224,7 @@ describe("recover", () => {
     try {
       await r.recover();
       assert.deepEqual(r.running(), ["alive"]);
+      assert.deepEqual(r.deployed(), ["gone"]); // its card stays; it no longer acts
       assert.equal((await cardAt(port)).status, 200);
       assert.equal(existsSync(join(homeDir, "state/gone/agent-token")), false);
       assert.equal(existsSync(join(homeDir, "state/alive/agent-token")), true);

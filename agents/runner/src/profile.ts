@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import JSON5 from "json5";
 import type { Config } from "../../home-a2a-plugin/src/agent.ts";
 import { type Action, checkAction } from "../../home-a2a-plugin/src/core.ts";
+import { type SettingDecl, checkDecls } from "./settings.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -35,6 +36,7 @@ export type LightSpec = {
   description: string;
   draft?: string;
   routine?: { at: string; via: string; requests: Action[] };
+  settings?: SettingDecl[]; // per-install settings the person fills in when connecting it (settings.ts)
 };
 
 export const STUDIO_PORTS = { min: 19400, max: 24999 }; // services/studio/harness.py PORT_RANGE
@@ -168,6 +170,8 @@ export function loadLight(dir: string): { spec: LightSpec; guide: string } {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(r.at)) || !requests.length || requests.some((a) => checkAction(a) !== null))
       throw new ProfileError(`${id}: a routine needs \`at\` (HH:MM) and device.control actions`);
   }
+  const bad = checkDecls(spec.settings);
+  if (bad) throw new ProfileError(`${id}: ${bad}`);
   const guide = join(dir, "AGENTS.md");
   return {
     spec: { ...spec, name: typeof spec.name === "string" && spec.name ? spec.name : id, description: typeof spec.description === "string" ? spec.description : "" },
