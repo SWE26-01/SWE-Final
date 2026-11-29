@@ -72,6 +72,11 @@ def compile_routine(
     if missing:
         names = ", ".join(f"{KIND_NAMES.get(k, k)} ({k})" for k in missing)
         return None, [f"devices: {where} has no {names}"]
+    # A routine only turns devices on or off (harness.check_light); values are not its job.
+    valued = list(dict.fromkeys(d.kind for d in targets if d.domain != "input_boolean"))
+    if valued:
+        names = ", ".join(f"{KIND_NAMES.get(k or '', k)} ({k})" for k in valued)
+        return None, [f"devices: a routine only turns devices on or off, not {names}"]
     command = slots.command or "TURN_ON"
     requests = [{"device": d.entity, "command": command} for d in targets]
     kinds = ", ".join(dict.fromkeys(KIND_NAMES.get(d.kind or "", d.entity) for d in targets))
@@ -92,8 +97,9 @@ def compile_routine(
         request_acl={},
         permissions=[f"request:{r['device']}" for r in requests],
         instructions=[
-            f"매일 {slots.at}에 Root Agent에게 {where} {kinds} {COMMAND_WORDS[command]}를 부탁한다",
-            "Root Agent가 기기 주인 에이전트에게 넘기고, 주인의 정책이 실행 여부를 정한다",
+            f"매일 {slots.at}에 LG Home Agent에게 {where} {kinds} "
+            f"{COMMAND_WORDS[command]}를 부탁한다",
+            "기기의 주인인 LG Home Agent가 정책을 확인하고 실행 여부를 정한다",
         ],
         routine={"at": slots.at, "requests": requests},
     ), []
@@ -269,7 +275,7 @@ def summarize(spec: AgentSpec, config: HomeConfig) -> list[str]:
         f"규칙 {len(spec.rules)}개, 안전 정책 {len(spec.policies)}개, "
         f"절전 동작 {len(spec.energy_saving)}개"
     )
-    lines.append("Home Agent의 요청을 받지만, 실행 여부는 이 에이전트의 정책이 정해요")
+    lines.append("LG Home Agent가 넘기는 요청을 받지만, 실행 여부는 이 에이전트의 정책이 정해요")
     lines.append("셸, 파일, 웹 도구는 없어요")
     return lines
 

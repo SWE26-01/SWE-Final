@@ -25,12 +25,12 @@
               "type": "null"
             }
           ],
-          "description": "device state ('on', 'meeting', ...); null if unknown",
+          "description": "device state ('on', 'bright', '24.0' ...); null if unknown",
           "title": "State"
         },
         "attributes": {
           "additionalProperties": true,
-          "description": "attributes, e.g. friendly_name, options",
+          "description": "friendly_name and kind (config/devices.yaml); options of an input_select; min, max, step and unit_of_measurement of an input_number",
           "title": "Attributes",
           "type": "object"
         },

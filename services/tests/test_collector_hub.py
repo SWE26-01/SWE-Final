@@ -13,19 +13,19 @@ from collector.main import create_app
 from common.hublink import HubLink
 from homeconfig import load_config
 
-MEETING_URL = "http://127.0.0.1:19400/plugins/a2a"
+WORKOUT_URL = "http://127.0.0.1:9101"  # the cloud workout agent (docs/evening-scenario.md)
 
 
 class FakeHub:
     def __init__(self) -> None:
-        self.peers = {"room1": "http://127.0.0.1:19160/plugins/a2a", "meeting": MEETING_URL}
+        self.peers = {"root": "http://127.0.0.1:19040/plugins/a2a", "workout": WORKOUT_URL}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/runtime/peers":
             return httpx.Response(200, json=self.peers)
         if request.url.path == "/tokens/verify":
-            active = json.loads(request.content)["token"] == "hub-meeting"
-            return httpx.Response(200, json={"active": active, "agent_id": "meeting"})
+            active = json.loads(request.content)["token"] == "hub-workout"
+            return httpx.Response(200, json={"active": active, "agent_id": "workout"})
         return httpx.Response(404)
 
 
@@ -34,7 +34,7 @@ def link(hub: FakeHub) -> HubLink:
 
 
 def event(agent: str) -> dict:
-    return {"ts": "2026-11-21T01:00:00Z", "agent": agent, "dir": "exec", "accepted": True}
+    return {"ts": "2026-11-29T10:50:00Z", "agent": agent, "dir": "out", "to": "root"}
 
 
 def test_a_hub_connected_agent_posts_its_own_events(tmp_path: Path):
@@ -45,16 +45,14 @@ def test_a_hub_connected_agent_posts_its_own_events(tmp_path: Path):
         hub_link_=link(FakeHub()),
     )
     with TestClient(app) as c:
-        assert (
-            c.post("/events", json=event("meeting"), headers=bearer("hub-meeting")).status_code
-            == 201
-        )
-        spoof = c.post("/events", json=event("room1"), headers=bearer("hub-meeting"))
+        workout = bearer("hub-workout")
+        assert c.post("/events", json=event("workout"), headers=workout).status_code == 201
+        spoof = c.post("/events", json=event("root"), headers=workout)
         assert spoof.status_code == 403
         assert (
-            c.post("/events", json=event("meeting"), headers=bearer("revoked")).status_code == 401
+            c.post("/events", json=event("workout"), headers=bearer("revoked")).status_code == 401
         )
-        assert [e["agent"] for e in c.get("/events", headers=DASHBOARD).json()] == ["meeting"]
+        assert [e["agent"] for e in c.get("/events", headers=DASHBOARD).json()] == ["workout"]
 
 
 async def test_the_watcher_follows_hub_connections():
@@ -63,8 +61,8 @@ async def test_the_watcher_follows_hub_connections():
 
     def agents(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
-        tags = ["room", "space:my_room", "device:input_select.room1_light_mode"]
-        return httpx.Response(200, json={"skills": [{"id": "device.control", "tags": tags}]})
+        tags = ["external", "field:plan_today", "field:session_state"]
+        return httpx.Response(200, json={"skills": [{"id": "workout.plan", "tags": tags}]})
 
     config = load_config(env=ENV)
     watcher = AgentWatcher(
@@ -75,10 +73,11 @@ async def test_the_watcher_follows_hub_connections():
         agents_host="agents",
     )
     assert await watcher.check_once() is True
-    meeting = watcher.statuses["meeting"]
-    assert meeting.online and meeting.owned_devices == ["input_select.room1_light_mode"]
-    assert "http://agents:19400/plugins/a2a/.well-known/agent-card.json" in seen
+    workout = watcher.statuses["workout"]
+    assert workout.online and workout.role == "external"
+    assert workout.provided_fields == ["plan_today", "session_state"]
+    assert "http://agents:9101/.well-known/agent-card.json" in seen
 
-    del hub.peers["meeting"]  # disconnected in the Hub
+    del hub.peers["workout"]  # disconnected in the Hub
     assert await watcher.check_once() is True
-    assert "meeting" not in watcher.statuses and "room1" in watcher.statuses
+    assert "workout" not in watcher.statuses and "root" in watcher.statuses

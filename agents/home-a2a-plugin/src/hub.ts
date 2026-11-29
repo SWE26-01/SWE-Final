@@ -35,12 +35,18 @@ export function hubClient(url: string, token: string, ttlMs = 5000) {
       const r = await req("/tokens/verify", { token: bearer });
       if (!r?.active) return undefined;
       const perms: string[] = r.permissions ?? [];
-      return { agentId: r.agent_id as string, requests: perms.filter((p) => p.startsWith("request:")).map((p) => p.slice(8)) };
+      return {
+        agentId: r.agent_id as string,
+        connectionId: typeof r.connection_id === "string" ? r.connection_id : undefined,
+        requests: perms.filter((p) => p.startsWith("request:")).map((p) => p.slice(8)),
+      };
     });
 
   return {
     /** Agent id of an active Hub-issued token, else undefined. */
     verify: async (bearer: string) => (await grant(bearer))?.agentId,
+    /** The Hub connection an active token belongs to (its OAuth tokens live under it), else undefined. */
+    connection: async (bearer: string) => (await grant(bearer))?.connectionId,
     /** Devices the token's agent may ask their owner to control (`request:` permissions). */
     requests: async (bearer: string) => (await grant(bearer))?.requests ?? [],
     peers: () => cached("peers", () => req("/runtime/peers") as Promise<Record<string, string>>),

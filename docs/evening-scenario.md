@@ -4,6 +4,9 @@
 에이전트 메시지 규칙은 [spec/home-a2a.md](../spec/home-a2a.md), 이 문서는 그 위의 이름·값·HTTP API를 정한다.
 값을 바꿀 때는 이 문서를 먼저 고친다.
 
+**실행 위치(2026-11-30):** 로컬 노트북에서는 아무것도 띄우지 않는다. 백엔드 전부(LG Home Agent와 가상 집(Device Gateway)을
+포함)는 AWS ECS, 화면 세 개는 Vercel이다. 로컬 `docker compose`는 개발용으로만 남는다.
+
 시나리오는 가상의 예시다. 제2형 당뇨로 식단과 운동을 관리하는 직장인이 19:10에 라면과 김밥으로 늦은 저녁을 먹는다.
 오늘 운동 계획은 하체 근력 40분이다. 어느 에이전트도 전체 상황을 혼자 알지 못한다.
 
@@ -11,7 +14,7 @@
 
 | id | 이름(화면) | 어디서 | 포트 | 가진 데이터(원본은 밖으로 안 나감) |
 |---|---|---|---|---|
-| `root` | LG Home Agent | 집(runner) | 19040 | 집 기기 11개의 주인 |
+| `root` | LG Home Agent | AWS `home` 서비스(runner, 가상 집과 함께) | 19040 | 집 기기 11개의 주인 |
 | `workout` | 운동 에이전트 | 클라우드(partners) | 9101 | 인바디, 운동 기록, 오늘 계획 |
 | `diet` | 식단 에이전트 | 클라우드(partners) | 9102 | 식사 기록 |
 | `health` | 건강 에이전트 | 클라우드(partners) | 9103 | 심박, 수면, 스트레스, 혈당 |
@@ -64,6 +67,9 @@
 | `relax` | 21:30 | health | `stress=high` → 호흡 가이드 **제안** | (수락 후) light_scene=`indirect`, music=`calm`, tv_content=`breathing` | 건강 제안, 수락을 기다림 |
 | `bedtime` | 22:30 | health | 취침 준비 | bedroom_light OFF, bedroom_ac ON, ac_temperature=26, bedroom_sleep_mode ON | 알림 |
 | `morning` | 다음 날 07:00 | diet, workout | 식단: 단백질 위주 아침을 안내 방송으로 시도 → 수면 모드라 **`SAFETY_POLICY` 거절** → 대화 메시지로 보냄. 운동: 07:00 하체 근력 30분 | announcement=`morning_tip`(거절됨) | 메시지 2개 |
+
+**요청 id:** 장면은 `<run>-<HHMM>[/<단계>]`, 수락으로 이어지는 일은 제안의 흐름을 이어서 `<run>-1935/accept`,
+`<run>-2130/accept`, 초기화는 `<run>-reset/<agent>`다.
 
 **reset:** 새 실행 id `ev<6자리 hex>`를 만든다. 각 에이전트가 자기가 바꾼 기기를 처음 값으로 되돌린다(workout: TV·조명 off,
 `none`/`normal`/`silent`; diet: announcement `none`; health: 침실 조명 off, 에어컨 off, 24°C, 수면 모드 off, light_scene `normal`).
@@ -124,7 +130,7 @@ type InboxItem = {
 | POST | `/sim/scene {run, scene, clock}` | Bearer `SCENARIO_TOKEN` | 그 장면을 이끄는 에이전트만 일을 시작하고, 자기 A2A 흐름이 끝나면 `{ok, request_id}`를 돌려준다 |
 | GET | `/health` | 없음 | `{ok, ready}` (`ready` = Hub 토큰을 받았는가) |
 
-### 5.4 집 runner (:18700, Bearer `RUNTIME_TOKEN`)
+### 5.4 runner (:18700, Bearer `RUNTIME_TOKEN`)
 
 지금 launcher와 같은 계약에 두 가지를 더한다.
 - `POST /launch {id, token, files?}`: `files`(`{"openclaw.json5": "...", "AGENTS.md": "...", "agent.json": "..."}`)가 있으면
@@ -137,14 +143,66 @@ type InboxItem = {
 - `GET /flows?prefix=<run>-`: 한 실행의 흐름 목록.
 - 에이전트가 사람과 주고받은 일은 `to`/`from`이 `"user"`인 이벤트로 남긴다(필드 이름만, 문장은 남기지 않는다).
 
-## 6. 설정 값 (.env)
+## 6. 시연에서 직접 써 보기 (LG 체험)
+
+시연에서는 LG 분들이 자기 폰으로 폰 앱을 열어 직접 써 본다.
+
+- **주소:** 화면 세 개는 각자 Vercel 프로젝트로 배포한다(`vercel --prod`): Agent Cloud(Hub와 Studio가 한 플랫폼, Hub의 "+"가
+  Studio로 간다), 폰 앱(경로 `/home`), showcase(경로 `/showcase`). 백엔드(Hub·Studio·Collector, 집 기기 읽기)는 AWS CloudFront
+  한 도메인의 `/hub`, `/studio`, `/collector`, `/gateway`이고, 화면의 서버 쪽 프록시만 부른다. showcase는 `/home`을 폰 앱으로
+  프록시(외부 rewrite)해서 폰 프레임 iframe이 같은 출처가 되고, showcase에 한 번 로그인하면 폰 화면도 같이 쓴다. 로컬은
+  `http://127.0.0.1:3000`, `:3001/home`, `:3002/showcase`. 앱끼리의 주소는 서버 환경 변수 `CLOUD_APP_URL`, `HOME_APP_URL`,
+  `SHOWCASE_APP_URL`로 정한다. showcase 구석에 폰 앱 공개 주소(`HOME_APP_PUBLIC_URL`)의 QR 코드를 띄운다.
+- **계정:** `scripts/demo_seed.sh`가 체험용 계정 `lg01`~`lg10`(비밀번호 `.env`의 `DEMO_PASSWORD`)을 만든다. `HUB_SIGNUP_CODE`가
+  있으면 그 코드로 직접 가입할 수도 있다. 집은 하나라서 모두 같은 집을 본다(수락은 먼저 누른 사람 것, 나중 사람은 409).
+- **해 볼 수 있는 것:** 저녁 시나리오를 큰 화면(showcase)으로 보면서 폰 대화에서 제안을 수락하기, LG Home Agent와 대화하기
+  ("거실 조명을 간접 조명으로 바꿔 줘"), 외부 연결 탭에서 기존 A2A 에이전트를 찾아 권한을 승인하고 설치한 뒤 대화하기.
+- **기존 A2A 에이전트(생태계):** 공개된 오픈소스 A2A v1.0 에이전트를 이미지 그대로 띄워 카탈로그에 올린다. inference-gateway의
+  `google-calendar-agent`(mock 모드, Google 계정 없음), `n8n-agent`, `documentation-agent`, `mock-agent`, 가능하면 `browser-agent`.
+  LLM은 OpenAI 호환 주소로 OpenRouter의 Claude Haiku를 쓴다. 로컬은 compose 서비스, AWS는 ECS 서비스 `ecosystem`이다.
+  `scripts/demo_seed.sh`가 Agent Card 주소로 등록(`POST /agents/discover`)하고 공유(`POST /agents/{id}/share`)해서 모든 계정의
+  카탈로그에 보이게 한다. 설치(연결)는 사람이 한다. A2A v0.3만 말하는 에이전트는 받지 않는다(CLAUDE.md: v1.0만).
+- **Hub의 외부 에이전트 대화:** `POST /agents/{id}/chat {message}`를 외부 에이전트에도 허용한다(연결된 경우). Hub가 그 에이전트가
+  카드에 적은 인터페이스 주소(`supportedInterfaces[].url`, `/a2a/v1`로 끝난다고 가정하지 않는다)로 TextPart 하나의
+  `SendMessage`를 보내고, 사람·에이전트마다 `contextId`를 이어 써서 여러 번 주고받는다. 답이 `TASK_STATE_WORKING`이면 끝날 때까지
+  `GetTask`로 확인한다(최대 90초). 답 문장은 Message 또는 Task의 artifacts/상태 메시지의 TextPart에서 읽는다. 연결할 수 없으면
+  502 `AGENT_UNREACHABLE`. 이를 위해 Hub는 외부 에이전트의 카드 주소와 A2A 주소를 따로 저장한다.
+
+## 7. Studio 에이전트: 클라우드 실행, 설치, 설정
+
+- **만들면 바로 뜬다:** Studio에서 승인하면 Hub가 등록하고, 클라우드 실행기(`runtime`, `RUNNER_MODE=cloud`)에
+  `POST /deploy {id, files}`로 올린다. 에이전트는 공개 주소 `<CLOUD_URL>/agents/<id>`를 갖고, 카드는
+  `<CLOUD_URL>/agents/<id>/.well-known/agent-card.json`, A2A는 `<CLOUD_URL>/agents/<id>/a2a/v1`이다. Studio 화면에 링크와 카드 주소를 보여 준다.
+- **추가만 누르면 설치:** 사람이 Hub에서 "추가"(연결)를 누르면 Hub가 토큰을 발급해 `POST /launch {id, token, settings}`로 넘기고,
+  그때부터 에이전트가 일한다. 해제하면 `DELETE /launch/<id>`(카드는 남음), 삭제하면 `DELETE /deploy/<id>`.
+- **기기는 부탁만:** Studio 에이전트는 기기를 소유하지 않는다. 설치할 때 승인받은 `request:<entity>` 기기만 LG Home Agent에게
+  `device.control`로 부탁한다(운동·식단·건강 에이전트와 같은 방식).
+- **설정 칸:** 에이전트가 설치에 필요한 설정을 선언하면(Hub 에이전트 필드 `settings_schema`:
+  `[{name, label, type: "text" | "secret" | "oauth", provider?: "google", required, help?}]`), 연결 화면에 입력 칸이 나온다.
+  값은 `POST /connections {agent_id, permissions, settings}`, 나중에 `PUT /connections/{id}/settings`로 저장한다. Hub는 비밀 값을
+  `HUB_SECRET`에서 만든 키로 암호화해 두고, 화면에는 다시 보여 주지 않는다("저장됨"). 실행기에는 `/launch`와
+  `PUT /agents/<id>/settings`로 전달한다. 외부 A2A 에이전트는 카드의 표준 `securitySchemes`(API 키, Bearer)를 설정 칸으로 보여 주고,
+  Hub가 그 에이전트를 부를 때 그 방식대로 붙인다.
+- **Google 계정 연결:** 설정 타입 `oauth`(provider `google`)는 "Google 계정 연결" 버튼이다. 화면이 `POST /oauth/google/start`로 받은
+  주소로 이동하고, Google은 Agent Cloud의 `/api/oauth/google/callback`으로 돌아오며, 그 서버 라우트가 `{code, state}`를 Hub
+  `POST /oauth/google/callback`으로 넘긴다. Hub는 refresh token을 암호화해 연결에 저장하고, 에이전트는 필요할 때 자기 Hub 토큰으로
+  `GET /connections/{id}/oauth/google/token`을 불러 짧은 access token만 받는다(클라이언트 비밀 값과 refresh token은 Hub 밖으로 안 나감).
+  Studio 비서 에이전트가 Google 연결을 가지면 읽기 전용 도구 `google_calendar_events`를 쓸 수 있다. 일정 제목은 그 에이전트의
+  사용자와의 대화에만 나오고, 다른 에이전트·로그·Collector로는 가지 않는다. 시연에서는 일단 사용자(팀) 계정으로 연결해 둔다.
+  준비물: Google Cloud OAuth 클라이언트(웹 애플리케이션, Calendar API 사용, 리디렉션 URI = Agent Cloud 주소 + `/api/oauth/google/callback`).
+
+## 8. 설정 값 (.env)
 
 | 이름 | 쓰는 곳 | 뜻 |
 |---|---|---|
 | `HUB_SECRET` | Hub | `hub_key` 계산용 비밀 |
-| `HUB_PARTNER_HOSTS` | Hub | 토큰을 직접 전달할 에이전트 호스트(쉼표 목록). 로컬 `partners`, AWS `partners.swe.internal` |
+| `HUB_PARTNER_HOSTS` | Hub | 토큰을 직접 전달할 에이전트 호스트(쉼표 목록). 로컬 `workout,diet,health`(compose 서비스 이름), AWS `partners.swe.internal` |
 | `SCENARIO_TOKEN` | Hub, partners | 시나리오 실행기 → 에이전트 `/sim/*` |
 | `PARTNER_LLM` | partners | `on`(기본) / `off`(고정 문장만, 테스트·리허설) |
 | `HUB_SIGNUP_CODE` | Hub | 비어 있지 않으면 회원가입에 이 코드가 필요 |
-| `CLOUD_URL` | 집(하이브리드) | CloudFront 주소 |
-| `HOME_LINK_TOKEN` | 집 bridge, 클라우드 relay | homelink 인증 |
+| `CLOUD_URL` | 스크립트, 문서 | CloudFront 주소(백엔드 공개 주소, `infra/aws/60_edge.sh`가 알려 줌) |
+| `DEMO_PASSWORD` | `scripts/demo_seed.sh` | 체험용 계정 `lg01`~`lg10`의 비밀번호 |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Hub | Google 계정 연결용 OAuth 클라이언트(없으면 버튼이 "설정되지 않음") |
+| `GOOGLE_OAUTH_REDIRECT_URI` | Hub, Agent Cloud | Agent Cloud 주소 + `/api/oauth/google/callback` |
+| `RUNNER_MODE`, `PUBLIC_BASE_URL` | 실행기 | `home`(집, 기본) / `cloud`(Studio 에이전트, 공개 주소 기준) |
+| `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |

@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-// Starts and stops the agents made in Studio, inside the agents container (scripts/run_agents.sh).
+// Starts and stops the agents made in Studio, inside the agents container, when it runs OpenClaw
+// (AGENT_RUNTIME=openclaw, scripts/run_agents.sh). The default runtime, agents/runner, has its own
+// control API with the same contract and more (deploy, settings, cloud mode).
 //
 // The Agent Hub calls it when the user connects or disconnects such an agent (HUB_LAUNCHER_URL):
-//   POST   /launch {id, token}   save the Hub-issued token in the agent's state dir, start it
+//   POST   /launch {id, token, files?}   save the Hub-issued token in the agent's state dir, start it;
+//                                 `files` (AGENTS.md and openclaw.json5 or agent.json) are written to
+//                                 agents/generated/<id>/ first
+//   GET    /health               {ok, agents: [ids]} (no token needed)
 //   DELETE /launch/<id>          stop it, delete the token
 //   GET    /launch               which ones run
 //   POST   /chat {id, port, session, message}   one chat turn with a running agent (the Hub's
@@ -32,7 +37,7 @@ const PORT = Number(process.env.LAUNCHER_PORT || 18700);
 const HOST = process.env.LAUNCHER_HOST || "127.0.0.1";
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const GATEWAY_TOKEN = process.env.OPENCLAW_GATEWAY_TOKEN ?? "";
-const PLATFORM_PORTS = new Set([18680, 18800, 18920, 19040, 19160, 19280]); // scripts/run_agents.sh
+const PLATFORM_PORTS = new Set([19040]); // agents/internal/*: the LG Home Agent (root)
 const chatPort = (port) => Number.isInteger(port) && (PLATFORM_PORTS.has(port) || (port >= 19400 && port < 25000));
 
 const running = new Map(); // id -> child process
@@ -205,6 +210,21 @@ function stop(id) {
   return true;
 }
 
+const FILES = ["openclaw.json5", "agent.json", "AGENTS.md"];
+
+/** A Studio in the cloud shares no disk with the home: the Hub sends the agent's files with /launch. */
+function writeFiles(id, files) {
+  const names = files && typeof files === "object" && !Array.isArray(files) ? Object.keys(files) : null;
+  if (!names || names.some((n) => !FILES.includes(n) || typeof files[n] !== "string" || files[n].length > 256 * 1024))
+    throw new Error(`files may only be ${FILES.join(", ")} (text)`);
+  if (!names.includes("AGENTS.md") || names.includes("openclaw.json5") === names.includes("agent.json"))
+    throw new Error("files need AGENTS.md and one of openclaw.json5, agent.json");
+  const dir = join(ROOT, "agents", "generated", id);
+  mkdirSync(dir, { recursive: true });
+  for (const n of FILES) if (!names.includes(n)) rmSync(join(dir, n), { force: true });
+  for (const n of names) writeFileSync(join(dir, n), files[n]);
+}
+
 function launch(id, token) {
   const file = tokenFile(id);
   mkdirSync(dirname(file), { recursive: true });
@@ -287,6 +307,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "GET" && card) {
     return light.has(card[1]) ? reply(res, 200, lightCard(card[1])) : reply(res, 404, { error: "not running" });
   }
+  if (req.method === "GET" && path === "/health") return reply(res, 200, { ok: true, agents: [...running.keys(), ...light.keys()].sort() });
   if (!authorized(req)) return reply(res, 401, { error: "unauthorized" });
   try {
     if (req.method === "GET" && path === "/launch") return reply(res, 200, { running: [...running.keys(), ...light.keys()] });
@@ -296,9 +317,10 @@ const server = createServer(async (req, res) => {
       return reply(res, 200, await runRoutine(run[1]));
     }
     if (req.method === "POST" && path === "/launch") {
-      const { id, token } = await body(req);
-      if (!isGenerated(id)) return reply(res, 404, { error: `no Studio agent ${JSON.stringify(id)} in agents/generated` });
+      const { id, token, files } = await body(req, 1 << 20);
       if (typeof token !== "string" || token.length < 16 || token.length > 200) return reply(res, 400, { error: "bad token" });
+      if (files !== undefined && ID.test(String(id))) writeFiles(id, files);
+      if (!isGenerated(id)) return reply(res, 404, { error: `no Studio agent ${JSON.stringify(id)} in agents/generated` });
       launch(id, token);
       return reply(res, 200, { id, running: true });
     }
