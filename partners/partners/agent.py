@@ -153,6 +153,11 @@ class Partner:
     async def on_accepted(self, proposal: Proposal, request_id: str) -> None:
         """After the devices of an accepted proposal were requested."""
 
+    def recommend(self, kind: str | None) -> str:
+        """Advice the person asked for in chat (config.yaml `recommend`), from this agent's own
+        records and the labels it holds; only for that person, never for the LLM or a log."""
+        raise NotImplementedError
+
     def reset_state(self) -> None:
         self.publisher.state.clear()
         self.store.clear()
@@ -325,11 +330,18 @@ class Partner:
                 return result(False, "BAD_REQUEST", "bad value", kind=intent.kind), reply
             answer = result(True, "OK", "saved", kind=intent.kind, records=rows)
             return answer, chat.saved(intent.kind, rows)
+        if intent.action == "recommend":
+            answer = result(True, "OK", "advice", **({"kind": intent.kind} if intent.kind else {}))
+            return answer, self.recommend(intent.kind)
         if intent.action == "elsewhere" and intent.kind:
             owner = next(a for a, kinds in chat.KINDS.items() if intent.kind in kinds)
             name = self.settings.config.agents[owner].display
             label = chat.KINDS[owner][intent.kind].label
-            reply = f"{label} 기록은 {name}가 가지고 있어요. 그쪽에 물어봐 주세요."
+            reply = (
+                f"{label} 이야기는 {name}가 맡고 있어요. 그쪽에 물어봐 주세요."
+                if intent.advice
+                else f"{label} 기록은 {name}가 가지고 있어요. 그쪽에 물어봐 주세요."
+            )
             return result(False, "FIELD_NOT_ALLOWED", "kept by another agent"), reply
         records_conf = self.conf.records
         labels = {
@@ -337,6 +349,7 @@ class Partner:
             "kinds": "·".join(self.book.kinds[k].label for k in records_conf.kinds),
             "read_example": records_conf.read_examples[0],
             "write_example": records_conf.write_examples[0],
+            "ask_example": self.conf.recommend.examples[0],
         }
         reply = await self.llm.compose("chat.help", labels, self.conf.display)
         return result(True, "OK", "help"), reply
@@ -613,6 +626,14 @@ class Diet(Partner):
     def fields_at(self, t: int) -> dict[str, Any]:
         return rules.diet_fields(self.feed, t)
 
+    def recommend(self, kind: str | None) -> str:
+        """The next meal from the food table: today's meals so far, the health agent's
+        glucose_trend label if it shared one, and the time of day."""
+        now = self.now_at
+        today = self.book.read("meals", now.strftime("%Y-%m-%d"), 200, now)
+        trend = self.store.get("health.glucose_trend")
+        return chat.menu(self.book.foods, today, now, trend)
+
     async def lead(self, scene: str, request_id: str) -> tuple[bool, str]:
         if scene == "meal":
             return await self._meal(request_id)
@@ -657,6 +678,14 @@ class Health(Partner):
 
     def fields_at(self, t: int) -> dict[str, Any]:
         return rules.health_fields(self.feed, t, self.session())
+
+    def recommend(self, kind: str | None) -> str:
+        """The latest readings up to the scenario clock with the trend labels."""
+        latest = {
+            k: next(iter(self.book.read(k, None, 1, self.now_at)), None)
+            for k in ("glucose", "heart_rate", "stress", "sleep")
+        }
+        return chat.health_summary(kind, latest, self.fields_at(self.now))
 
     async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
         if source == "diet" and "meal_balance" in data and request_id:
@@ -713,6 +742,20 @@ class Workout(Partner):
             "plan_today": self.plan,
             "session_state": rules.session_state_at(self.session, self.session_since, t),
         }
+
+    def recommend(self, kind: str | None) -> str:
+        """Today's plan, the session in progress and the health agent's body_state label."""
+        feed = self.feed
+        return chat.workout_advice(
+            self.plan,
+            self.session_now(),
+            self.store.get("health.body_state"),
+            feed.today,
+            feed.next_slot,
+            self.now,
+            self.WALK_MIN,
+            rules.STRETCH_MIN,
+        )
 
     async def on_update(self, source: str, data: dict[str, Any], request_id: str) -> None:
         if (

@@ -4,7 +4,10 @@ What the agent shares and asks for is told in the standard `skills[].tags`: `ext
 `field:<name>`, `context:<agent>.<field>` and `request:<entity id>`. The card is not a permission:
 the person approves `context:` and `request:` grants when connecting the agent in the Hub.
 Two more skills, `<agent>.records.read` and `<agent>.records.write` (tags `records:read` /
-`records:write` and the record kinds), let the person read and add their own records.
+`records:write` and the record kinds), let the person read and add their own records, and one
+(`diet.recommend`, `workout.recommend`, `health.summary`; config.yaml `recommend`) answers the
+person's request for advice in chat. Its examples are what the Hub's router matches a message
+against when the person talks to LG Home Agent.
 """
 
 from __future__ import annotations
@@ -72,7 +75,22 @@ def build_card(settings: Settings) -> AgentCard:
                 output_modes=[MEDIA_TYPE],
             ),
             *record_skills(settings),
+            recommend_skill(settings),
         ],
+    )
+
+
+def recommend_skill(settings: Settings) -> AgentSkill:
+    """Advice for the person in chat (chat.py `recommend`), from its own records and labels."""
+    recommend = settings.agent.recommend
+    return AgentSkill(
+        id=recommend.id,
+        name=recommend.name,
+        description=recommend.description,
+        tags=["recommend", *settings.agent.records.kinds],
+        examples=list(recommend.examples),
+        input_modes=[TEXT],
+        output_modes=[TEXT],
     )
 
 

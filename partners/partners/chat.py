@@ -2,10 +2,12 @@
 
     "내 혈당 기록 보여줘", "최근 식사 기록", "이번 주 운동 기록"      -> read
     "저녁에 라면이랑 김밥 먹었어", "혈당 150 쟀어", "오늘 30분 걸었어" -> write
+    "뭘 먹으면 될까", "오늘 운동 뭐 할까", "요즘 혈당 어때"           -> recommend (advice)
     anything else                                                    -> help
 
-The replies are built here from the records themselves: they go only to the person (through the
-Hub), never to another agent, the LLM or a log.
+A greeting around the words ("안녕 나 밥먹으려고 하는데 뭘 먹으면 될까") does not matter. The
+replies are built here from the records themselves and the conclusion labels the agent holds:
+they go only to the person (through the Hub), never to another agent, the LLM or a log.
 """
 
 from __future__ import annotations
@@ -16,7 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from .records import KINDS, STAMP
+from .feed import Session, clock_of, day_of
+from .messages import DISCLAIMER
+from .records import KINDS, STAMP, meal_of
 
 ORDER = ("glucose", "heart_rate", "stress", "sleep", "inbody", "workouts", "meals")
 KIND_WORDS = {
@@ -29,9 +33,15 @@ KIND_WORDS = {
         "운동", "걷기", "걸었", "산책", "뛰었", "달렸", "러닝", "조깅", "근력", "스트레칭",
         "요가", "자전거", "수영", "헬스", "스쿼트",
     ),
-    "meals": ("식사", "식단", "먹었", "먹은", "마셨", "음식", "끼니", "아침", "점심", "저녁", "밥"),
+    "meals": (
+        "식사", "식단", "먹었", "먹은", "마셨", "음식", "끼니", "아침", "점심", "저녁", "밥",
+        "메뉴",
+    ),
 }  # fmt: skip
-ASK = ("보여", "알려", "조회", "목록", "어땠", "어때", "얼마나", "궁금", "볼래", "봐줘", "봐 줘")
+ASK = (
+    "보여", "알려", "조회", "목록", "어땠", "어때", "얼마나", "궁금", "볼래", "봐줘", "봐 줘",
+    "뭐 먹었", "뭘 먹었",
+)  # fmt: skip
 TELL = (
     "먹었", "마셨", "쟀", "재었", "측정", "나왔", "걸었", "뛰었", "달렸", "했어", "했다",
     "했습니다", "했음", "잤", "기록해", "적어", "남겨",
@@ -54,6 +64,19 @@ WORKOUT_NAMES = {
     "lower_body_strength": "하체 근력", "upper_body_strength": "상체 근력", "strength": "근력",
     "stretching": "스트레칭", "yoga": "요가", "other": "운동",
 }  # fmt: skip
+# Asking for advice (recommend): per agent. Never when the person asks to see records.
+ADVICE = {
+    "diet": (
+        "추천", "메뉴", "먹을까", "먹으면", "먹을지", "먹지", "먹어야", "먹는 게 좋", "먹는게 좋",
+    ),
+    "workout": (
+        "추천", "뭐 할까", "뭘 할까", "뭐할까", "뭘할까", "뭐 하지", "뭐하지", "어떤 운동",
+        "무슨 운동", "할까", "하면 좋", "하면 될까", "해도 될까", "해도 돼",
+    ),
+    "health": ("어때", "어떤지", "괜찮", "상태", "요약", "추천", "조언"),
+}  # fmt: skip
+ADVICE_UNLESS_EATEN = ("뭘 먹", "뭐 먹", "뭐먹", "뭘먹")  # diet, unless it asks what was eaten
+SHOW = ("보여", "목록", "조회", "기록")
 SOURCES = {"cgm": "연속혈당계", "watch": "스마트워치", "manual": "직접 측정"}
 WEEKDAYS = "월화수목금토일"
 NOT_FOOD = {"그릇", "많이", "조금", "같이", "혼자", "먹고", "먹은", "그리고", "오늘", "어제"}
@@ -61,13 +84,23 @@ NOT_FOOD = {"그릇", "많이", "조금", "같이", "혼자", "먹고", "먹은"
 
 @dataclass
 class Intent:
-    action: str  # read | write | help | elsewhere
-    kind: str | None = None
+    action: str  # read | write | recommend | help | elsewhere
+    kind: str | None = None  # recommend: the record kind it is about, if one is named
     records: list[dict[str, Any]] = field(default_factory=list)
     since: datetime | None = None
     since_label: str = "최근"
     limit: int = 8
     problem: str | None = None  # write: what is missing, as a reply
+    advice: bool = False  # elsewhere: advice was asked for, not records
+
+
+def wants_advice(agent_id: str, t: str) -> bool:
+    """The person asks this agent for advice (what to eat, which workout, how the body is)."""
+    if any(w in t for w in SHOW):
+        return False
+    if any(w in t for w in ADVICE[agent_id]):
+        return True
+    return agent_id == "diet" and "먹었" not in t and any(w in t for w in ADVICE_UNLESS_EATEN)
 
 
 def understand(agent_id: str, text: str, now: datetime, foods: Iterable[str] = ()) -> Intent:
@@ -76,8 +109,11 @@ def understand(agent_id: str, text: str, now: datetime, foods: Iterable[str] = (
     own = [k for k in found if k in KINDS[agent_id]]
     asks = any(w in t for w in ASK)
     tells = any(w in t for w in TELL) and not asks
-    if found and not own and (asks or tells or "기록" in t):
-        return Intent("elsewhere", kind=found[0])
+    advice = any(wants_advice(a, t) for a in ADVICE)
+    if found and not own and (asks or tells or advice or "기록" in t):
+        return Intent("elsewhere", kind=found[0], advice=advice and not tells)
+    if wants_advice(agent_id, t):
+        return Intent("recommend", kind=own[0] if own else None)
     if tells:
         return _write(own[0] if own else WRITE_DEFAULT[agent_id], t, now, foods)
     if asks or "기록" in t or own:
@@ -290,3 +326,216 @@ def saved(kind: str, rows: list[dict[str, Any]]) -> str:
     if kind == "meals" and any(r.get("carb_g") is None for r in rows):
         text += "\n영양 정보를 모르는 음식은 이름만 적어 두었어요."
     return text
+
+
+# --- advice (recommend): only for the person, from its own records and labels ------------------
+
+KCAL = {"carb_g": 4, "protein_g": 4, "fat_g": 9}
+CARB_HEAVY_FROM = 0.60  # as rules.CARB_HEAVY_FROM: share of the day's energy from carbohydrate
+NEXT_MEAL = {"아침": "점심", "점심": "저녁", "저녁": "내일 아침"}
+TRENDS = {"rising_fast": "빠르게 오르는 중", "stable": "안정적", "falling": "내려가는 중"}
+STRESS = {"normal": "보통", "high": "높은 편"}
+BODY = {
+    "ok": "지금 몸 상태는 괜찮아요.",
+    "caution": "지금은 무리하지 않는 게 좋아요.",
+    "rest": "오늘은 푹 쉬는 게 좋아요.",
+}
+
+
+def _kcal(m: dict[str, Any]) -> float:
+    return sum(float(m.get(k) or 0) * f for k, f in KCAL.items())
+
+
+def _share(m: dict[str, Any], key: str) -> float:
+    total = _kcal(m)
+    return float(m.get(key) or 0) * KCAL[key] / total if total else 0.0
+
+
+def _with(a: str, b: str) -> str:
+    """'두부' + '브로콜리' -> '두부와 브로콜리' (와/과 after the last syllable)."""
+    last = a[-1]
+    final = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
+    return f"{a}{'과' if final else '와'} {b}"
+
+
+def _overlap(a: str, b: str) -> bool:
+    """Two foods that are much the same (닭가슴살 and 닭가슴살 샐러드, two salads)."""
+    return any(w in b for w in a.split() if len(w) >= 2) or any(
+        w in a for w in b.split() if len(w) >= 2
+    )
+
+
+def _pairs(mains: list[str], sides: list[str], count: int = 3) -> list[str]:
+    """Up to `count` lines 'main와 side', no food twice and no two of the same kind."""
+    lines: list[str] = []
+    used: list[str] = []
+    for main in mains:
+        if len(lines) == count:
+            break
+        if any(_overlap(main, u) for u in used):
+            continue
+        side = next((s for s in sides if s not in used and not _overlap(main, s)), None)
+        used += [main] + ([side] if side else [])
+        lines.append(_with(main, side) if side else main)
+    return lines
+
+
+def menu(
+    foods: dict[str, dict[str, Any]],
+    eaten_today: list[dict[str, Any]],
+    now: datetime,
+    glucose_trend: str | None,
+) -> str:
+    """2-3 meals from the food table for the next meal. Protein and vegetables when today's
+    meals were heavy in carbohydrate or the health agent says glucose is rising fast, else a
+    balanced meal; something light late at night; the next meal when this one was eaten."""
+    slot = meal_of(now)
+    target, said = slot, []
+    if slot in NEXT_MEAL and slot in {m.get("meal") for m in eaten_today}:
+        target = NEXT_MEAL[slot]
+        said.append(f"{slot}은 이미 드셨으니 {target} 메뉴를 골라 봤어요.")
+    day = {k: sum(float(m.get(k) or 0) for m in eaten_today) for k in KCAL}
+    carb = _share(day, "carb_g")
+    if not eaten_today:
+        said.append("오늘 기록된 식사가 아직 없어요.")
+    elif carb >= CARB_HEAVY_FROM:
+        said.append(f"오늘 식사의 탄수화물 비율이 {round(carb * 100)}%로 높았어요.")
+    elif _share(day, "protein_g") >= 0.30:
+        said.append("오늘은 단백질을 잘 챙겨 드셨어요.")
+    else:
+        said.append("오늘 식사는 균형이 괜찮아요.")
+    rising = glucose_trend == "rising_fast"
+    if rising:
+        said.append("건강 에이전트가 혈당이 빠르게 오르고 있다고 알려 왔어요.")
+
+    # The food table by kind (per serving): protein mains, light vegetables, grains and fruit.
+    skip = set() if target.startswith("내일") else {m.get("food") for m in eaten_today}
+    table = {name: m for name, m in foods.items() if name not in skip}
+    protein = [
+        n
+        for n, m in table.items()
+        if _share(m, "protein_g") >= 0.30
+        and _share(m, "carb_g") <= 0.35
+        and float(m.get("protein_g") or 0) >= 6
+        and float(m.get("fat_g") or 0) <= 15
+    ]
+    vegetables = [n for n, m in table.items() if n not in protein and _kcal(m) <= 80]
+    grains = [
+        n
+        for n, m in table.items()
+        if n not in protein and n not in vegetables and _share(m, "carb_g") >= 0.6
+        if _kcal(m) <= 300
+    ]
+    protein.sort(key=lambda n: -_share(table[n], "protein_g"))
+    vegetables.sort(key=lambda n: _kcal(table[n]))
+    grains.sort(key=lambda n: float(table[n].get("carb_g") or 0))
+    meal = target in ("점심", "저녁")
+    mains = [n for n in protein if (_kcal(table[n]) >= 130) == meal]
+
+    tip = None
+    if target == "간식":
+        late = now.hour >= 21 or now.hour < 5
+        said.append("늦은 시간이라 가볍게 드시는 게 좋아요." if late else "간식은 가볍게 드세요.")
+        small = sorted(protein, key=lambda n: _kcal(table[n]))
+        lines = [*vegetables[:1], *small][:3]
+    elif rising or carb >= CARB_HEAVY_FROM:
+        said.append(f"{target}은 단백질과 채소 위주로 드셔 보세요.")
+        if meal:
+            sides = list(reversed(vegetables))
+            half = next((g for g in grains if "반" in g), None)
+            tip = f"밥은 {half} 정도로 줄여 보세요." if half else None
+        else:  # breakfast: a little fruit or bread, then vegetables
+            sides = [v for v in vegetables if _kcal(table[v]) <= 30]
+            sides += [g for g in grains if float(table[g].get("carb_g") or 0) <= 20]
+            sides += [v for v in vegetables if v not in sides]
+        lines = _pairs(mains, sides)
+    else:
+        said.append(f"{target}으로 이런 메뉴는 어때요?")
+        if meal:
+            staple = next((g for g in grains if _kcal(table[g]) >= 200), None)
+            lines = _pairs(mains, list(reversed(vegetables)))
+            lines = [f"{line}, {staple}" if staple else line for line in lines]
+        else:
+            lines = _pairs(mains, [g for g in grains if _kcal(table[g]) <= 160])
+    if not lines:
+        return " ".join(said) + " 지금 추천할 만한 음식을 찾지 못했어요."
+    text = " ".join(said) + "\n" + "\n".join(f"• {x}" for x in lines)
+    return text + (f"\n{tip}" if tip else "")
+
+
+def _when(t: int, now: int) -> str:
+    days = day_of(t) - day_of(now)
+    prefix = "" if days <= 0 else "내일 " if days == 1 else f"{days}일 뒤 "
+    return f"{prefix}{clock_of(t)}"
+
+
+def workout_advice(
+    plan_today: str,
+    session_state: str,
+    body_state: str | None,
+    today: Session,
+    next_slot: Session,
+    now: int,
+    walk_min: int,
+    stretch_min: int,
+) -> str:
+    """What to do now: the session in progress first, then the health agent's body state (a
+    body warning outranks the plan), then today's plan."""
+    plan = f"{WORKOUT_NAMES.get(today.kind, '운동')} {today.minutes}분"
+    later = f"{WORKOUT_NAMES.get(next_slot.kind, '운동')} {next_slot.minutes}분"
+    if session_state == "walking":
+        return f"지금 식후 걷기 중이에요. 끝나면 스트레칭 {stretch_min}분으로 마무리해요."
+    if session_state == "stretching":
+        return "지금 스트레칭 중이에요. 천천히 마무리하고 물 한 잔 드세요."
+    when = _when(next_slot.t, now)
+    if session_state == "done":
+        return f"오늘 운동은 끝났어요. 푹 쉬고, 다음 운동은 {when} {later}이에요."
+    if body_state == "rest":
+        return (
+            "건강 에이전트가 오늘은 쉬는 게 좋겠대요. "
+            f"가벼운 스트레칭 {stretch_min}분 정도만 하고, {later}은 {when}에 해요."
+        )
+    if body_state == "caution" or plan_today == "walk20_stretch10":
+        return (
+            "건강 에이전트가 지금은 무리하지 않는 게 좋겠대요. "
+            f"식후 걷기 {walk_min}분과 스트레칭 {stretch_min}분을 추천해요. "
+            f"{later}은 {when}에 하면 좋아요."
+        )
+    if body_state == "ok":
+        start = f" {clock_of(today.t)}에 시작하면 돼요." if now < today.t else ""
+        return f"몸 상태가 괜찮대요. 오늘 계획대로 {plan}을 해요.{start}"
+    return (
+        f"오늘 계획은 {plan}이에요. 건강 에이전트에게서 몸 상태를 아직 받지 못해서, "
+        f"가벼운 걷기 {walk_min}분부터 시작하는 걸 추천해요."
+    )
+
+
+def health_summary(
+    kind: str | None, latest: dict[str, dict[str, Any] | None], labels: dict[str, Any]
+) -> str:
+    """The person's latest readings with the trend labels, and always the medical disclaimer."""
+    lines: dict[str, str] = {}
+    if latest.get("glucose"):
+        r = latest["glucose"]
+        trend = TRENDS.get(labels.get("glucose_trend") or "")
+        lines["glucose"] = f"혈당: {_stamp(r['time'])} {r['mg_dl']} mg/dL" + (
+            f", 흐름은 {trend}" if trend else ""
+        )
+    if latest.get("heart_rate"):
+        r = latest["heart_rate"]
+        lines["heart_rate"] = f"심박: {_stamp(r['time'])} {r['bpm']} bpm"
+    if latest.get("stress"):
+        r = latest["stress"]
+        level = STRESS.get(labels.get("stress") or "")
+        lines["stress"] = f"스트레스: 지수 {r['index']}" + (f", {level}" if level else "")
+    if latest.get("sleep"):
+        r = latest["sleep"]
+        lines["sleep"] = f"수면: {_date(r['night'])} 밤 {_num(r['hours'])}시간"
+    if kind in lines:
+        parts = [f"최근 {KINDS['health'][kind].label} 기록을 정리했어요.", f"• {lines[kind]}"]
+    elif lines:
+        parts = ["요즘 몸 상태를 정리했어요.", *(f"• {x}" for x in lines.values())]
+    else:
+        parts = ["아직 정리할 기록이 없어요."]
+    body = BODY.get(labels.get("body_state") or "")
+    return "\n".join([*parts, *([body] if body else []), DISCLAIMER])

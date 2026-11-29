@@ -45,6 +45,9 @@ scenes:
 #   proposals what it asks the person before a step (spec §5); Korean text shown in the phone chat
 #   records   the person's own records in data/<agent>/ (spec §3 records.*): the card's
 #             <agent>.records.read / <agent>.records.write skills and their example chat lines
+#   recommend the card's advice skill (chat.py): what the person may ask it in chat, answered
+#             only to that person from its own records and the conclusion labels it holds. The
+#             Hub's router reads these examples to send "뭘 먹으면 될까" to the right agent.
 agents:
   workout:
     port: 9101
@@ -96,6 +99,13 @@ agents:
         chat line). 본인이 말한 운동·인바디 기록을 더합니다.
       read_examples: [이번 주 운동 기록, 내 인바디 기록 보여줘]
       write_examples: [오늘 30분 걸었어, 체중 81.9kg 쟀어]
+    recommend:
+      id: workout.recommend
+      name: 운동 추천
+      description: >-
+        Suggests what workout to do now from today's plan, the session in progress and the health
+        agent's body state. 오늘 계획과 몸 상태를 보고 지금 할 운동을 추천합니다.
+      examples: [오늘 운동 뭐 할까, 운동 추천해 줘, 지금 운동해도 될까]
 
   diet:
     port: 9102
@@ -125,6 +135,13 @@ agents:
         Korean chat line). 본인이 말한 식사를 기록합니다.
       read_examples: [최근 식사 기록, 오늘 뭐 먹었는지 보여줘]
       write_examples: [저녁에 라면이랑 김밥 먹었어, 점심에 비빔밥 먹었어]
+    recommend:
+      id: diet.recommend
+      name: 메뉴 추천
+      description: >-
+        Suggests what to eat next from today's meals, the health agent's glucose trend and the time
+        of day. 오늘 먹은 식사와 혈당 흐름, 시간대를 보고 다음 식사 메뉴를 추천합니다.
+      examples: [뭘 먹으면 될까, 저녁 뭐 먹으면 좋을까, 메뉴 추천해 줘, 배고픈데 뭐 먹지]
 
   health:
     port: 9103
@@ -179,3 +196,10 @@ agents:
         Adds a measurement the person reports (records.write, or a Korean chat line). 본인이 잰 혈당·심박·수면·스트레스를 기록합니다.
       read_examples: [내 혈당 기록 보여줘, 최근 수면 기록]
       write_examples: [혈당 150 쟀어, 어젯밤 6시간 잤어]
+    recommend:
+      id: health.summary
+      name: 건강 상태 요약
+      description: >-
+        Sums up the person's recent glucose, heart rate, stress and sleep with the trend labels;
+        for reference only, never a diagnosis. 최근 혈당·심박·스트레스·수면과 흐름을 요약합니다(참고용).
+      examples: [요즘 혈당 어때, 내 건강 상태 어때, 요즘 잠은 괜찮아]
