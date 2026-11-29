@@ -4,8 +4,9 @@ logs/
 .venv/
 node_modules/
 .DS_Store
-# Claude Code local state
-.claude/
+# Claude Code local state (worktrees, settings.local.json); shared skills are kept
+.claude/*
+!.claude/skills/
 # Agents made in Studio (services/studio): local, per home
 agents/generated/*
 !agents/generated/README.md
