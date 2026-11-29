@@ -14,6 +14,7 @@ dependencies = [
   "psycopg[binary]>=3.2",
   "langchain-core>=1.0",  # Studio: structured output from the LLM
   "langchain-openai>=1.0",  # Studio: OpenAI-compatible chat API (OpenRouter)
+  "cryptography>=42",  # Hub: connection settings sealed with AES-GCM (key from HUB_SECRET via HKDF)
 ]
 
 [project.optional-dependencies]

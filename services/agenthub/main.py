@@ -28,12 +28,11 @@ import asyncio
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Literal
-from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
@@ -42,8 +41,22 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from agenthub import oauth
+from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
-from agenthub.cards import CardError, CardInfo, fetch_card, read_card
+from agenthub.cards import CARD_PATH, CardError, CardInfo, fetch_card, read_card
+from agenthub.chat import Chats, apply_external_card
+from agenthub.context import Options, Routes
+from agenthub.runtime_client import NOT_DEPLOYED, RuntimeClient, StudioFiles
+from agenthub.settings import (
+    ConnectionSettings,
+    Sealer,
+    SettingName,
+    SettingsSchema,
+    SettingValue,
+    dump_schema,
+    google_entry,
+)
 from agenthub.store import (
     AgentRow,
     AuditRow,
@@ -56,6 +69,7 @@ from agenthub.store import (
     audit,
     now,
     owners,
+    renew_agent,
     token_hash,
 )
 from common.auth import make_auth
@@ -113,6 +127,9 @@ class ChatRequest(_In):
 
 class ChatReply(BaseModel):
     reply: str
+    state: str | None = Field(
+        default=None, description="external agents: the A2A task state (TASK_STATE_...)"
+    )
 
 
 class RunResult(BaseModel):
@@ -135,6 +152,9 @@ class AgentRegistration(_In):
     permissions: list[Permission] = []
     spec_id: Annotated[str, Field(max_length=64)] | None = None
     created_by: Annotated[str, Field(max_length=64)] | None = None  # who approved it in Studio
+    settings_schema: SettingsSchema = []  # what its person fills in when connecting it
+    # The runtime's files (agent.json, AGENTS.md): deployed at once, not kept by the Hub.
+    files: Annotated[dict[str, Annotated[str, Field(max_length=262_144)]], Field(max_length=3)] = {}
 
 
 class DiscoverRequest(_In):
@@ -146,6 +166,9 @@ class ConnectRequest(_In):
     agent_id: AgentId
     permissions: list[Permission] | None = Field(
         default=None, description="what the user approves; default: everything the agent asks for"
+    )
+    settings: dict[SettingName, SettingValue | None] | None = Field(
+        default=None, description="values for the agent's settings_schema (kept sealed)"
     )
 
 
@@ -177,6 +200,22 @@ class AgentOut(BaseModel):
     stars: int = 0
     starred: bool = Field(default=False, description="starred by the caller")
     installs: int = Field(default=0, description="how many times it was connected")
+    card_url: str | None = Field(default=None, description="where its Agent Card is")
+    a2a_url: str | None = Field(default=None, description="its A2A JSON-RPC endpoint")
+    settings_schema: list[dict] = Field(
+        default_factory=list, description="what its person fills in when connecting it"
+    )
+    settings_status: dict[str, dict] | None = Field(
+        default=None,
+        description="{name: {saved, email}} of its connection, or before connecting, of the "
+        "caller's Google sign-in for it",
+    )
+
+
+class Registered(AgentOut):
+    deploy: str | None = Field(
+        default=None, description="Studio agents: deployed to the runtime, or why not"
+    )
 
 
 class UserOut(BaseModel):
@@ -204,6 +243,9 @@ class ConnectionOut(BaseModel):
     created_by: str
     revoked_at: datetime | None
     revoked_by: str | None
+    settings_status: dict[str, dict] = Field(
+        default_factory=dict, description="{name: {saved, email}}; never a value"
+    )
 
 
 class Launched(ConnectionOut):
@@ -272,6 +314,8 @@ class View:
     stars: dict[str, int] = field(default_factory=dict)
     starred: set[str] = field(default_factory=set)
     installs: dict[str, int] = field(default_factory=dict)
+    # (agent, its active connection) -> settings_status for this caller (create_app `viewing`)
+    settings: Callable[[AgentRow, ConnectionRow | None], dict | None] | None = None
 
 
 def view_of(db: Session, viewer: str | None) -> View:
@@ -317,10 +361,14 @@ def _agent_out(row: AgentRow, conn: ConnectionRow | None, view: View | None = No
         stars=v.stars.get(row.id, 0),
         starred=row.id in v.starred,
         installs=v.installs.get(row.id, 0),
+        card_url=row.card_url or (row.url.rstrip("/") + CARD_PATH if row.url else None),
+        a2a_url=row.a2a_url or (row.url.rstrip("/") + "/a2a/v1" if row.url else None),
+        settings_schema=row.settings_schema or [],
+        settings_status=v.settings(row, conn) if v.settings is not None else None,
     )
 
 
-def _connection_out(c: ConnectionRow) -> ConnectionOut:
+def _connection_out(c: ConnectionRow, status: dict[str, dict] | None = None) -> ConnectionOut:
     return ConnectionOut(
         id=c.id,
         agent_id=c.agent_id,
@@ -333,6 +381,7 @@ def _connection_out(c: ConnectionRow) -> ConnectionOut:
         created_by=c.created_by,
         revoked_at=c.revoked_at,
         revoked_by=c.revoked_by,
+        settings_status=status or {},
     )
 
 
@@ -344,6 +393,8 @@ def _apply_card(row: AgentRow, info: CardInfo, card: dict) -> None:
     row.skills = info.skills or row.skills
     row.card = card
     row.updated_at = now()
+    if row.origin == "external":
+        apply_external_card(row, card)
 
 
 def seed_platform_agents(db: Session, config: HomeConfig) -> None:
@@ -440,10 +491,13 @@ def create_app(
     collector_transport: httpx.BaseTransport | None = None,
     launcher_url: str | None = None,
     launcher_transport: httpx.BaseTransport | None = None,
+    options: Options | None = None,
 ) -> FastAPI:
     """Build the Hub. Tables are created and platform agents seeded at startup; their Agent Cards
     are read in the background (`sync_cards=False` skips that, for tests). With `collector_url`
-    the Hub reads request flows from the Event Collector with the operator (dashboard) token."""
+    the Hub reads request flows from the Event Collector with the operator (dashboard) token.
+    `launcher_url` is the runtime of Studio's agents; `options` the cloud features (context.py)."""
+    options = options or Options()
     engine = make_engine(db_url)
     sessions = sessionmaker(engine, expire_on_commit=False)
     cards = httpx.Client(transport=card_transport)
@@ -458,35 +512,70 @@ def create_app(
         if collector_url
         else None
     )
-    runtime = config.callers.get("runtime")
+    service = config.callers.get("runtime")  # RUNTIME_TOKEN: the runners' and Studio's Bearer
     launcher = (
-        httpx.Client(
-            base_url=launcher_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {runtime.token}"},
-            transport=launcher_transport,
-            timeout=10,
-        )
-        if launcher_url and runtime
+        RuntimeClient.connect(launcher_url, service.token, launcher_transport)
+        if launcher_url and service
         else None
     )
+    home_url = options.home_runner_url or launcher_url
+    home_runner = (
+        RuntimeClient.connect(
+            home_url, service.token, options.home_runner_transport or launcher_transport
+        )
+        if home_url and service
+        else None
+    )
+    studio_files = (
+        StudioFiles.connect(options.studio_url, service.token, options.studio_transport)
+        if options.studio_url and service
+        else None
+    )
+    sealer = Sealer(options.hub_secret) if options.hub_secret else None
+    conn_settings = ConnectionSettings(sealer)
+    google = (
+        oauth.Google(
+            options.google,
+            options.hub_secret,
+            sealer,
+            httpx.Client(transport=options.google_transport),
+        )
+        if options.google and options.hub_secret and sealer
+        else None
+    )
+    a2a = httpx.Client(transport=options.a2a_transport)
     auth = make_auth(config)
 
-    def launch(row: AgentRow, token: str | None) -> str | None:
-        """Start (token) or stop (None) a Studio-made agent in the agents container."""
+    def launch(row: AgentRow, token: str | None, conn: ConnectionRow | None = None) -> str | None:
+        """Start (token, with the connection's settings) or stop (None) a Studio-made agent in its
+        runtime. A runtime that lost the agent (404) gets its files again from Studio first."""
         if launcher is None or row.origin != "studio":
             return None
-        try:
-            if token is None:
-                r = launcher.delete(f"/launch/{row.id}")
-            else:
-                r = launcher.post("/launch", json={"id": row.id, "token": token})
-            r.raise_for_status()
-        except httpx.HTTPError as e:
-            log.warning(
-                "launcher: %s %s failed: %r", "stop" if token is None else "start", row.id, e
-            )
-            return f"failed: {e.__class__.__name__}"
-        return "stopped" if token is None else "started"
+        if token is None:
+            return launcher.stop(row.id)
+        settings = conn_settings.for_runtime(row, conn)
+        connection_id = conn.id if conn is not None else None
+        started = launcher.launch(row.id, token, settings, connection_id)
+        if started == NOT_DEPLOYED and studio_files is not None and row.spec_id:
+            files = studio_files.get(row.spec_id)
+            if files and launcher.deploy(row.id, files) == "deployed":
+                started = launcher.launch(row.id, token, settings, connection_id)
+        return started
+
+    def deliver(row: AgentRow, conn: ConnectionRow) -> str | None:
+        """A Studio agent's runtime gets its connection's new settings at once."""
+        if launcher is None or row.origin != "studio" or not conn.active:
+            return None
+        return launcher.put_settings(row.id, conn_settings.for_runtime(row, conn))
+
+    def revive(db: Session, row: AgentRow, conn: ConnectionRow) -> bool:
+        """The runtime no longer runs a connected Studio agent (a restart): launch it again with a
+        new token (only its hash is kept, so the old one cannot be handed over again)."""
+        token = secrets.token_urlsafe(32)
+        conn.token_hash = token_hash(token)
+        audit(db, "hub", "relaunch", row.id, conn.id, detail="the runtime had lost it")
+        db.commit()
+        return launch(row, token, conn) == "started"
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -510,8 +599,9 @@ def create_app(
             cards.close()
             if collector is not None:
                 collector.close()
-            if launcher is not None:
-                launcher.close()
+            for client in (launcher, home_runner, studio_files, a2a):
+                if client is not None:
+                    client.close()
             engine.dispose()
 
     app = FastAPI(title="Agent Hub", version="0.1.0", lifespan=lifespan)
@@ -571,6 +661,31 @@ def create_app(
     def made_by(row: AgentRow, who: Caller) -> None:
         if member(who) and row.created_by != who.id:
             raise _problem(403, "NOT_CREATOR", f"only @{row.created_by} can change {row.id}")
+
+    def maybe_user(cred: Cred, db: DB) -> Caller | None:
+        """A person, or nobody (no bearer token at all); an unknown token is still refused."""
+        return None if cred is None else a_user(anyone(cred, db))
+
+    def settings_status(
+        db: Session, row: AgentRow, conn: ConnectionRow | None, who: Caller
+    ) -> dict[str, dict] | None:
+        """{name: {saved, email}}: the active connection's settings (the Google address only for
+        whoever connected it, and config callers), or before connecting, the caller's own Google
+        sign-in for this agent."""
+        if not row.settings_schema:
+            return None
+        if conn is not None:
+            show = not member(who) or conn.created_by == who.id
+            return conn_settings.status(row, conn_settings.values(conn), show_email=show)
+        entry = google_entry(row)
+        login = google.pending(db, row.id, who.id) if google and entry else None
+        return conn_settings.status(row, {entry.name: login} if login and entry else {}, True)
+
+    def viewing(db: Session, who: Caller) -> View:
+        """view_of for one caller, with the settings status of each agent."""
+        view = view_of(db, who.id)
+        view.settings = lambda row, conn: settings_status(db, row, conn, who)
+        return view
 
     def user_out(db: Session, who: Caller) -> UserOut:
         if member(who):
@@ -701,7 +816,7 @@ def create_app(
         conns = {
             c.agent_id: c for c in db.scalars(select(ConnectionRow).where(ConnectionRow.active))
         }
-        view = view_of(db, who.id)
+        view = viewing(db, who)
         found = []
         for row in db.scalars(select(AgentRow).order_by(AgentRow.created_at, AgentRow.id)):
             if row.removed and not include_removed:
@@ -739,24 +854,36 @@ def create_app(
         conn = active_connection(db, agent_id)
         if row is None or not visible(row, who, conn is not None):
             raise _problem(404, "UNKNOWN_AGENT", f"no agent {agent_id!r}")
-        return _agent_out(row, conn, view_of(db, who.id))
+        return _agent_out(row, conn, viewing(db, who))
 
     @app.post("/agents", status_code=status.HTTP_201_CREATED)
-    def register_agent(reg: AgentRegistration, db: DB, who: auth.service) -> AgentOut:
+    def register_agent(reg: AgentRegistration, db: DB, who: auth.service) -> Registered:
+        """Studio registers an approved agent; with its files the Hub deploys it to the runtime
+        at once (its card is live before anyone connects it)."""
         if who.id != "studio":  # the runtime service only reads connections
             raise HTTPException(status.HTTP_403_FORBIDDEN, "studio only")
         check_registration(reg)
+        odd = sorted(set(reg.files) - {"agent.json", "AGENTS.md", "openclaw.json5"})
+        if odd:
+            raise _problem(422, "INVALID_REGISTRATION", f"unknown files: {', '.join(odd)}")
         old = db.get(AgentRow, reg.id)
         if old is not None and not old.removed:
             raise _problem(409, "AGENT_EXISTS", f"agent {reg.id!r} is already registered")
-        if old is not None:
-            db.delete(old)
-            db.flush()
-        row = AgentRow(origin="studio", **reg.model_dump())
-        db.add(row)
+        fields = reg.model_dump(exclude={"files", "settings_schema"}) | {
+            "origin": "studio",
+            "settings_schema": dump_schema(reg.settings_schema) or None,
+        }
+        if old is None:
+            row = AgentRow(**fields)
+            db.add(row)
+        else:  # a removed agent's id: its revoked connections keep pointing at the same row
+            row = old
+            renew_agent(db, row, fields)
         audit(db, reg.created_by or who.id, "register", reg.id, detail=", ".join(reg.skills))
         db.commit()
-        return _agent_out(row, None, view_of(db, reg.created_by))
+        deployed = launcher.deploy(row.id, reg.files) if launcher and reg.files else None
+        out = _agent_out(row, None, view_of(db, reg.created_by))
+        return Registered(**out.model_dump(), deploy=deployed)
 
     @app.post("/agents/discover", status_code=status.HTTP_201_CREATED)
     def discover_agent(body: DiscoverRequest, db: DB, who: User) -> AgentOut:
@@ -796,10 +923,11 @@ def create_app(
             card=card,
             created_by=who.id,
         )
+        apply_external_card(row, card, body.card_url)  # card_url, a2a_url, settings_schema
         db.add(row)
         audit(db, who.id, "discover", agent_id, detail=info.base_url)
         db.commit()
-        return _agent_out(row, None, view_of(db, who.id))
+        return _agent_out(row, None, viewing(db, who))
 
     @app.post("/agents/{agent_id}/refresh")
     def refresh_agent(agent_id: str, db: DB, who: User) -> AgentOut:
@@ -807,14 +935,18 @@ def create_app(
         if not row.url:
             raise _problem(422, "NO_URL", f"{agent_id} has no A2A URL")
         try:
-            card = fetch_card(cards, row.url, agents_host)
+            # A Studio agent's public address is the CloudFront URL; inside the cloud the Hub
+            # reads its card from the runtime itself (HUB_LAUNCHER_URL serves the same paths).
+            inside = launcher_url.rstrip("/") + f"/agents/{row.id}" if launcher_url else None
+            where = inside if row.origin == "studio" and inside else row.card_url or row.url
+            card = fetch_card(cards, where, agents_host)
             info = read_card(card)
         except CardError as e:
             raise _problem(502, "CARD_UNAVAILABLE", str(e)) from e
         _apply_card(row, info, card)
         audit(db, who.id, "refresh", agent_id)
         db.commit()
-        return _agent_out(row, active_connection(db, agent_id), view_of(db, who.id))
+        return _agent_out(row, active_connection(db, agent_id), viewing(db, who))
 
     @app.delete("/agents/{agent_id}")
     def remove_agent(agent_id: str, db: DB, who: User) -> AgentOut:
@@ -831,8 +963,13 @@ def create_app(
         row.updated_at = now()
         audit(db, who.id, "remove", agent_id)
         db.commit()
-        launch(row, None)
-        return _agent_out(row, None, view_of(db, who.id))
+        if (
+            launcher is not None
+            and row.origin == "studio"
+            and launcher.undeploy(row.id) != "removed"
+        ):
+            launch(row, None)  # a runner without /deploy (OpenClaw mode): at least stop it
+        return _agent_out(row, None, viewing(db, who))
 
     @app.post("/agents/{agent_id}/share")
     def share_agent(agent_id: str, body: ShareRequest, db: DB, who: User) -> AgentOut:
@@ -845,7 +982,7 @@ def create_app(
         row.updated_at = now()
         audit(db, who.id, "share" if body.shared else "unshare", agent_id)
         db.commit()
-        return _agent_out(row, active_connection(db, agent_id), view_of(db, who.id))
+        return _agent_out(row, active_connection(db, agent_id), viewing(db, who))
 
     @app.post("/agents/{agent_id}/star")
     def star_agent(agent_id: str, body: StarRequest, db: DB, who: User) -> AgentOut:
@@ -859,39 +996,19 @@ def create_app(
         elif not body.starred and star is not None:
             db.delete(star)
         db.commit()
-        return _agent_out(row, active_connection(db, agent_id), view_of(db, who.id))
+        return _agent_out(row, active_connection(db, agent_id), viewing(db, who))
 
     @app.post("/agents/{agent_id}/chat")
     def chat_with_agent(agent_id: str, body: ChatRequest, db: DB, who: User) -> ChatReply:
-        """One chat turn with a connected agent of this home, as this person (their own session
-        with the agent). Goes through the launcher, which holds the agents' gateway token. The
-        message and the reply are not stored or logged here."""
+        """One chat turn with a connected agent, as this person (their own conversation with it):
+        the home's agents through the home runner, Studio's through their runtime, external ones
+        over A2A (chat.py). The message and the reply are not stored or logged here."""
         row = seen_agent(db, agent_id, who)
-        if row.origin == "external":
-            raise _problem(422, "CHAT_UNAVAILABLE", "agents of other servers are reached over A2A")
-        if active_connection(db, agent_id) is None:
+        conn = active_connection(db, agent_id)
+        if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {agent_id} first")
-        port = urlparse(row.url or "").port
-        if launcher is None or port is None:
-            raise _problem(
-                503, "CHAT_UNAVAILABLE", "no launcher to reach the agent (HUB_LAUNCHER_URL)"
-            )
-        try:
-            r = launcher.post(
-                "/chat",
-                json={
-                    "id": row.id,
-                    "port": port,
-                    "session": f"hub-{who.id}",
-                    "message": body.message,
-                },
-                timeout=180,
-            )
-            r.raise_for_status()
-            return ChatReply(reply=str(r.json().get("reply") or ""))
-        except (httpx.HTTPError, ValueError) as e:
-            log.warning("chat with %s failed: %s", agent_id, e.__class__.__name__)
-            raise _problem(502, "AGENT_UNREACHABLE", f"{agent_id} did not answer") from e
+        reply, state = chats.turn(db, row, conn, who.id, body.message)
+        return ChatReply(reply=reply, state=state)
 
     @app.post("/agents/{agent_id}/run")
     def run_agent(agent_id: str, db: DB, who: User) -> RunResult:
@@ -903,7 +1020,7 @@ def create_app(
         if launcher is None or row.origin != "studio":
             raise _problem(422, "NOT_A_ROUTINE", f"{agent_id} has no routine to run")
         try:
-            r = launcher.post(f"/run/{row.id}", timeout=60)
+            r = launcher.run(row.id)
             if r.status_code == 404:
                 raise _problem(422, "NOT_A_ROUTINE", f"{agent_id} has no routine to run")
             r.raise_for_status()
@@ -919,16 +1036,20 @@ def create_app(
         conn.revoked_at = now()
         conn.revoked_by = who.id
 
+    def conn_status(db: Session, conn: ConnectionRow, who: Caller) -> dict[str, dict] | None:
+        row = db.get(AgentRow, conn.agent_id)
+        return settings_status(db, row, conn, who) if row is not None else None
+
     @app.get("/connections")
     def list_connections(
-        db: DB, _: Anyone, agent_id: str | None = None, active: bool | None = None
+        db: DB, who: Anyone, agent_id: str | None = None, active: bool | None = None
     ) -> list[ConnectionOut]:
         query = select(ConnectionRow).order_by(ConnectionRow.created_at)
         if agent_id is not None:
             query = query.where(ConnectionRow.agent_id == agent_id)
         if active is not None:
             query = query.where(ConnectionRow.active == active)
-        return [_connection_out(c) for c in db.scalars(query)]
+        return [_connection_out(c, conn_status(db, c, who)) for c in db.scalars(query)]
 
     @app.post("/connections", status_code=status.HTTP_201_CREATED)
     def connect(body: ConnectRequest, db: DB, who: User) -> Connected:
@@ -962,6 +1083,7 @@ def create_app(
                 peer = p.removeprefix("context:").split(".", 1)[0]
                 if db.get(AgentRow, peer) is None:
                     raise _problem(422, "UNKNOWN_AGENT", f"{p}: no agent {peer!r}")
+        values = conn_settings.check_new(row, body.settings)  # 422 before anything changes
         platform = row.origin == "platform"
         token = None if platform else secrets.token_urlsafe(32)
         caller = config.callers.get(row.id)
@@ -974,11 +1096,16 @@ def create_app(
             token_env=caller.token_env if platform and caller else _token_env(row.id),
             created_by=who.id,
         )
+        entry = google_entry(row)  # a Google sign-in made before connecting joins the connection
+        login = google.take_pending(db, row.id, who.id) if google and entry else None
+        conn_settings.save(conn, values | ({entry.name: login} if entry and login else {}))
         db.add(conn)
         audit(db, who.id, "connect", row.id, conn.id, detail=f"{len(approved)} permissions")
         db.commit()
         return Connected(
-            **_connection_out(conn).model_dump(), token=token, launch=launch(row, token)
+            **_connection_out(conn, conn_status(db, conn, who)).model_dump(),
+            token=token,
+            launch=launch(row, token, conn),
         )
 
     @app.delete("/connections/{connection_id}")
@@ -993,7 +1120,8 @@ def create_app(
         db.commit()
         row = db.get(AgentRow, conn.agent_id)
         stopped = launch(row, None) if row is not None else None
-        return Launched(**_connection_out(conn).model_dump(), launch=stopped)
+        out = _connection_out(conn, conn_status(db, conn, who))
+        return Launched(**out.model_dump(), launch=stopped)
 
     @app.post("/tokens/verify")
     def verify_token(body: VerifyRequest, db: DB, who: Anyone) -> VerifyResult:
@@ -1063,6 +1191,31 @@ def create_app(
             agent_id=agent_id, hub=[_audit_out(r) for r in rows], flows=flows, collector=state
         )
 
+    chats = Chats(
+        home_runner=home_runner,
+        runtime=launcher,
+        a2a=a2a,
+        settings=conn_settings,
+        google=google,
+        agents_host=agents_host,
+        revive=revive,
+        poll_every=options.poll_every,
+        budget=options.chat_budget,
+        sleep=options.sleep,
+    )
+    routes = Routes(
+        DB=DB,
+        User=User,
+        MaybeUser=Annotated[Caller | None, Depends(maybe_user)],
+        member=member,
+        member_id=lambda user: user not in config.callers,
+        seen=seen_agent,
+        settings=conn_settings,
+        deliver=deliver,
+        google=google,
+    )
+    connection_settings.install(app, routes)  # PUT /connections/{id}/settings
+    oauth.install(app, routes)  # /oauth/google/*, GET /connections/{id}/oauth/google/token
     return app
 
 
@@ -1090,4 +1243,5 @@ def build() -> FastAPI:
         agents_host=os.environ.get("HUB_AGENTS_HOST") or None,
         collector_url=os.environ.get("HUB_COLLECTOR_URL", "http://127.0.0.1:8200") or None,
         launcher_url=os.environ.get("HUB_LAUNCHER_URL") or None,
+        options=Options.from_env(),
     )
