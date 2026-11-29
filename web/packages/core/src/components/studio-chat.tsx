@@ -60,6 +60,13 @@ const SCOPE_WORDS: Record<string, string> = {
   "https://www.googleapis.com/auth/calendar.readonly": "Google 캘린더 일정 읽기 (바꾸기 없음)",
   "https://www.googleapis.com/auth/calendar.events": "Google 캘린더 일정 읽기·만들기 (만들기 전에 확인, 지우기 없음)",
 }
+/** The tools Studio gives an assistant (templates.SOURCES), as the card's chips. */
+const TOOL_WORDS: Record<string, string> = {
+  google_calendar_events: "일정 읽기",
+  google_calendar_create_event: "일정 만들기 (확인 후)",
+  gmail_messages: "메일 찾기",
+  gmail_read: "메일 읽기",
+}
 
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
 
@@ -109,24 +116,40 @@ function Needs({ needs }: { needs: Need[] }) {
   )
 }
 
-/** What Studio will make (or made): its name, what it does, what it needs. */
+/** What Studio will make (or made): its name, what it does, what it needs. The summary's login and
+ * tool lines show as the login box and the tool chips instead. */
 function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null }) {
   const name = draft.spec?.display_name || "새 에이전트"
-  const lines = draft.summary.filter((l) => !l.startsWith("대화형 에이전트예요"))
+  const needs = draft.needs ?? []
+  const tools = draft.spec?.tools ?? []
+  const lines = draft.summary.filter(
+    (l) =>
+      !l.startsWith("대화형 에이전트예요") &&
+      !(needs.length > 0 && l.startsWith("추가할 때 Google 계정으로 로그인해요")) &&
+      !(tools.length > 0 && l.startsWith("쓸 수 있는 도구는")),
+  )
   return (
-    <div className="grid gap-4 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
       <div className="grid gap-1">
         <span className="text-[15px] font-medium">{name}</span>
         {draft.spec?.description && <span className="text-sm text-muted-foreground">{draft.spec.description}</span>}
       </div>
       <ul className="grid gap-2 text-sm">
         {lines.map((line) => (
-          <li key={line} className="grid grid-cols-[16px_1fr] gap-2 leading-relaxed">
+          <li key={line} className="grid grid-cols-[16px_minmax(0,1fr)] gap-2 leading-relaxed">
             <Check className="mt-1 size-3.5 text-muted-foreground" strokeWidth={2} />
-            <span>{line.replace(/^지침:\s*/, "")}</span>
+            <span className="wrap-anywhere">{line.replace(/^지침:\s*/, "")}</span>
           </li>
         ))}
       </ul>
+      {tools.length > 0 && (
+        <div className="grid gap-2">
+          <span className="text-xs text-muted-foreground">쓸 수 있는 도구는 이것뿐이에요. 셸, 파일, 웹 도구는 없어요</span>
+          <div className="flex flex-wrap gap-1.5">
+            {tools.map((t) => <span key={t} title={t} className="rounded-full border px-2.5 py-1 text-xs">{TOOL_WORDS[t] ?? t}</span>)}
+          </div>
+        </div>
+      )}
       {draft.permissions.length > 0 && (
         <div className="grid gap-1.5">
           <span className="text-xs text-muted-foreground">우리 집에 추가할 때 묻는 권한</span>
@@ -136,7 +159,7 @@ function AgentCard({ draft, devices }: { draft: Draft; devices: Device[] | null 
           })}
         </div>
       )}
-      {draft.needs && draft.needs.length > 0 && <Needs needs={draft.needs} />}
+      {needs.length > 0 && <Needs needs={needs} />}
       {draft.warnings.length > 0 && <p className="text-xs text-muted-foreground">{draft.warnings.join(" · ")}</p>}
     </div>
   )
@@ -155,9 +178,9 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
   const setup = useGoogleSetup(google)
   const needsSetup = google && setup.data && !setup.data.configured
   return (
-    <div className="grid grid-cols-[28px_1fr] gap-3">
+    <div className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
       <StudioMark className="mt-0.5" />
-      <div className="grid min-w-0 gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         {draft.status === "clarify" ? (
           <>
             <p className="text-[15px] leading-relaxed">{draft.question}</p>
@@ -182,7 +205,7 @@ function StudioTurn({ draft, live, busy, devices, onOption, onApprove, onAdd }: 
             <p className="text-[15px] leading-relaxed">{draft.status === "registered" ? "만들었어요. 우리 집에 추가하면 바로 일을 시작해요" : "이렇게 만들 수 있어요. 확인하고 만들어 주세요"}</p>
             <AgentCard draft={draft} devices={devices} />
             {live && needsSetup && (
-              <div className="grid gap-3 rounded-2xl border bg-card p-4">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-4">
                 <GoogleSetupForm setup={setup.data!} onDone={() => void setup.reload()} />
               </div>
             )}
@@ -273,15 +296,25 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
     }
   }
 
+  // The card turns into the made agent where it is (no second copy of it in the thread).
   const approve = async () => {
-    if (!live) return
-    const draft = await run("approve", null, () => api<Draft>(`studio/drafts/${live.id}/approve`, { method: "POST" }))
-    if (draft?.status === "registered") toast.success("허브에 등록했어요")
+    if (!live || busy) return
+    setBusy("approve")
+    try {
+      const draft = await api<Draft>(`studio/drafts/${live.id}/approve`, { method: "POST" })
+      setTurns((t) => t.map((turn, i) => (i === t.length - 1 && turn.role === "studio" ? { ...turn, draft } : turn)))
+      void recent.reload()
+      if (draft.status === "registered") toast.success("허브에 등록했어요")
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(null)
+    }
   }
 
   const empty = turns.length === 0 && !busy
   return (
-    <section className={cn("flex min-h-0 flex-col", className)} aria-label="에이전트 만들기">
+    <section className={cn("flex min-h-0 flex-col break-keep", className)} aria-label="에이전트 만들기">
       <header className="flex shrink-0 items-center gap-1 px-2 py-2">
         {onBack && <Button variant="ghost" size="icon" className="size-9" onClick={onBack} aria-label="뒤로"><X /></Button>}
         <h1 className="min-w-0 flex-1 truncate px-2 text-base font-medium">에이전트 만들기</h1>
@@ -314,7 +347,7 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
             </div>
             <div className="grid grid-cols-2 gap-2">
               {SUGGESTIONS.map((s) => (
-                <button key={s.title} type="button" onClick={() => void send(s.text)} className="grid gap-1 rounded-2xl border bg-card p-3 text-left transition-colors hover:bg-accent/50">
+                <button key={s.title} type="button" onClick={() => void send(s.text)} className="grid content-start gap-1 rounded-2xl border bg-card p-3 text-left transition-colors hover:bg-accent/50">
                   <span className="text-sm font-medium">{s.title}</span>
                   <span className="line-clamp-2 text-xs text-muted-foreground">{s.text}</span>
                 </button>
@@ -322,10 +355,10 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
             </div>
           </div>
         ) : (
-          <div className="mx-auto grid max-w-xl gap-6 py-4">
+          <div className="mx-auto grid max-w-xl grid-cols-[minmax(0,1fr)] gap-6 py-4">
             {turns.map((t, i) =>
               t.role === "me" ? (
-                <p key={t.key} className="ml-auto max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">{t.text}</p>
+                <p key={t.key} className="ml-auto max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere">{t.text}</p>
               ) : (
                 <StudioTurn
                   key={t.key}
@@ -339,7 +372,7 @@ export function StudioChat({ devices, onAdd, onBack, initialPrompt = "", initial
                 />
               ),
             )}
-            {busy && <Working />}
+            {busy && busy !== "approve" && <Working />}
           </div>
         )}
       </div>
