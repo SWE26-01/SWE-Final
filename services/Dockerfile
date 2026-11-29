@@ -7,6 +7,5 @@ COPY gateway gateway
 COPY collector collector
 COPY agenthub agenthub
 COPY studio studio
-COPY homelink homelink
 COPY config config
 RUN pip install --no-cache-dir -e .
