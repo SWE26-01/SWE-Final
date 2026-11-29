@@ -162,7 +162,30 @@ type InboxItem = {
   `GetTask`로 확인한다(최대 90초). 답 문장은 Message 또는 Task의 artifacts/상태 메시지의 TextPart에서 읽는다. 연결할 수 없으면
   502 `AGENT_UNREACHABLE`. 이를 위해 Hub는 외부 에이전트의 카드 주소와 A2A 주소를 따로 저장한다.
 
-## 7. 설정 값 (.env)
+## 7. Studio 에이전트: 클라우드 실행, 설치, 설정
+
+- **만들면 바로 뜬다:** Studio에서 승인하면 Hub가 등록하고, 클라우드 실행기(`runtime`, `RUNNER_MODE=cloud`)에
+  `POST /deploy {id, files}`로 올린다. 에이전트는 공개 주소 `<CLOUD_URL>/agents/<id>`를 갖고, 카드는
+  `<CLOUD_URL>/agents/<id>/.well-known/agent-card.json`, A2A는 `<CLOUD_URL>/agents/<id>/a2a/v1`이다. Studio 화면에 링크와 카드 주소를 보여 준다.
+- **추가만 누르면 설치:** 사람이 Hub에서 "추가"(연결)를 누르면 Hub가 토큰을 발급해 `POST /launch {id, token, settings}`로 넘기고,
+  그때부터 에이전트가 일한다. 해제하면 `DELETE /launch/<id>`(카드는 남음), 삭제하면 `DELETE /deploy/<id>`.
+- **기기는 부탁만:** Studio 에이전트는 기기를 소유하지 않는다. 설치할 때 승인받은 `request:<entity>` 기기만 LG Home Agent에게
+  `device.control`로 부탁한다(운동·식단·건강 에이전트와 같은 방식).
+- **설정 칸:** 에이전트가 설치에 필요한 설정을 선언하면(Hub 에이전트 필드 `settings_schema`:
+  `[{name, label, type: "text" | "secret" | "oauth", provider?: "google", required, help?}]`), 연결 화면에 입력 칸이 나온다.
+  값은 `POST /connections {agent_id, permissions, settings}`, 나중에 `PUT /connections/{id}/settings`로 저장한다. Hub는 비밀 값을
+  `HUB_SECRET`에서 만든 키로 암호화해 두고, 화면에는 다시 보여 주지 않는다("저장됨"). 실행기에는 `/launch`와
+  `PUT /agents/<id>/settings`로 전달한다. 외부 A2A 에이전트는 카드의 표준 `securitySchemes`(API 키, Bearer)를 설정 칸으로 보여 주고,
+  Hub가 그 에이전트를 부를 때 그 방식대로 붙인다.
+- **Google 계정 연결:** 설정 타입 `oauth`(provider `google`)는 "Google 계정 연결" 버튼이다. 화면이 `POST /oauth/google/start`로 받은
+  주소로 이동하고, Google은 Agent Cloud의 `/api/oauth/google/callback`으로 돌아오며, 그 서버 라우트가 `{code, state}`를 Hub
+  `POST /oauth/google/callback`으로 넘긴다. Hub는 refresh token을 암호화해 연결에 저장하고, 에이전트는 필요할 때 자기 Hub 토큰으로
+  `GET /connections/{id}/oauth/google/token`을 불러 짧은 access token만 받는다(클라이언트 비밀 값과 refresh token은 Hub 밖으로 안 나감).
+  Studio 비서 에이전트가 Google 연결을 가지면 읽기 전용 도구 `google_calendar_events`를 쓸 수 있다. 일정 제목은 그 에이전트의
+  사용자와의 대화에만 나오고, 다른 에이전트·로그·Collector로는 가지 않는다. 시연에서는 일단 사용자(팀) 계정으로 연결해 둔다.
+  준비물: Google Cloud OAuth 클라이언트(웹 애플리케이션, Calendar API 사용, 리디렉션 URI = Agent Cloud 주소 + `/api/oauth/google/callback`).
+
+## 8. 설정 값 (.env)
 
 | 이름 | 쓰는 곳 | 뜻 |
 |---|---|---|
@@ -174,4 +197,7 @@ type InboxItem = {
 | `CLOUD_URL` | 집(하이브리드) | CloudFront 주소 |
 | `HOME_LINK_TOKEN` | 집 bridge, 클라우드 relay | homelink 인증 |
 | `DEMO_PASSWORD` | `scripts/demo_seed.sh` | 체험용 계정 `lg01`~`lg10`의 비밀번호 |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Hub | Google 계정 연결용 OAuth 클라이언트(없으면 버튼이 "설정되지 않음") |
+| `GOOGLE_OAUTH_REDIRECT_URI` | Hub, Agent Cloud | Agent Cloud 주소 + `/api/oauth/google/callback` |
+| `RUNNER_MODE`, `PUBLIC_BASE_URL` | 실행기 | `home`(집, 기본) / `cloud`(Studio 에이전트, 공개 주소 기준) |
 | `HUB_DISCOVER_HOSTS` | Hub | `/agents/discover`가 카드를 가져올 수 있는 호스트(쉼표 목록, 비면 제한 없음). AWS는 partners·ecosystem 호스트만 |
