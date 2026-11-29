@@ -12,8 +12,11 @@ from studio.render import render
 from studio.slots import Slots
 from studio.templates import (
     CALENDAR,
+    CALENDAR_CREATE_TOOL,
+    CALENDAR_EVENTS_SCOPE,
     CALENDAR_SCOPE,
     CALENDAR_TOOL,
+    CALENDAR_WRITE,
     GMAIL_MESSAGES,
     GMAIL_READ,
     GMAIL_SCOPE,
@@ -24,8 +27,6 @@ from studio.templates import (
 
 CONFIG = load_config(env=ENV)
 LIGHT = "input_boolean.bedroom_light"
-CALENDAR_REQUEST = "내 구글 캘린더로 오늘 일정을 알려 줘"
-MAIL_REQUEST = "최근 메일을 확인하고 질의가 가능한 에이전트가 필요해\nGmail"
 
 
 @pytest.mark.parametrize(
@@ -69,8 +70,11 @@ def test_free_text_slots_are_one_plain_line():
     assert check_text("display_name", "${HOME}")
 
 
-def built(slots: Slots, request: str = "") -> tuple[dict, dict, list[str]]:
-    spec, errors = compile_spec(slots, CONFIG, "ab12", request)
+def built(slots: Slots, *sources: str) -> tuple[dict, dict, list[str]]:
+    """The agent from slots whose data sources the LLM picked (`sources`)."""
+    if sources:
+        slots = slots.model_copy(update={"sources": list(sources)})
+    spec, errors = compile_spec(slots, CONFIG, "ab12")
     assert errors == [] and spec is not None
     agent, files = render(spec, "d1")
     asked = [p.removeprefix("request:") for p in spec.permissions if p.startswith("request:")]
@@ -97,24 +101,27 @@ ASSISTANT = Slots(
 
 
 @pytest.mark.parametrize(
-    "slots, request_",
+    "slots, sources",
     [
-        (ROUTINE, ""),
-        (ASSISTANT, ""),
-        (ASSISTANT, CALENDAR_REQUEST),
-        (ASSISTANT, MAIL_REQUEST),
-        (ASSISTANT, "내 일정과 최근 Gmail 메일을 함께 정리해 줘"),
+        (ROUTINE, ()),
+        (ROUTINE, ("gmail.read",)),  # a routine reads no data: the LLM's pick is ignored
+        (ASSISTANT, ()),
+        (ASSISTANT, ("calendar.read",)),
+        (ASSISTANT, ("gmail.read",)),
+        (ASSISTANT, ("calendar.read", "gmail.read")),
+        (ASSISTANT, ("calendar.write",)),
+        (ASSISTANT, ("calendar.read", "calendar.write", "gmail.read")),
     ],
 )
-def test_rendered_agents_pass_the_capability_lock(slots, request_):
-    agent, files, asked = built(slots, request_)
+def test_rendered_agents_pass_the_capability_lock(slots, sources):
+    agent, files, asked = built(slots, *sources)
     agent_id = "routine-ab12" if slots is ROUTINE else "assistant-ab12"
     assert check_agent(agent, agent_id, asked, files["AGENTS.md"]) == []
     assert "openclaw.json5" not in files
 
 
 def test_a_calendar_assistant_has_exactly_the_google_login_and_the_calendar_tool():
-    agent, _, _ = built(ASSISTANT, CALENDAR_REQUEST)
+    agent, _, _ = built(ASSISTANT, "calendar.read")
     assert agent["settings"] == [google_setting([CALENDAR]), TEXT_SETTINGS["nickname"]]
     assert agent["settings"][0]["scopes"] == [CALENDAR_SCOPE]
     assert agent["tools"] == [CALENDAR_TOOL]
@@ -123,7 +130,7 @@ def test_a_calendar_assistant_has_exactly_the_google_login_and_the_calendar_tool
 
 
 def test_a_gmail_assistant_has_the_gmail_scope_and_only_the_gmail_tools():
-    agent, files, _ = built(ASSISTANT, MAIL_REQUEST)
+    agent, files, _ = built(ASSISTANT, "gmail.read")
     assert agent["settings"][0] == google_setting([MAIL])
     assert agent["settings"][0]["scopes"] == [GMAIL_SCOPE]  # read-only, nothing else
     assert agent["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
@@ -132,15 +139,62 @@ def test_a_gmail_assistant_has_the_gmail_scope_and_only_the_gmail_tools():
     assert "Never invent or guess a sender, subject, date or content" in guide
     assert "you cannot send, reply, forward, delete" in guide
     assert CALENDAR_TOOL not in guide
-    both, files, _ = built(ASSISTANT, "내 일정과 최근 Gmail 메일을 함께 정리해 줘")
+    both, files, _ = built(ASSISTANT, "gmail.read", "calendar.read")
     assert both["settings"][0]["scopes"] == [CALENDAR_SCOPE, GMAIL_SCOPE]
     assert both["settings"][0]["help"].startswith("일정과 메일을 읽기 전용으로")
     assert both["tools"] == [CALENDAR_TOOL, GMAIL_MESSAGES, GMAIL_READ]
     assert CALENDAR_TOOL in files["AGENTS.md"] and GMAIL_READ in files["AGENTS.md"]
 
 
-def tampered(change, request: str = CALENDAR_REQUEST) -> list[str]:
-    agent, files, asked = built(ASSISTANT, request)
+def test_making_events_asks_for_calendar_events_only_and_confirms_first():
+    agent, files, _ = built(ASSISTANT, "calendar.read", "calendar.write")
+    google = agent["settings"][0]
+    assert google == google_setting([CALENDAR_WRITE])
+    assert google["scopes"] == [CALENDAR_EVENTS_SCOPE]  # it reads with it too: no calendar.readonly
+    assert google["label"] == "Google 계정 (캘린더 일정 만들기)"
+    assert agent["tools"] == [CALENDAR_TOOL, CALENDAR_CREATE_TOOL]
+    guide = files["AGENTS.md"]
+    assert f"`{CALENDAR_CREATE_TOOL}` creates one new event" in guide
+    assert "Call the tool only after the person clearly says yes in this chat" in guide
+    assert "You cannot change, move or delete events" in guide
+    assert "reads this person's Google Calendar, read-only" not in guide
+    both, _, _ = built(ASSISTANT, "calendar.write", "gmail.read")
+    assert both["settings"][0]["scopes"] == [CALENDAR_EVENTS_SCOPE, GMAIL_SCOPE]
+    assert both["tools"] == [CALENDAR_TOOL, CALENDAR_CREATE_TOOL, GMAIL_MESSAGES, GMAIL_READ]
+
+
+@pytest.mark.parametrize(
+    "change, problem",
+    [
+        (lambda a: a["tools"].remove(CALENDAR_TOOL), "tools must be exactly"),
+        (lambda a: a["tools"].append("google_calendar_delete_event"), "tools must be exactly"),
+        # The read-only login cannot carry the create tool.
+        (lambda a: a["settings"].__setitem__(0, google_setting([CALENDAR])), "tools must be"),
+        (
+            lambda a: a["settings"][0].update(scopes=["https://www.googleapis.com/auth/calendar"]),
+            "settings may only come from",
+        ),
+    ],
+)
+def test_the_lock_ties_the_create_tool_to_calendar_events(change, problem):
+    problems = tampered(change, "calendar.write")
+    assert any(problem in p for p in problems), problems
+    read_only, files, asked = built(ASSISTANT, "calendar.read")
+    read_only["tools"].append(CALENDAR_CREATE_TOOL)
+    assert check_agent(read_only, "assistant-ab12", asked, files["AGENTS.md"])
+
+
+def test_unknown_sources_from_the_llm_are_dropped():
+    slots = Slots.model_validate(
+        {**ASSISTANT.model_dump(), "sources": ["drive.read", "gmail.read", "gmail.send", 7]}
+    )
+    assert slots.sources == ["gmail.read"]
+    agent, _, _ = built(slots)
+    assert agent["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
+
+
+def tampered(change, *sources: str) -> list[str]:
+    agent, files, asked = built(ASSISTANT, *(sources or ("calendar.read",)))
     changed = copy.deepcopy(agent)
     change(changed)
     return check_agent(changed, "assistant-ab12", asked, files["AGENTS.md"])
@@ -190,7 +244,7 @@ def test_the_capability_lock_catches_tampering(change, problem):
     ],
 )
 def test_the_lock_ties_the_gmail_tools_to_the_gmail_scope(change, problem):
-    problems = tampered(change, MAIL_REQUEST)
+    problems = tampered(change, "gmail.read")
     assert any(problem in p for p in problems), problems
 
 
@@ -238,6 +292,13 @@ def test_the_llm_sees_only_catalog_choices():
         "routine_agent",
     }
     assert set(schema["properties"]["settings"]["items"]["enum"]) == set(TEXT_SETTINGS)
+    assert schema["properties"]["sources"]["items"]["enum"] == [
+        "calendar.read",
+        "calendar.write",
+        "gmail.read",
+    ]
+    for free in ("options", "outside"):  # free text, capped and checked by code
+        assert schema["properties"][free]["type"] == "array"
     text = catalog_text(CONFIG)
     assert "room_agent" not in text and "Skills" not in text
     assert (

@@ -1,8 +1,10 @@
 """Who fills the slots: the LLM through LangChain, or an offline keyword filler.
 
 LangChainFiller asks the model for structured output in the slot schema (studio/slots.py), so its
-answer is parsed and type-checked before Studio sees it. RuleFiller needs no API key: keywords
-decide, for tests, demos and the .sh checks."""
+answer is parsed and type-checked before Studio sees it. In production the LLM makes every
+decision of the form: the template, the data sources (ids from a fixed list), whether to ask first
+(a question with options) and what the request needs from outside that cannot be connected.
+RuleFiller needs no API key: a few keywords decide, for tests, demos and the .sh checks."""
 
 from __future__ import annotations
 
@@ -14,12 +16,14 @@ from pydantic import BaseModel
 from homeconfig import HomeConfig
 from studio.slots import device_kinds, slot_model, switch_kinds
 from studio.templates import (
+    CONNECTABLE,
     DEVICE_OWNER_REASON,
     KIND_NAMES,
-    OUTSIDE_REASON,
+    SOURCES,
     SPACE_NAMES,
     TEMPLATES,
     TEXT_SETTINGS,
+    outside_reason,
 )
 
 SYSTEM = (
@@ -44,25 +48,45 @@ or the music): outcome=unsupported with reason="""
     + f'"{DEVICE_OWNER_REASON}"'
     + """
 - Everything else people want from an agent (coaching, exercise or study help, explanations, \
-planning, recipes, habits, a briefing of their own schedule or calendar, conversation...): \
-template=assistant_agent, outcome=draft. Leave space and devices empty, and write \
-`instructions`: 3 to 10 short Korean lines on how the agent helps (its expertise, the steps it \
-follows, the questions it asks first, its tone, its limits). Plain sentences only: no tool names, \
-code, links, headings or markup. If the user wants evidence or papers, say the agent explains \
-which well-known research or guidelines its advice follows and says when it is unsure (it cannot \
-search the internet). When the request is about the person's own schedule or calendar, or their \
-own mail (Gmail), Studio connects the agent to their Google Calendar or Gmail by itself, \
-read-only: just describe how the agent uses them (find, read, summarize, answer questions), never \
-that it sends, deletes or changes anything, and never write mail or event contents yourself.
+planning, recipes, habits, a briefing of their own schedule, making events in their calendar, \
+questions about their own mail, conversation...): template=assistant_agent, outcome=draft. Leave \
+space and devices empty, and write `instructions`: 3 to 10 short Korean lines on how the agent \
+helps (its expertise, the steps it follows, the questions it asks first, its tone, its limits). \
+Plain sentences only: no tool names, code, links, headings or markup. If the user wants evidence \
+or papers, say the agent explains which well-known research or guidelines its advice follows and \
+says when it is unsure (it cannot search the internet).
+- sources (assistant_agent): the person's own data the agent needs for its job, only from this \
+list. Studio connects them through the person's Google login and gives the agent the matching \
+tools; there is no other data an agent can reach:
+"""
+    + "\n".join(f"  - {s.id}: {s.meaning}" for s in SOURCES.values())
+    + """
+  Pick every source the job needs and nothing more (to make events pick calendar.write: it reads \
+events too). A topic is not a source: an agent that helps write emails, explains how calendars \
+work or chats in a KakaoTalk style needs none. In `instructions` describe how the agent uses its \
+sources (find, read, summarize, create an event after the person confirms it); never write that it \
+sends, deletes or changes mail or events, and never make up mail or event contents.
+- When the agent needs the person's mail or calendar but the request leaves out the choice that \
+decides which (only "메일" without the service; only "캘린더" or "일정" without saying Google's), \
+outcome=clarify with one short Korean `question` and 2-5 short `options` the person can tap, \
+Google's first. Example: question "어떤 메일을 확인할까요?", options ["Gmail", "Outlook", \
+"네이버 메일"]. "Gmail", "지메일", "구글 메일", "구글 캘린더" or "구글캘린더" need no question.
+- When the request, or the person's answer to Studio's question, needs any service, data or action \
+that is not in the sources list (another mail or calendar service such as Outlook, 네이버 메일 \
+or 네이버 캘린더; messengers such as Slack or 카카오톡; notes or files such as Notion or Google \
+Drive; SMS; web search; news; weather; prices; sending, deleting or changing mail; changing or \
+deleting events): outcome=unsupported, `outside` = the names of exactly what is missing (e.g. \
+["Slack"]) and a short Korean `reason` that names them and says what can be connected, e.g. \
+"Slack은 아직 연결할 수 없어요. """
+    + CONNECTABLE
+    + """".
+- When the request ends with Studio's question and the person's answer, decide again from the \
+whole request with that answer: a choice in the sources list makes the draft with that source; any \
+other choice is unsupported as above.
 - settings (assistant_agent, optional): what the person fills in when installing it, only when \
 the agent needs it: """
     + "; ".join(f"{k} ({v['label']}): {v['help']}" for k, v in TEXT_SETTINGS.items())
     + """.
-- outcome=unsupported with reason="""
-    + f'"{OUTSIDE_REASON}"'
-    + """ when the agent would need data from, or actions in, any outside service other than the \
-person's Google Calendar and Gmail: messengers, notes or file apps, web search, news, weather, \
-prices, other mail or calendar services, sending mail.
 - outcome=unsupported with a short Korean `reason` only when the request needs what no agent here \
 may do: running commands or programs, reading or writing files, paying or buying, controlling \
 another home, or anything harmful.
@@ -160,6 +184,28 @@ AUTOMATION_WORDS = [
     "추우면",
     "수면 중",
 ]
+# Offline only, and deliberately small: in production the LLM decides sources, questions and what
+# cannot be connected (SYSTEM above). Lower case: the request is matched in lower case.
+OUTSIDE_WORDS = {
+    "Slack": ["slack", "슬랙"],
+    "카카오톡": ["카카오톡", "카톡"],
+    "Notion": ["notion", "노션"],
+    "Outlook": ["outlook", "아웃룩"],
+    "네이버 메일": ["네이버 메일", "네이버메일"],
+    "웹 검색": ["웹 검색", "인터넷 검색"],
+    "뉴스": ["뉴스"],
+    "날씨": ["날씨"],
+}
+MAIL_WORDS = ["메일", "mail", "편지함", "inbox"]
+GMAIL_WORDS = ["gmail", "지메일", "구글"]
+CALENDAR_WORDS = ["캘린더", "calendar", "일정", "스케줄"]
+MAKE_EVENT = re.compile(
+    r"일정\s*(?:을|를|도)?\s*(?:만들|만드|추가|등록|잡|넣)|(?:create|add)\s+\S*\s*event"
+)
+MAIL_QUESTION = "어떤 메일을 확인할까요?"
+MAIL_OPTIONS = ["Gmail", "Outlook", "네이버 메일"]
+GMAIL_ONLY = "아직 Gmail만 연결할 수 있어요. Gmail로 다시 만들어 보세요"
+ANSWERED = "(Studio가 물은 질문:"  # compile.answer_hint: the request's last line is an answer
 
 
 class RuleFiller:
@@ -174,6 +220,8 @@ class RuleFiller:
         self._switches = set(switch_kinds(config))
 
     def fill(self, request: str, feedback: list[str]) -> BaseModel:
+        # The answer hint (compile.answer_hint) quotes Studio's question: match the person's words.
+        request, answered, _ = request.partition(f"\n\n{ANSWERED}")
         text = request.lower()
         if any(w in text for w in REFUSED_WORDS):
             return self._slots(
@@ -194,11 +242,28 @@ class RuleFiller:
             )
         if kinds or any(w in text for w in AUTOMATION_WORDS):
             return self._slots(outcome="unsupported", reason=DEVICE_OWNER_REASON)
-        return self._assistant(request)
+        return self._assistant(request, bool(answered))
 
-    def _assistant(self, request: str) -> BaseModel:
-        """No device named: a conversational helper built from the request itself."""
-        line = " ".join(request.replace("`", "'").split())[:150]
+    def _assistant(self, request: str, answered: bool) -> BaseModel:
+        """No device named: a conversational helper built from the request itself, with the data
+        sources a few keywords suggest (the LLM decides these in production)."""
+        own = request.split("\n\n(", 1)[0]  # without the room hint (compile.Picks)
+        text = own.lower()
+        outside = [n for n, ws in OUTSIDE_WORDS.items() if any(w in text for w in ws)]
+        if outside:
+            return self._slots(
+                outcome="unsupported", outside=outside, reason=outside_reason(outside)
+            )
+        sources: list[str] = []
+        if any(w in text for w in MAIL_WORDS):
+            if not any(w in text for w in GMAIL_WORDS):
+                if answered:  # Studio asked which mail, and the answer is not Gmail
+                    return self._slots(outcome="unsupported", reason=GMAIL_ONLY)
+                return self._slots(outcome="clarify", question=MAIL_QUESTION, options=MAIL_OPTIONS)
+            sources.append("gmail.read")
+        if any(w in text for w in CALENDAR_WORDS):
+            sources.append("calendar.write" if MAKE_EVENT.search(text) else "calendar.read")
+        line = " ".join(own.replace("`", "'").split())[:150]
         return self._slots(
             outcome="draft",
             template="assistant_agent",
@@ -210,6 +275,7 @@ class RuleFiller:
                 "답은 단계별로 짧게 정리하고, 근거가 되는 잘 알려진 연구나 지침을 함께 말한다",
                 "확실하지 않은 것은 모른다고 말하고 지어내지 않는다",
             ],
+            sources=sources,
         )
 
     def _routine(self, text: str, when: re.Match, kinds: list[str]) -> BaseModel:

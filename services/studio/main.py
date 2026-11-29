@@ -2,12 +2,15 @@
 approves and Studio registers in the Agent Hub, which deploys it to the runtime.
 
 POST /drafts runs "structure first, then fill in" (each step is in its own module):
-1. input guard (harness.check_request): dangerous commands or injection -> `blocked`, no LLM call;
-   then code's own rules (compile.gate), also before any LLM call: which mail service (`clarify`
-   with `options`), or `unsupported` for an outside service Studio cannot connect
-2. fill the slots (filler.py): LangChain structured output, or the offline keyword filler
+1. input guard (harness.check_request): dangerous commands or injection -> `blocked`, no LLM call
+2. fill the slots (filler.py): LangChain structured output, or the offline keyword filler. The LLM
+   decides: `clarify` (its question and `options`), `unsupported` (its reason and the `outside`
+   services it names; any named one makes the draft unsupported), or a draft with its data
+   `sources` from the fixed list. Its words go through harness.check_text; an answer runs the
+   pipeline again with the question it answers (compile.answer_hint).
 3. compile (compile.py): a runtime-neutral AgentSpec, a routine or an assistant. Studio agents own
-   no device; a request that needs one is `unsupported` (LG Home Agent owns every device).
+   no device; a request that needs one is `unsupported` (LG Home Agent owns every device). Code
+   maps the sources to the Google login's scopes, the tools, `needs`, the summary and the guide.
 4. build for the runtime (runtime.py: agent.json + AGENTS.md, harness.check_agent)
    Problems from 2-4 go back to the filler, at most MAX_REPAIRS more times, then `invalid`.
 5. the user reviews the summary and files; POST /drafts/{id}/approve registers the agent in the
@@ -50,21 +53,21 @@ from homeconfig.models import Caller, Role
 from studio.compile import (
     AgentSpec,
     Picks,
+    answer_hint,
     apply_picks,
     compile_spec,
-    gate,
+    decision_problems,
     login_needs,
-    mail_answer,
     outdated,
     summarize,
 )
 from studio.filler import Filler, LangChainFiller, RuleFiller
-from studio.harness import REQUEST_LIMIT, check_request, check_text
+from studio.harness import REQUEST_LIMIT, check_request
 from studio.hubclient import HubClient, HubError
 from studio.runtime import CARD_PATH, RunnerRuntime, Runtime, choose_runtime
 from studio.slots import Slots
 from studio.store import Base, DraftRow, now
-from studio.templates import MAIL_QUESTION, TEMPLATES
+from studio.templates import TEMPLATES, outside_reason
 
 log = logging.getLogger("studio")
 
@@ -280,7 +283,7 @@ def create_app(
         return who.id not in config.callers
 
     def run_pipeline(db: Session, row: DraftRow, answered: str | None = None) -> None:
-        """`answered`: the question Studio's code asked and the person just answered."""
+        """`answered`: the question Studio asked last, which the request's last line answers."""
         row.findings = [asdict(f) for f in check_request(row.request)]
         row.errors, row.warnings, row.summary, row.files = [], [], [], {}
         row.slots = row.spec = row.question = row.reason = row.agent_id = row.port = None
@@ -290,17 +293,13 @@ def create_app(
         if row.findings:
             row.status = "blocked"  # nothing reaches the LLM
             return
-        early = gate(row.request, answered)  # code's rules: which mail, outside services
-        if early is not None:
-            row.status, row.question, row.reason = early.status, early.question, early.reason
-            row.options = list(early.options) if early.options else None
-            return
         picks = Picks.model_validate(row.picks or {})
+        context = picks.hint() + answer_hint(answered)
         feedback: list[str] = []
         for attempt in range(1, MAX_REPAIRS + 2):
             row.attempts = attempt
             try:
-                filled = filler.fill(row.request + picks.hint(), feedback)
+                filled = filler.fill(row.request + context, feedback)
                 slots = apply_picks(Slots.model_validate(filled.model_dump()), picks)
             except ValidationError as e:
                 feedback = [f"form: {err['loc']}: {err['msg']}" for err in e.errors()][:5]
@@ -310,19 +309,23 @@ def create_app(
                 row.status, row.errors = "failed", [f"LLM call failed: {e.__class__.__name__}"]
                 return
             row.slots = slots.model_dump()
-            problems = check_text("question", slots.question) + check_text("reason", slots.reason)
+            problems = decision_problems(slots)
             if not problems and slots.outcome == "clarify":
                 row.status = "clarify"
                 row.question = slots.question or "어느 공간의 기기인지 알려 주세요."
+                row.options = slots.options or None
                 return
-            if not problems and slots.outcome == "unsupported":
+            # Needing anything outside the sources means it cannot be built, whatever the outcome.
+            if not problems and (slots.outcome == "unsupported" or slots.outside):
                 row.status = "unsupported"
-                row.reason = slots.reason or "지금 지원하지 않는 요청이에요."
+                row.reason = slots.reason or (
+                    outside_reason(slots.outside)
+                    if slots.outside
+                    else "지금 지원하지 않는 요청이에요."
+                )
                 return
             spec, problems = (
-                (None, problems)
-                if problems
-                else compile_spec(slots, config, row.suffix, row.request)
+                (None, problems) if problems else compile_spec(slots, config, row.suffix)
             )
             if spec is not None:
                 files, problems = runtime.build(spec, row.id)
@@ -407,12 +410,10 @@ def create_app(
         row = find_draft(db, draft_id, who)
         if row.status != "clarify":
             raise _problem(409, "NOT_ASKING", f"draft {draft_id} is {row.status}, not clarify")
-        asked = row.question if row.options else None  # a question code asked, with choices
-        answer = body.answer.strip()
+        asked = row.question  # the LLM decides again from the request, the question and the answer
+        answer = " ".join(body.answer.split())
         if not answer:
             raise _problem(422, "EMPTY", "write an answer")
-        if asked == MAIL_QUESTION:
-            answer = mail_answer(answer)  # "구글" picks Gmail like the button does
         # The answer goes on its own line and always fits: the request gives way, not the answer.
         kept = row.request[: max(REQUEST_LIMIT - len(answer) - 1, 0)]
         row.request = "\n".join(filter(None, [kept, answer]))[:REQUEST_LIMIT]

@@ -1,20 +1,55 @@
 """The form the LLM fills. Every choice is an enum built from the catalogs (templates, spaces,
-device kinds, the fixed text settings), so the LLM cannot name a device, a tool, a setting or a rule
-that does not exist. The free text is a short name, a description, a question or reason, and for an
-assistant agent a few one-line instructions; every line goes through the harness
-(studio/harness.py)."""
+device kinds, the data sources, the fixed text settings), so the LLM cannot name a device, a tool,
+a scope, a setting or a rule that does not exist: a source id it invents is dropped. The free text
+is a short name, a description, a question with its options, a reason with the outside services it
+names, and for an assistant agent a few one-line instructions; lengths are capped here and every
+line goes through the harness (studio/harness.py)."""
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
 
 from homeconfig import HomeConfig
-from studio.templates import TEMPLATES, TEXT_SETTINGS
+from studio.templates import SOURCES, TEMPLATES, TEXT_SETTINGS
 
 Outcome = Literal["draft", "clarify", "unsupported"]
 Line = Annotated[str, Field(max_length=200)]
+OPTIONS_MAX, OPTION_LENGTH = 5, 40  # choices of a question; outside services named
+TEXT_LENGTH = 200  # a question or a reason
+
+
+def known_sources(value: Any) -> list[str]:
+    """The LLM's source ids that exist (templates.SOURCES), each once; the rest are dropped."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(v for v in value if isinstance(v, str) and v in SOURCES))
+
+
+def _short_list(value: Any) -> list[str]:
+    """At most OPTIONS_MAX distinct one-line texts of OPTION_LENGTH characters."""
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = " ".join(item.split())[:OPTION_LENGTH] if isinstance(item, str) else ""
+        if text and text not in out:
+            out.append(text)
+    return out[:OPTIONS_MAX]
+
+
+def _capped(size: int) -> Callable[[Any], Any]:
+    def cap(value: Any) -> Any:
+        return " ".join(value.split())[:size] if isinstance(value, str) else value
+
+    return cap
+
+
+SourceIds = Annotated[list[str], BeforeValidator(known_sources)]
+ShortList = Annotated[list[str], BeforeValidator(_short_list)]
+Text = Annotated[Line | None, BeforeValidator(_capped(TEXT_LENGTH))]
 
 
 def device_kinds(config: HomeConfig) -> list[str]:
@@ -35,6 +70,8 @@ def slot_model(config: HomeConfig) -> type[BaseModel]:
     spaces = Literal[tuple(config.spaces)]  # type: ignore[valid-type]
     kinds = Literal[tuple(device_kinds(config))]  # type: ignore[valid-type]
     settings = Literal[tuple(TEXT_SETTINGS)]  # type: ignore[valid-type]
+    sources = Literal[tuple(SOURCES)]  # type: ignore[valid-type]
+    catalog = "; ".join(f"{s.id}: {s.meaning}" for s in SOURCES.values())
     return create_model(
         "AgentSlots",
         __config__=ConfigDict(extra="forbid"),
@@ -91,8 +128,47 @@ def slot_model(config: HomeConfig) -> type[BaseModel]:
             Literal["TURN_ON", "TURN_OFF"] | None,
             Field(default=None, description="routine_agent only: what to ask for the devices"),
         ),
-        question=(Line | None, Field(default=None, description="Korean question (clarify)")),
-        reason=(Line | None, Field(default=None, description="Korean reason (unsupported)")),
+        sources=(
+            Annotated[list[sources], BeforeValidator(known_sources)],
+            Field(
+                default_factory=list,
+                description=(
+                    "assistant_agent only: the person's own data the agent must use, only from "
+                    f"this list ({catalog}); empty when it needs none"
+                ),
+            ),
+        ),
+        question=(
+            Text,
+            Field(default=None, description="clarify: one short Korean question"),
+        ),
+        options=(
+            ShortList,
+            Field(
+                default_factory=list,
+                description=(
+                    f"clarify: 2-{OPTIONS_MAX} short Korean choices the person can tap "
+                    "(e.g. Gmail, Outlook, 네이버 메일)"
+                ),
+            ),
+        ),
+        outside=(
+            ShortList,
+            Field(
+                default_factory=list,
+                description=(
+                    "unsupported: the services, data or actions the request needs that are not "
+                    "in the sources list (e.g. Slack, Outlook, 웹 검색), by name"
+                ),
+            ),
+        ),
+        reason=(
+            Text,
+            Field(
+                default=None,
+                description="unsupported: a short Korean reason naming exactly what is missing",
+            ),
+        ),
     )
 
 
@@ -110,5 +186,8 @@ class Slots(BaseModel):
     settings: list[str] = []
     at: str | None = None
     command: str | None = None
-    question: str | None = None
-    reason: str | None = None
+    sources: SourceIds = []
+    question: Text = None
+    options: ShortList = []
+    outside: ShortList = []
+    reason: Text = None

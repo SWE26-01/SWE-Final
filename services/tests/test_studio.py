@@ -13,7 +13,7 @@ from agenthub.context import GoogleClient, Options
 from agenthub.main import create_app as create_hub
 from common.db import add_missing_columns
 from homeconfig import load_config
-from studio.compile import compile_spec, wants_calendar, wants_mail
+from studio.compile import compile_spec
 from studio.filler import RuleFiller
 from studio.hubclient import HubClient
 from studio.main import choose_filler, create_app
@@ -22,17 +22,19 @@ from studio.slots import Slots, slot_model
 from studio.store import Base as StudioBase
 from studio.templates import (
     CALENDAR,
+    CALENDAR_CREATE_TOOL,
+    CALENDAR_EVENTS_SCOPE,
     CALENDAR_SCOPE,
     CALENDAR_TOOL,
+    CALENDAR_WRITE,
     DEVICE_OWNER_REASON,
     GMAIL_MESSAGES,
-    GMAIL_ONLY_REASON,
     GMAIL_READ,
     GMAIL_SCOPE,
     MAIL,
-    MAIL_READ_ONLY_REASON,
     TEXT_SETTINGS,
     google_setting,
+    outside_reason,
 )
 
 CONFIG = load_config(env=ENV)
@@ -290,62 +292,244 @@ def test_a_calendar_request_gets_the_google_login_and_the_calendar_tool(studio, 
     assert agent["settings_schema"] == [google_setting([CALENDAR])]
 
 
-def test_a_mail_request_asks_which_mail_then_builds_a_read_only_gmail_assistant(studio, hub, spy):
-    """The user's own request: Studio asks which mail service before making anything, says a
-    login is needed, and the agent really has read-only Gmail tools (never a pretend reader)."""
-    d = draft(studio, MAIL_ASK)
-    assert d["status"] == "clarify" and d["question"] == "어떤 메일을 확인할까요?"
-    assert d["options"] == ["Gmail", "Outlook", "네이버 메일"]
-    assert (d["needs"], d["settings"], d["files"], d["spec"]) == ([], [], {}, None)
-    assert d["attempts"] == 0 and spy.calls == []  # code asked, before any LLM call
+# --- the LLM decides the data sources, its questions and what cannot be connected -------------
+# A fake LLM (Spy with forms) answers; code maps its choices and checks its words.
 
-    r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER)
-    assert r.status_code == 200, r.text
-    ready = r.json()
-    assert ready["status"] == "ready", ready
-    assert (ready["question"], ready["options"]) == (None, None)
-    assert ready["request"] == f"{MAIL_ASK}\nGmail"
-    assert ready["settings"] == [google_setting([MAIL])]
-    assert ready["settings"][0]["scopes"] == [GMAIL_SCOPE]
-    assert ready["spec"]["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
-    assert ready["needs"] == [
-        {
-            "kind": "login",
-            "provider": "google",
-            "service": "Gmail",
-            "scopes": [GMAIL_SCOPE],
-            "why": "최근 메일을 읽으려면 Gmail 읽기 권한이 필요해요",
-        }
-    ]
-    summary = ready["summary"]
-    for line in (
-        "Gmail에서 최근 메일을 읽기 전용으로 찾아 읽고 요약·질문에 답해요",
-        "메일을 보내거나 지우거나 바꾸지 않아요",
-        "추가할 때 Google 계정으로 로그인해요 (Gmail 읽기 권한)",
-    ):
-        assert line in summary
-    assert summary[-1] == (
-        "쓸 수 있는 도구는 읽기 전용인 gmail_messages(메일 찾기), gmail_read(메일 읽기)뿐이에요. "
-        "셸, 파일, 웹 도구는 없어요"
-    )
-    assert not any("알고 있는 지식으로 답하고" in line for line in summary)
-    light = agent_json(ready)
-    assert light["settings"] == [google_setting([MAIL])]
-    assert light["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
-    guide = ready["files"]["AGENTS.md"]
-    assert f"`{GMAIL_MESSAGES}` finds this person's Gmail messages, read-only" in guide
-    assert "Use these tools for anything about this person's mail" in guide
-    assert "Never invent or guess a sender, subject, date or content" in guide
-    assert CALENDAR_TOOL not in guide
+HELPER = {  # an LLM's form for a helper; tests add its sources, a question or what is outside
+    "outcome": "draft",
+    "template": "assistant_agent",
+    "display_name": "메일 비서",
+    "description": "최근 메일을 찾아 읽고 질문에 답해요",
+    "instructions": [
+        "메일에 대해 물으면 먼저 관련 메일을 찾아 읽고 답한다",
+        "요약은 보낸 사람, 제목, 핵심 내용 순서로 짧게 정리한다",
+        "메일에 없는 내용은 지어내지 않는다",
+    ],
+}
+ASK_MAIL = {
+    "outcome": "clarify",
+    "question": "어떤 메일을 확인할까요?",
+    "options": ["Gmail", "Outlook", "네이버 메일"],
+}
+MAKE_EVENTS = "구글캘린더 확인하고 일정 만드는 에이전트"  # once refused as an outside service
+CALENDAR_HELPER = {
+    **HELPER,
+    "display_name": "일정 비서",
+    "description": "구글 캘린더 일정을 보고 새 일정을 만들어요",
+    "instructions": [
+        "일정을 물으면 먼저 캘린더에서 그날 일정을 찾아 알려 준다",
+        "새 일정은 제목, 날짜, 시간을 다시 말하고 좋다고 하면 만든다",
+        "시간이 겹치는 일정이 있으면 먼저 알려 준다",
+    ],
+    "sources": ["calendar.read", "calendar.write"],
+}
 
-    approved = studio.post(f"/drafts/{d['id']}/approve", headers=USER).json()
-    assert approved["status"] == "registered" and approved["needs"] == ready["needs"]
+
+def test_the_llm_makes_a_calendar_agent_that_makes_events(hub, tmp_path):
+    spy = Spy([CALENDAR_HELPER])
+    with studio_for(hub, tmp_path, spy) as studio:
+        d = draft(studio, MAKE_EVENTS)
+        assert d["status"] == "ready", d
+        assert spy.calls[0][0].startswith(MAKE_EVENTS)
+        assert d["settings"] == [google_setting([CALENDAR_WRITE])]
+        assert d["settings"][0]["scopes"] == [CALENDAR_EVENTS_SCOPE]  # no calendar.readonly too
+        assert d["spec"]["tools"] == [CALENDAR_TOOL, CALENDAR_CREATE_TOOL]
+        assert d["needs"] == [
+            {
+                "kind": "login",
+                "provider": "google",
+                "service": "Google 캘린더",
+                "scopes": [CALENDAR_EVENTS_SCOPE],
+                "why": "일정을 보고 새 일정을 만들려면 Google 캘린더 권한이 필요해요",
+            }
+        ]
+        summary = d["summary"]
+        for line in (
+            "새 일정은 제목·날짜·시간을 먼저 말해 주고, 내가 좋다고 한 뒤에만 만들어요",
+            "일정을 지우거나 바꾸지 않아요",
+            "추가할 때 Google 계정으로 로그인해요 (캘린더 일정 만들기 권한)",
+        ):
+            assert line in summary
+        assert summary[-1] == (
+            "쓸 수 있는 도구는 google_calendar_events(일정 읽기), "
+            "google_calendar_create_event(일정 만들기, 확인 후)뿐이에요. 셸, 파일, 웹 도구는 없어요"
+        )
+        guide = d["files"]["AGENTS.md"]
+        assert "Call the tool only after the person clearly says yes in this chat" in guide
+        assert "You cannot change, move or delete events" in guide
+        approved = studio.post(f"/drafts/{d['id']}/approve", headers=USER).json()
+        assert approved["status"] == "registered", approved
+    agent = hub.get(f"/agents/{d['agent_id']}", headers=USER).json()
+    assert agent["settings_schema"] == [google_setting([CALENDAR_WRITE])]
+
+
+def test_the_llm_asks_which_mail_and_decides_again_with_the_answer(hub, tmp_path):
+    """The user's own request: asked first, then a real read-only Gmail agent, never one that
+    pretends to read mail."""
+    spy = Spy([ASK_MAIL, {**HELPER, "sources": ["gmail.read"]}])
+    with studio_for(hub, tmp_path, spy) as studio:
+        d = draft(studio, MAIL_ASK)
+        assert d["status"] == "clarify" and d["question"] == "어떤 메일을 확인할까요?"
+        assert d["options"] == ["Gmail", "Outlook", "네이버 메일"]  # the LLM's own choices
+        assert (d["needs"], d["settings"], d["files"], d["spec"]) == ([], [], {}, None)
+
+        r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER)
+        assert r.status_code == 200, r.text
+        ready = r.json()
+        assert ready["status"] == "ready", ready
+        # The LLM decided again with the original request, the answer and its own question.
+        again = spy.calls[1][0]
+        assert again.startswith(f"{MAIL_ASK}\nGmail") and "어떤 메일을 확인할까요?" in again
+        assert (ready["question"], ready["options"]) == (None, None)
+        assert ready["settings"] == [google_setting([MAIL])]
+        assert ready["settings"][0]["scopes"] == [GMAIL_SCOPE]
+        assert ready["spec"]["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
+        assert ready["needs"] == [
+            {
+                "kind": "login",
+                "provider": "google",
+                "service": "Gmail",
+                "scopes": [GMAIL_SCOPE],
+                "why": "최근 메일을 읽으려면 Gmail 읽기 권한이 필요해요",
+            }
+        ]
+        summary = ready["summary"]
+        for line in (
+            "Gmail에서 최근 메일을 읽기 전용으로 찾아 읽고 요약·질문에 답해요",
+            "메일을 보내거나 지우거나 바꾸지 않아요",
+            "추가할 때 Google 계정으로 로그인해요 (Gmail 읽기 권한)",
+        ):
+            assert line in summary
+        assert summary[-1] == (
+            "쓸 수 있는 도구는 읽기 전용인 gmail_messages(메일 찾기), "
+            "gmail_read(메일 읽기)뿐이에요. 셸, 파일, 웹 도구는 없어요"
+        )
+        assert not any("알고 있는 지식으로 답하고" in line for line in summary)
+        guide = ready["files"]["AGENTS.md"]
+        assert "Use these tools for anything about this person's mail" in guide
+        assert "Never invent or guess a sender, subject, date or content" in guide
+        approved = studio.post(f"/drafts/{d['id']}/approve", headers=USER).json()
+        assert approved["status"] == "registered" and approved["needs"] == ready["needs"]
     agent = hub.get(f"/agents/{ready['agent_id']}", headers=USER).json()
-    assert agent["settings_schema"] == [google_setting([MAIL])]  # the Hub asks Google for Gmail
+    assert agent["settings_schema"] == [google_setting([MAIL])]
+
+
+def test_an_answer_that_cannot_be_connected_is_unsupported_with_the_llms_reason(hub, tmp_path):
+    reason = "Outlook 메일은 아직 연결할 수 없어요. 지금은 Gmail만 읽을 수 있어요"
+    spy = Spy([ASK_MAIL, {"outcome": "unsupported", "outside": ["Outlook"], "reason": reason}])
+    with studio_for(hub, tmp_path, spy) as studio:
+        d = draft(studio, MAIL_ASK)
+        r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Outlook"}, headers=USER)
+        out = r.json()
+        assert out["status"] == "unsupported" and out["reason"] == reason
+        assert (out["files"], out["needs"], out["options"], out["spec"]) == ({}, [], None, None)
+        again = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER)
+        assert again.status_code == 409  # not asking any more: a new request starts over
+
+
+def test_what_cannot_be_connected_is_unsupported_and_named(hub, tmp_path):
+    reason = (
+        "Slack 메시지는 아직 읽을 수 없어요. 지금 연결할 수 있는 건 Google 캘린더와 Gmail뿐이에요"
+    )
+    named = Spy([{"outcome": "unsupported", "outside": ["Slack"], "reason": reason}])
+    with studio_for(hub, tmp_path, named) as studio:
+        d = draft(studio, "슬랙 메시지 요약해 주는 에이전트")
+    assert d["status"] == "unsupported" and d["reason"] == reason
+    assert (d["files"], d["spec"], d["needs"]) == ({}, None, [])
+    # Named without a reason: code names it. A draft that still needs it is never built.
+    for form in (
+        {"outcome": "unsupported", "outside": ["Slack"]},
+        {**HELPER, "outside": ["Slack"]},
+    ):
+        with studio_for(hub, tmp_path, Spy([form])) as studio:
+            d = draft(studio, "슬랙 메시지 요약해 주는 에이전트")
+        assert d["status"] == "unsupported" and d["reason"] == outside_reason(["Slack"])
+        assert "(Slack)" in d["reason"] and d["files"] == {}
+
+
+def test_a_request_that_needs_nothing_outside_is_an_assistant_as_before(hub, tmp_path):
+    with studio_for(hub, tmp_path, Spy([GOOD])) as studio:
+        d = draft(studio, "식후 걷기를 같이 해 주는 운동 코치 만들어 줘")
+    assert d["status"] == "ready", d
+    assert (d["settings"], d["spec"]["tools"], d["needs"]) == ([], [], [])
+    assert d["summary"][-1].startswith("셸, 파일, 웹 도구는 없어요. 인터넷 검색 없이")
+
+
+def test_the_llms_choices_are_checked_before_they_are_used(hub, tmp_path):
+    # Unknown sources are dropped: only what code knows can be connected.
+    form = {**HELPER, "sources": ["drive.read", "calendar.read", "gmail.send"]}
+    with studio_for(hub, tmp_path, Spy([form])) as studio:
+        d = draft(studio, "내 일정을 정리해 주는 비서")
+    assert d["status"] == "ready", d
+    assert d["settings"][0]["scopes"] == [CALENDAR_SCOPE] and d["spec"]["tools"] == [CALENDAR_TOOL]
+    # Lengths are capped.
+    long = {
+        "outcome": "clarify",
+        "question": "어떤 메일을 확인할까요? " + "아주 " * 100,
+        "options": [f"선택 {i} " + "가" * 60 for i in range(8)],
+    }
+    with studio_for(hub, tmp_path, Spy([long])) as studio:
+        d = draft(studio, MAIL_ASK)
+    assert d["status"] == "clarify" and len(d["question"]) <= 200
+    assert len(d["options"]) == 5 and all(len(o) <= 40 for o in d["options"])
+    # Its words go through the harness and come back for repair.
+    bad = {**ASK_MAIL, "options": ["Gmail", "`sudo reboot`"]}
+    spy = Spy([bad, ASK_MAIL])
+    with studio_for(hub, tmp_path, spy) as studio:
+        d = draft(studio, MAIL_ASK)
+    assert d["status"] == "clarify" and d["options"] == ASK_MAIL["options"]
+    assert any("options[1]" in f for f in spy.calls[1][1])
+    unsafe = {"outcome": "unsupported", "outside": ["rm -rf ~/"], "reason": "안 돼요"}
+    with studio_for(hub, tmp_path, Spy([unsafe])) as studio:
+        d = draft(studio, "슬랙 메시지 요약해 주는 에이전트")
+    assert d["status"] == "invalid" and any("outside[0]" in e for e in d["errors"])
+
+
+def test_two_sources_need_one_login_with_both_scopes(hub, tmp_path):
+    form = {**HELPER, "sources": ["gmail.read", "calendar.read"]}
+    with studio_for(hub, tmp_path, Spy([form])) as studio:
+        d = draft(studio, "내 일정과 Gmail 메일을 함께 정리해 주는 비서")
+    assert d["settings"][0]["scopes"] == [CALENDAR_SCOPE, GMAIL_SCOPE]
+    assert d["spec"]["tools"] == [CALENDAR_TOOL, GMAIL_MESSAGES, GMAIL_READ]
+    assert [n["service"] for n in d["needs"]] == ["Google 캘린더", "Gmail"]
+    assert "추가할 때 Google 계정으로 로그인해요 (캘린더·Gmail 읽기 권한)" in d["summary"]
+
+
+@pytest.mark.parametrize(
+    "request_, sources",
+    [
+        (CALENDAR_ASK, ["calendar.read"]),
+        (MAKE_EVENTS, ["calendar.write"]),
+        ("Gmail 받은편지함에서 안 읽은 메일을 요약해 주는 비서", ["gmail.read"]),
+    ],
+)
+def test_the_offline_filler_keeps_a_small_keyword_fallback(studio, request_, sources):
+    """No API key (STUDIO_LLM=rules): a few keywords stand in for the LLM's decisions."""
+    tools_of = {
+        "calendar.read": [CALENDAR_TOOL],
+        "calendar.write": [CALENDAR_TOOL, CALENDAR_CREATE_TOOL],
+        "gmail.read": [GMAIL_MESSAGES, GMAIL_READ],
+    }
+    d = draft(studio, request_)
+    assert d["status"] == "ready", d
+    assert d["spec"]["tools"] == [tool for s in sources for tool in tools_of[s]]
+
+
+def test_the_offline_filler_asks_which_mail_and_names_what_it_cannot_connect(studio):
+    d = draft(studio, MAIL_ASK)
+    assert d["status"] == "clarify" and d["options"] == ["Gmail", "Outlook", "네이버 메일"]
+    out = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER).json()
+    assert out["status"] == "ready" and out["spec"]["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
+    for answer in ("Outlook", "잘 모르겠어요"):
+        d = draft(studio, MAIL_ASK)
+        r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": answer}, headers=USER)
+        assert r.json()["status"] == "unsupported", r.json()
+    d = draft(studio, "슬랙 메시지 요약해 주는 에이전트 만들어 줘")
+    assert d["status"] == "unsupported" and "(Slack)" in d["reason"]
 
 
 def test_the_hub_signs_in_with_exactly_the_scopes_studio_wrote(tmp_path, spy):
-    """Across the contract: a Gmail assistant's login asks Google for gmail.readonly only."""
+    """Across the contract: each agent's login asks Google for its own scopes only."""
     client = GoogleClient("1-x.apps.googleusercontent.com", "secret-for-tests", "https://c/cb")
     options = Options(hub_secret="hub-secret-for-tests", google=client)
     hub_app = create_hub(CONFIG, "sqlite://", sync_cards=False, options=options)
@@ -353,6 +537,7 @@ def test_the_hub_signs_in_with_exactly_the_scopes_studio_wrote(tmp_path, spy):
         for request_, scopes in (
             (f"{MAIL_ASK} Gmail로", [GMAIL_SCOPE]),
             (CALENDAR_ASK, [CALENDAR_SCOPE]),
+            (MAKE_EVENTS, [CALENDAR_EVENTS_SCOPE]),
         ):
             d = draft(studio, request_)
             assert studio.post(f"/drafts/{d['id']}/approve", headers=USER).status_code == 200
@@ -360,51 +545,6 @@ def test_the_hub_signs_in_with_exactly_the_scopes_studio_wrote(tmp_path, spy):
             assert r.status_code == 200, r.text
             query = parse_qs(urlparse(r.json()["url"]).query)
             assert query["scope"] == [" ".join(["openid", "email", *scopes])]
-
-
-@pytest.mark.parametrize(
-    "request_",
-    [
-        "Gmail 받은편지함에서 안 읽은 메일을 요약해 주는 비서",
-        "지메일 최근 메일에 대해 질문하면 답해 줘",
-        "Summarize my unread Gmail every morning",
-    ],
-)
-def test_a_request_that_names_gmail_is_built_at_once(studio, request_):
-    d = draft(studio, request_)
-    assert d["status"] == "ready", d
-    assert d["spec"]["tools"] == [GMAIL_MESSAGES, GMAIL_READ]
-    assert [n["service"] for n in d["needs"]] == ["Gmail"]
-
-
-@pytest.mark.parametrize("answer", ["구글", "google 메일", "지메일"])
-def test_answers_that_pick_google_mean_gmail(studio, answer):
-    d = draft(studio, MAIL_ASK)
-    r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": answer}, headers=USER)
-    assert r.json()["status"] == "ready" and r.json()["request"].endswith("\nGmail")
-
-
-@pytest.mark.parametrize("answer", ["Outlook", "네이버 메일", "회사 메일", "잘 모르겠어요"])
-def test_only_gmail_connects(studio, spy, answer):
-    """An answer to Studio's mail question that is not Gmail is final (no asking in circles)."""
-    d = draft(studio, MAIL_ASK)
-    r = studio.post(f"/drafts/{d['id']}/answer", json={"answer": answer}, headers=USER)
-    out = r.json()
-    assert out["status"] == "unsupported", out
-    assert out["reason"] == "아직 Gmail만 연결할 수 있어요. Gmail로 다시 만들어 보세요"
-    assert (out["files"], out["needs"], out["options"], out["spec"]) == ({}, [], None, None)
-    assert spy.calls == []
-    again = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER)
-    assert again.status_code == 409  # not asking any more: a new request starts over
-
-
-@pytest.mark.parametrize(
-    "request_",
-    ["네이버 메일 받은편지함을 정리해 줘", "아웃룩 메일을 요약해 주는 비서"],
-)
-def test_a_request_that_names_another_mail_service_is_unsupported(studio, request_):
-    d = draft(studio, request_)
-    assert d["status"] == "unsupported" and d["reason"] == GMAIL_ONLY_REASON
 
 
 def test_a_blank_answer_is_refused(studio):
@@ -422,72 +562,6 @@ def test_the_answer_survives_a_long_request(studio):
     out = r.json()
     assert out["status"] == "ready", out
     assert len(out["request"]) == 500 and out["request"].endswith("\nGmail")
-
-
-@pytest.mark.parametrize(
-    "request_, service",
-    [
-        ("슬랙 채널 메시지를 요약해 주는 에이전트", "Slack"),
-        ("Slack에 올라온 공지를 알려 주는 비서", "Slack"),
-        ("카카오톡 대화를 정리해 주는 에이전트", "카카오톡"),
-        ("노션 페이지를 읽고 질문에 답해 주는 에이전트", "Notion"),
-        ("구글 드라이브 문서를 찾아 주는 비서", "Google Drive"),
-        ("받은 문자 메시지를 확인해 주는 에이전트", "SMS 문자"),
-        ("인터넷 검색해서 최신 소식을 알려 주는 에이전트", "웹 검색"),
-        ("오늘 뉴스를 요약해 주는 비서", "뉴스"),
-        ("오늘 날씨 알려 주는 비서", "날씨"),
-    ],
-)
-def test_outside_services_studio_cannot_connect_are_unsupported(studio, spy, request_, service):
-    """Never a knowledge-only assistant that pretends to read them."""
-    d = draft(studio, request_)
-    assert d["status"] == "unsupported", d
-    assert f"({service})" in d["reason"] and "Google 캘린더와 Gmail" in d["reason"]
-    assert (d["files"], d["spec"], d["needs"]) == ({}, None, [])
-    assert spy.calls == []  # decided by code, before any LLM call
-
-
-@pytest.mark.parametrize(
-    "request_, reason",
-    [
-        ("메일을 대신 보내 주는 비서", MAIL_READ_ONLY_REASON),
-        ("받은 메일에 답장을 대신 보내 줘", MAIL_READ_ONLY_REASON),
-        (
-            "아웃룩 캘린더 일정을 알려 줘",
-            "아직 Google 캘린더만 연결할 수 있어요. Google 캘린더로 다시 만들어 보세요",
-        ),
-    ],
-)
-def test_what_the_google_tools_cannot_do_is_unsupported(studio, request_, reason):
-    d = draft(studio, request_)
-    assert d["status"] == "unsupported" and d["reason"] == reason
-
-
-@pytest.mark.parametrize(
-    "request_, template",
-    [
-        ("카톡 말투로 다정하게 대화해 주는 친구", "assistant_agent"),
-        ("이메일 쓰는 법을 알려 주는 글쓰기 코치", "assistant_agent"),
-        ("경제 뉴스 용어를 쉽게 설명해 주는 코치", "assistant_agent"),
-        ("아침 7시에 거실 TV 켜 줘. 뉴스 보게", "routine_agent"),
-    ],
-)
-def test_naming_a_service_as_a_topic_still_makes_an_agent(studio, request_, template):
-    d = draft(studio, request_)
-    assert d["status"] == "ready", d
-    assert d["spec"]["template"] == template and d["spec"]["tools"] == []
-    assert d["needs"] == []
-
-
-def test_both_sources_need_one_login_with_both_scopes(studio):
-    d = draft(studio, "내 일정과 최근 메일을 함께 정리해 주는 비서")
-    assert d["status"] == "clarify" and d["options"] == ["Gmail", "Outlook", "네이버 메일"]
-    out = studio.post(f"/drafts/{d['id']}/answer", json={"answer": "Gmail"}, headers=USER).json()
-    assert out["status"] == "ready", out
-    assert out["settings"][0]["scopes"] == [CALENDAR_SCOPE, GMAIL_SCOPE]
-    assert out["spec"]["tools"] == [CALENDAR_TOOL, GMAIL_MESSAGES, GMAIL_READ]
-    assert [n["service"] for n in out["needs"]] == ["Google 캘린더", "Gmail"]
-    assert "추가할 때 Google 계정으로 로그인해요 (캘린더·Gmail 읽기 권한)" in out["summary"]
 
 
 def test_a_draft_from_before_data_sources_must_be_made_again(hub, tmp_path, spy):
@@ -518,41 +592,6 @@ def test_an_older_drafts_table_gets_the_options_column(tmp_path):
     with engine.begin() as c:
         c.execute(text("CREATE TABLE drafts (id VARCHAR(32) PRIMARY KEY, request TEXT)"))
     assert "drafts.options" in add_missing_columns(engine, StudioBase.metadata)
-
-
-@pytest.mark.parametrize(
-    "text, wanted",
-    [
-        (MAIL_ASK, True),
-        ("받은편지함 정리 비서", True),
-        ("안 읽은 메일만 골라 줘", True),
-        ("Check my email every morning", True),
-        ("Gmail 비서", True),
-        ("이메일 쓰는 법을 알려 주는 글쓰기 코치", False),
-        ("업무 메일 작성 도우미", False),
-        ("write an email to my team", False),
-        ("새해 인사 메일 문구를 같이 써 줘", False),
-    ],
-)
-def test_the_mail_rule(text, wanted):
-    assert wants_mail(text) is wanted
-
-
-@pytest.mark.parametrize(
-    "text, wanted",
-    [
-        (CALENDAR_ASK, True),
-        ("오늘 일정 브리핑해 주는 비서", True),
-        ("내 일정에 맞춰 공부 계획을 세워 줘", True),
-        ("Read my calendar every morning", True),
-        ("이번 주 스케줄 정리 도우미", True),
-        ("운동 일정을 짜 주는 코치", False),
-        ("논문을 근거로 홈 트레이닝을 도와줘", False),
-        ("저녁 식단을 함께 돌아봐 주는 코치", False),
-    ],
-)
-def test_the_calendar_rule(text, wanted):
-    assert wants_calendar(text) is wanted
 
 
 def test_the_llm_may_add_text_settings_from_a_fixed_list(hub, tmp_path):

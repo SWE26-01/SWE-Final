@@ -29,7 +29,7 @@ class DraftRow(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     suffix: Mapped[str] = mapped_column(String(8))  # keeps the agent id stable across retries
     question: Mapped[str | None] = mapped_column(String(300))
-    # The choices of a question code asked (compile.gate: which mail service); None for the LLM's.
+    # clarify: the choices the LLM offered with its question (checked like its words), or None.
     options: Mapped[list[str] | None] = mapped_column(default=None)
     reason: Mapped[str | None] = mapped_column(String(300))
     picks: Mapped[dict[str, Any]] = mapped_column(default=dict)  # skills and room the user chose
