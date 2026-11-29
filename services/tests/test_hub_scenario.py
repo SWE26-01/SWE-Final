@@ -192,8 +192,8 @@ def test_the_whole_evening(stack):
     assert scene(found, "plan")["devices"] == ["input_boolean.living_tv"]
 
     # play: the rest, with health's proposal declined on the way.
-    played = hub.post("/scenarios/evening/play?speed=600", headers=USER)
-    assert played.status_code == 200 and played.json()["speed"] == 600
+    played = hub.post("/scenarios/evening/play?speed=36000", headers=USER)
+    assert played.status_code == 200 and played.json()["speed"] == 36000
     wait_for(hub, lambda f: f["status"] == "waiting" and f["current"] == "relax")
     relax = hub.get(f"/inbox?run={run}", headers=USER).json()[-1]
     assert relax["from"] == "health"
@@ -266,7 +266,7 @@ def test_reset_stops_a_play_between_scenes_and_while_waiting(stack):
     wait_for(hub, lambda f: f["status"] == "idle")
     assert [a for a, b in sims(s, "scene")] == ["diet"]  # plan never started
 
-    hub.post("/scenarios/evening/play?speed=600", headers=USER)
+    hub.post("/scenarios/evening/play?speed=36000", headers=USER)
     waiting = wait_for(hub, lambda f: f["status"] == "waiting")
     second = waiting["run"]
     hub.post("/scenarios/evening/reset", headers=USER)

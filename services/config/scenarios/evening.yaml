@@ -4,12 +4,13 @@
 # Each scene asks its lead agents, in order, to act (POST <base>/sim/scene {run, scene, clock}, Bearer
 # SCENARIO_TOKEN, only to HUB_PARTNER_HOSTS). The runner never commands a device: the agents ask the
 # LG Home Agent (`home`), whose exec events tell which devices a scene changed. `wait_for`: the scene
-# waits while that agent's proposal of this run is pending in the Hub inbox. `speed`: story minutes
-# per second between scenes when playing (each pause at least 2 s).
+# waits while that agent's proposal of this run is pending in the Hub inbox. `speed`: how much faster
+# than real time the clock runs between scenes when playing (1200: 20 story minutes a second; each
+# pause at least 2 s; POST .../play?speed= changes it).
 id: evening
 title: 저녁 협업 시나리오
 home: root
-speed: 20
+speed: 1200
 agents: [workout, diet, health]
 
 scenes:

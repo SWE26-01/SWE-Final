@@ -11,8 +11,9 @@ lead each scene (docs/evening-scenario.md 4-5).
   and answer when their A2A flow is done (`{ok, request_id, reason_code, led}`). A scene with
   `wait_for` then waits while that agent's proposal of this run is pending in the inbox (`waiting`),
   and goes on after a person decided (or it expired).
-- play: the remaining scenes, with pauses of story minutes / speed seconds (at least 2 s) between
-  them while the clock runs; reset stops it unless a scene is being played right then.
+- play: the remaining scenes. Between two scenes the clock runs `speed` times faster than real
+  time (a pause of story minutes x 60 / speed seconds, at least 2 s); reset stops it unless a scene
+  is being played right then.
 
 Calls to agents carry `Bearer SCENARIO_TOKEN` and go only to hosts in HUB_PARTNER_HOSTS. Each scene
 lists its flows from the Event Collector (`GET /flows?prefix=<run>-`, flow ids `<run>-<HHMM>` fall
@@ -384,7 +385,7 @@ class Runner:
     async def _pause_until(self, target: int) -> None:
         start = self.minute
         minutes = max(0, target - start)
-        seconds = max(MIN_PAUSE, minutes / self.speed)
+        seconds = max(MIN_PAUSE, minutes * 60 / self.speed)
         began = time.monotonic()
         while True:
             elapsed = time.monotonic() - began
@@ -532,7 +533,9 @@ def register_scenarios(
         await runner.command(kind, speed)
         return await runner.state()
 
-    Speed = Annotated[float | None, Query(gt=0, le=600, description="story minutes per second")]
+    Speed = Annotated[
+        float | None, Query(gt=0, le=36000, description="times faster than real time")
+    ]
 
     @app.post("/scenarios/{scenario_id}/next")
     async def next_scene(scenario_id: str, _: callers.person) -> ScenarioState:

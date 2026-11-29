@@ -47,8 +47,8 @@ class Scenario(_Cfg):
     id: SceneId
     title: Annotated[str, Field(min_length=1, max_length=40)]
     home: AgentRef = Field(default="root", description="the agent whose exec events are devices")
-    speed: Annotated[float, Field(gt=0, le=600)] = Field(
-        default=20, description="story minutes per second while playing"
+    speed: Annotated[float, Field(gt=0, le=36000)] = Field(
+        default=1200, description="how much faster than real time the clock runs while playing"
     )
     agents: list[AgentRef] = Field(min_length=1, description="the agents the scenes involve")
     scenes: list[Scene] = Field(min_length=1)
