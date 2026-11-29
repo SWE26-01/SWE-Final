@@ -1,0 +1,54 @@
+# The home only, linked to the cloud (AWS: infra/aws/README.md). Use scripts/home_up.sh, which runs
+#   docker compose -f docker-compose.yml -f docker-compose.hybrid.yml up -d --build \
+#     agents gateway home-web showcase-web homelink
+# with CLOUD_URL (the CloudFront address, https://dxxxx.cloudfront.net) from .env.
+#
+# Home -> cloud: public HTTPS to $CLOUD_URL/hub, /studio and /collector (CloudFront strips the
+# prefix). Cloud -> home: only through the homelink bridge below, which opens one WebSocket to
+# wss://<CLOUD_URL host>/homelink. Nothing at home is published beyond 127.0.0.1.
+# This file only changes what differs at home; everything else comes from docker-compose.yml.
+
+services:
+  agents:
+    environment:
+      AGENT_HUB_URL: ${CLOUD_URL:?put the CloudFront address in .env (CLOUD_URL)}/hub
+      HUB_URL: ${CLOUD_URL}/hub
+      EVENT_COLLECTOR_URL: ${CLOUD_URL}/collector
+      DEVICE_GATEWAY_URL: http://gateway:8100
+    depends_on: !override [gateway]
+
+  gateway:
+    environment:
+      GATEWAY_HUB_URL: ${CLOUD_URL}/hub  # Hub tokens and device owners come from the cloud Hub
+
+  home-web:
+    build: ./web  # cloud-web, which builds the image in docker-compose.yml, does not run here
+    image: swe-final-web
+    environment:
+      HUB_URL: ${CLOUD_URL}/hub
+      STUDIO_URL: ${CLOUD_URL}/studio
+      COLLECTOR_URL: ${CLOUD_URL}/collector
+      GATEWAY_URL: http://gateway:8100
+    depends_on: !override [gateway]
+
+  showcase-web:
+    build: ./web
+    image: swe-final-web
+    environment:
+      HUB_URL: ${CLOUD_URL}/hub
+      STUDIO_URL: ${CLOUD_URL}/studio
+      COLLECTOR_URL: ${CLOUD_URL}/collector
+      GATEWAY_URL: http://gateway:8100
+    depends_on: !override [gateway]
+
+  # The only way in from the cloud: one outbound WebSocket (services/homelink/bridge.py). It runs
+  # what the cloud relay forwards (root's A2A and card, the runner's /chat with root, the
+  # Gateway's GET /devices) and nothing else. HOME_LINK_TOKEN and CLOUD_URL come from .env.
+  homelink:
+    build: ./services
+    command: ["python", "-m", "homelink.bridge"]
+    env_file: .env
+    environment:
+      HOMELINK_HOSTS: "*=agents,8100=gateway"  # root 19040 and runner 18700 are in `agents`
+    depends_on: [agents, gateway]
+    restart: unless-stopped
