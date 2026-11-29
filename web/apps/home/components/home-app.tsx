@@ -161,37 +161,32 @@ function roomLines(devices: Dev[]) {
     .map(({ d, s }) => `${d.name.replace(/^(거실|침실)\s*/, "")} · ${s.text}`)
 }
 
-/** The home at a glance, the screen's one bright card: LG Home Agent and its two rooms. A room
- * tile turns warm when its light is on. Opens the floor plan. */
+/** The home at a glance: LG Home Agent and what each room is doing. Opens the floor plan. */
 function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
   const root = home.agents.find((a) => a.id === "root")
   const total = home.spaces.reduce((n, s) => n + s.devices.length, 0)
   const on = home.spaces.reduce((n, s) => n + s.devices.filter(isOn).length, 0)
   return (
-    <button type="button" onClick={onOpen} className="grid gap-4 rounded-2xl bg-primary p-4 text-left text-primary-foreground shadow-[0_8px_24px_rgba(37,99,235,0.18)] transition-transform active:scale-[0.99]" aria-label="우리 집 구조도 보기">
+    <button type="button" onClick={onOpen} className="grid gap-3 rounded-2xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 구조도 보기">
       <span className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-[10px] bg-white/15"><House className="size-[18px]" strokeWidth={1.75} /></span>
+        <span className="grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.75} /></span>
         <span className="grid min-w-0 flex-1">
-          <span className="text-base font-medium">{nameOf("root")}</span>
-          <span className="truncate text-xs text-white/75">기기 {total}개 중 {on}개 켜짐 · {root?.connected ? (home.online.root === false ? "응답 없음" : "동작 중") : "연결 안 됨"}</span>
+          <span className="text-[15px] font-medium">{nameOf("root")}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            기기 {total}개 중 {on}개 켜짐 · {root?.connected ? (home.online.root === false ? "응답 없음" : "동작 중") : "연결 안 됨"}
+          </span>
         </span>
-        <span className="flex items-center gap-1 text-xs text-white/80">구조도<ChevronRight className="size-4" strokeWidth={1.75} /></span>
+        <span className="flex items-center gap-0.5 text-xs text-primary">구조도<ChevronRight className="size-4" strokeWidth={1.75} /></span>
       </span>
-      <span className="grid grid-cols-2 gap-2">
+      <span className="grid divide-y rounded-xl bg-muted/60">
         {home.spaces.map((space) => {
           const lit = isLit(space.devices)
-          const Icon = SPACE_ICONS[space.id] ?? House
           const lines = roomLines(space.devices)
           return (
-            <span key={space.id} className={cn("grid content-start gap-2 rounded-xl p-3", lit ? "bg-amber-50 text-amber-950" : "bg-white/12 text-white")}>
-              <span className="flex items-center gap-2 text-sm font-medium">
-                <Icon className="size-4 opacity-70" strokeWidth={1.75} />
-                {spaceName(space.id)}
-                <Lamp className={cn("ml-auto size-4", lit ? "text-amber-500" : "opacity-50")} strokeWidth={1.75} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
-              </span>
-              <span className={cn("grid gap-0.5 text-xs", lit ? "text-amber-900/75" : "text-white/75")}>
-                {lines.length ? lines.map((l) => <span key={l} className="truncate">{l}</span>) : <span>쉬는 중</span>}
-              </span>
+            <span key={space.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
+              <Lamp className={cn("size-4 shrink-0", lit ? "text-amber-500" : "text-muted-foreground/50")} strokeWidth={1.75} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
+              <span className="w-8 shrink-0 font-medium">{spaceName(space.id)}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{lines.length ? lines.join(" · ") : "쉬는 중"}</span>
             </span>
           )
         })}
@@ -466,7 +461,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
             <Button variant="ghost" size="icon" className="relative size-9 text-muted-foreground" onClick={openActivity} aria-label={unseenFlow ? "활동, 새 활동 있음" : "활동"}>
               <Bell strokeWidth={1.75} />{unseenFlow && <i className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
             </Button>
-            <Button className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
+            <Button variant="outline" className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
             {meMenu}
           </Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">

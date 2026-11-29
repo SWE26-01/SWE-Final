@@ -32,10 +32,7 @@ function AgentCard({ agent, onSelect }: { agent: Agent; onSelect: (a: Agent) => 
     <button
       type="button"
       onClick={() => onSelect(agent)}
-      className={cn(
-        "flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-3.5 text-left transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-primary",
-        agent.connected ? tone.tile : "bg-card",
-      )}
+      className="flex min-w-0 flex-col items-start gap-3 rounded-2xl border bg-card p-3.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-primary"
     >
       <span className={cn("grid size-10 place-items-center rounded-xl", tone.icon)}><Icon className="size-5" strokeWidth={1.75} /></span>
       <span className="grid w-full gap-1">
@@ -44,9 +41,9 @@ function AgentCard({ agent, onSelect }: { agent: Agent; onSelect: (a: Agent) => 
       </span>
       <span className="mt-auto flex items-center gap-1.5 text-xs">
         {agent.connected ? (
-          <><i className={cn("size-1.5 rounded-full", tone.dot)} /><span className="text-foreground/80">연결됨</span></>
+          <><i className="size-1.5 rounded-full bg-emerald-500" /><span className="text-muted-foreground">연결됨</span></>
         ) : agent.mine ? (
-          <span className="text-primary">내가 만든 에이전트 · 추가</span>
+          <span className="text-muted-foreground">내가 만든 에이전트 · <span className="text-primary">추가</span></span>
         ) : (
           <span className="text-primary">연결하기</span>
         )}
