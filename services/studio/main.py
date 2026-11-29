@@ -34,8 +34,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import URL, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from common import edge
 from common.cors import allow_dashboards
 from common.db import add_missing_columns, database_url, ensure_database, make_engine
+from common.edge import guard_edge
 from common.logs import hide_tokens_in_server_logs
 from homeconfig import HomeConfig, load_config
 from homeconfig.models import Caller, Role
@@ -169,6 +171,7 @@ def create_app(
 
     app = FastAPI(title="Agent Studio", version="0.1.0", lifespan=lifespan)
     allow_dashboards(app, config)
+    guard_edge(app, edge.STUDIO)  # requests through the cloud edge: allowed routes only
 
     def get_db() -> Iterator[Session]:
         with sessions() as db:

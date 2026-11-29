@@ -28,9 +28,11 @@ from collector.agents import AgentStatus, AgentWatcher
 from collector.events import AgentEvent
 from collector.flows import Flow, StoredEvent, in_time_order, summarize
 from collector.store import EventStore
+from common import edge
 from common.auth import make_auth, ws_caller
 from common.cors import allow_dashboards
 from common.db import database_url
+from common.edge import guard_edge
 from common.hub import Hub, push
 from common.hublink import HubLink, agent_auth, hub_link
 from common.logs import hide_tokens_in_server_logs
@@ -99,6 +101,7 @@ def create_app(
     app = FastAPI(title="Event Collector", lifespan=lifespan)
     hide_tokens_in_server_logs()
     allow_dashboards(app, config)
+    guard_edge(app, edge.COLLECTOR)  # requests through the cloud edge: allowed routes only
 
     @app.get("/health")
     def health() -> dict:
