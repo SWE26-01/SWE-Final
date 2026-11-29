@@ -11,6 +11,7 @@ import { toast } from "sonner"
 
 import { logout, useApi } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
+import { StudioChat } from "@workspace/core/components/studio-chat"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
@@ -27,7 +28,7 @@ import { cn } from "@workspace/ui/lib/utils"
 import { AgentCatalog } from "./agent-catalog"
 import { Conversation, clearConversation } from "./conversation"
 import { FloorPlan } from "./floor-plan"
-import { StudioScreen } from "./studio-screen"
+
 
 const POLL = 4000
 const SEEN_FLOW = "smarthome.seen-flow"
@@ -491,9 +492,12 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
       )}
 
       {screen === "studio" && (
-        <main className="min-h-0 flex-1 overflow-y-auto pt-[max(8px,env(safe-area-inset-top))]">
-          <StudioScreen devices={home.devices} onBack={() => go("hub")} onAdd={(id) => { reload(); go("hub"); open({ agent: id, tab: "connect" }) }} />
-        </main>
+        <StudioChat
+          className="min-h-0 flex-1 pt-[env(safe-area-inset-top)]"
+          devices={home.devices}
+          onBack={() => go("hub")}
+          onAdd={(id) => { reload(); go("hub"); open({ agent: id, tab: "connect" }) }}
+        />
       )}
 
       {screen === "home" && (
