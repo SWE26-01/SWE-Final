@@ -117,9 +117,9 @@ Vercel에서는 두 앱의 도메인이 달라서 로그인도 앱마다 따로�
 | | 공간 선택 | 자동 / 거실 / 침실. 고른 공간은 LLM이 바꿀 수 없다 | `GET hub/spaces` |
 | | 예시 | 예시 문장을 눌러서 채운다 | |
 | 2. 만들기 | 진행 표시 | 입력 안전 검사 → LLM 양식 채우기 → 규칙·지침 만들기 → 도구 잠금 검사 | |
-| 2-1. 종류 결정 | 루틴 / 대화형 | "밤 10시 반에 침실 조명 꺼 줘"처럼 시각과 켜기·끄기 기기가 있으면 **루틴 에이전트**(기기를 갖지 않고 정한 시각에 LG Home Agent에게 부탁, `request:<기기>` 권한만). 그 밖의 요청(운동 코치, 식단 돌아보기 …)은 **대화형 에이전트**(LLM이 쓴 한 줄 지침, 기기·권한 없음). 사람 자신의 일정·캘린더나 메일을 말하면(코드 규칙, LLM이 아님) 비서에 그 읽기 전용 범위만 요청하는 Google 로그인 설정과 읽기 전용 도구가 붙는다(캘린더 `google_calendar_events`, Gmail `gmail_messages`·`gmail_read`). 연결할 수 없는 외부 서비스(Slack, 카카오톡, Notion, 웹 검색, 뉴스 …)가 필요한 요청은 읽는 척하는 비서 대신 `unsupported`. 기기를 맡는 에이전트는 만들지 않는다("기기는 LG Home Agent가 맡아요") | |
+| 2-1. 종류 결정 | 루틴 / 대화형 | "밤 10시 반에 침실 조명 꺼 줘"처럼 시각과 켜기·끄기 기기가 있으면 **루틴 에이전트**(기기를 갖지 않고 정한 시각에 LG Home Agent에게 부탁, `request:<기기>` 권한만). 그 밖의 요청(운동 코치, 식단 돌아보기 …)은 **대화형 에이전트**(LLM이 쓴 한 줄 지침, 기기·권한 없음). 비서가 쓸 데이터는 LLM이 정해진 목록(`calendar.read` 일정 보기, `calendar.write` 일정 만들기, `gmail.read` Gmail 읽기)에서만 고르고, 코드가 그만큼의 범위를 요청하는 Google 로그인 설정과 도구를 붙인다(`google_calendar_events`, 사람이 좋다고 한 뒤에만 쓰는 `google_calendar_create_event`, `gmail_messages`·`gmail_read`). 연결할 수 없는 외부 서비스(Outlook, Slack, 카카오톡, Notion, 웹 검색, 뉴스 …)가 필요한 요청은 LLM이 빠진 것의 이름을 말하는 `unsupported`이고, 읽는 척하는 비서는 만들지 않는다. 기기를 맡는 에이전트는 만들지 않는다("기기는 LG Home Agent가 맡아요") | |
 | 3. 결과 | 막힘 (`blocked`) | `rm -rf`, `sudo`, 프롬프트 인젝션 같은 위험한 내용은 LLM에 보내지 않는다 | |
-| | 질문 (`clarify`) | Studio가 묻고, 사람이 답하면 다시 만든다. 메일 서비스를 말하지 않은 메일 요청은 LLM 전에 "어떤 메일을 확인할까요?"와 `options`(Gmail, Outlook, 네이버 메일)를 준다: Gmail만 연결되고 다른 답은 `unsupported` | `POST studio/drafts/{id}/answer` |
+| | 질문 (`clarify`) | Studio(LLM)가 묻고, 사람이 답하면 LLM이 원래 요청과 그 질문으로 다시 판단한다. 메일 서비스를 말하지 않은 메일 요청이면 "어떤 메일을 확인할까요?" 같은 질문과 LLM이 쓴 `options`(예: Gmail, Outlook, 네이버 메일)를 준다: Gmail만 연결되고 다른 답은 `unsupported` | `POST studio/drafts/{id}/answer` |
 | | 지원 안 함 / 실패 | 명령 실행, 파일, 결제·구매, 다른 집 제어, 기기 소유, 해로운 일은 거절한다(`unsupported`). 만들다 실패하면 `invalid`·`failed` | |
 | | 승인 대기 (`ready`) | 요약(대화형이면 지침 줄마다, 하는 일·못 하는 일·가진 도구), 연결할 때 요청할 권한, 필요한 로그인(`needs`: Google 로그인과 읽기 전용 범위, 이유), 에이전트 정의(안전 검사 통과) | |
 | 4. 승인 | 승인하고 등록 | 확인 모달 후 등록한다. Hub가 AWS 실행기(`runtime`)에 바로 배포해서 공개 링크 `<CLOUD_URL>/agents/<id>`, Agent Card 주소, A2A 주소가 나온다. 등록된 에이전트는 **만든 사람만** 본다 | `POST studio/drafts/{id}/approve` |

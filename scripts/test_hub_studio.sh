@@ -8,8 +8,9 @@
 # --local uses the offline keyword filler unless STUDIO_LLM=langchain (then OPENROUTER_API_KEY).
 # Python: $PYTHON, else services/.venv, else python3 (needs `pip install -e "services[dev]"`).
 # Studio makes routines (a time and an on/off device: it asks LG Home Agent, which owns every
-# device) and assistants (chat; a calendar or Gmail request adds the Google login with that
-# read-only scope; a mail request first asks which mail service), never device owners.
+# device) and assistants (chat; the LLM picks the data sources, Google Calendar to read or to make
+# events and Gmail to read, and code adds the Google login with exactly those scopes; a mail
+# request first asks which mail service), never device owners.
 # What it changes is undone at the end: its agents are disconnected and removed.
 # Exit code 0 only when every check passes.
 set -euo pipefail
@@ -126,17 +127,21 @@ calendar_draft=$(jq -r .id <<<"$resp") calendar=$(jq -r .agent_id <<<"$resp")
 expect "...and says the agent needs a Google login for the calendar" \
   '.needs == [{kind: "login", provider: "google", service: "Google 캘린더", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], why: .needs[0].why}]' 201
 call POST "$STUDIO/drafts" "$USER_T" "$(json request "$MAIL")"
-expect "a mail request first asks which mail service (no LLM call)" \
-  '.status == "clarify" and .options == ["Gmail", "Outlook", "네이버 메일"] and .attempts == 0 and .needs == []' 201
+expect "a mail request first asks which mail service, with choices" \
+  '.status == "clarify" and (.options | length >= 2) and (.options | any(test("Gmail"))) and .needs == []' 201
 call POST "$STUDIO/drafts/$(jq -r .id <<<"$resp")/answer" "$USER_T" "$(json answer 'Gmail')"
 expect "Gmail: a read-only Gmail assistant that needs a Google login with gmail.readonly only" \
   '.status == "ready" and .spec.tools == ["gmail_messages", "gmail_read"] and .settings[0].scopes == ["https://www.googleapis.com/auth/gmail.readonly"] and .needs[0].service == "Gmail"' 200
 call POST "$STUDIO/drafts" "$USER_T" "$(json request "$MAIL")"
 call POST "$STUDIO/drafts/$(jq -r .id <<<"$resp")/answer" "$USER_T" "$(json answer 'Outlook')"
-expect "only Gmail connects" '.status == "unsupported" and (.reason | startswith("아직 Gmail만"))' 200
+expect "only Gmail connects (Outlook is unsupported, with a reason)" \
+  '.status == "unsupported" and (.reason | length > 0) and .files == {}' 200
 call POST "$STUDIO/drafts" "$USER_T" "$(json request '슬랙 채널 메시지를 요약해 주는 에이전트 만들어 줘')"
-expect "a service Studio cannot connect is unsupported, never pretended" \
-  '.status == "unsupported" and (.reason | contains("Slack")) and .files == {}' 201
+expect "a service Studio cannot connect is unsupported and named, never pretended" \
+  '.status == "unsupported" and (.reason | test("Slack|슬랙")) and .files == {}' 201
+call POST "$STUDIO/drafts" "$USER_T" "$(json request '구글캘린더 확인하고 일정 만드는 에이전트')"
+expect "making calendar events: calendar.events and the create tool, made only after a yes" \
+  '.status == "ready" and .settings[0].scopes == ["https://www.googleapis.com/auth/calendar.events"] and .spec.tools == ["google_calendar_events", "google_calendar_create_event"] and (.files["AGENTS.md"] | contains("says yes"))' 201
 call GET "$STUDIO/drafts/$routine_draft/files" "$RUNTIME_T"
 expect "the runtime gets no files of a draft that is not approved" 'true' 409
 
