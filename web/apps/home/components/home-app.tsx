@@ -4,7 +4,7 @@
 // to it, the catalog to find more, and Studio to make one) and 채팅 (one conversation with LG Home
 // Agent, which hands questions on to the agent that fits, plus what the agents tell and propose).
 // Devices are read only here: only a device's owning agent commands it (the Gateway checks).
-import { Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Sun, Trash2, User } from "lucide-react"
+import { Bell, ChevronLeft, ChevronRight, House, Lamp, LayoutGrid, Lock, LogOut, MessageCircle, Moon, Plus, Search, Sun, Trash2, User } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -13,7 +13,6 @@ import { logout, useApi } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
 import { StudioChat } from "@workspace/core/components/studio-chat"
 import { LogoMark } from "@workspace/core/components/logo"
-import { motion, rise } from "@workspace/core/components/motion"
 import { MakeAgentCard } from "@workspace/core/components/make-agent-card"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
@@ -30,7 +29,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentCatalog } from "./agent-catalog"
 import { Conversation, clearConversation } from "./conversation"
-import { FloorPlan } from "./floor-plan"
+import { ConnectedAgents, HubTile } from "./hub"
 
 
 const POLL = 4000
@@ -41,7 +40,7 @@ const SEEN_INBOX = "smarthome.seen-inbox"
 // moves the line to now.
 const CHAT_FROM = "smarthome.chat-from"
 
-export type Screen = "hub" | "chat" | "studio" | "home" | "profile"
+export type Screen = "hub" | "agents" | "chat" | "studio" | "home" | "profile"
 type Dev = {
   entity: string; kind: string | null; owner: string | null; space: string; name: string
   state?: string; attributes?: Device["attributes"]; last_changed?: string
@@ -66,7 +65,6 @@ function writeKey(key: string, value: string) {
 }
 
 const isOn = (d: Dev) => d.state === "on"
-const isLit = (devices: Dev[]) => devices.some((d) => d.kind === "light" && d.state === "on")
 
 /** The newest message, for the unread dot. */
 const newestOf = (items?: InboxItem[] | null) =>
@@ -159,50 +157,6 @@ function DeviceRow({ device, home, onClick }: { device: Dev; home: Home; onClick
       right={<span className={cn("shrink-0 text-sm", s.on ? "text-foreground" : "text-muted-foreground")}>{s.text}</span>}
       onClick={onClick}
     />
-  )
-}
-
-/** What a room is doing now, in a few words: the devices that are not resting. */
-function roomLines(devices: Dev[]) {
-  return devices
-    .filter((d) => d.kind !== "light")
-    .map((d) => ({ d, s: stateOf(d.kind, d.state, d.attributes) }))
-    .filter(({ d, s }) => s.on || d.kind === "ac_temperature")
-    .slice(0, 3)
-    .map(({ d, s }) => `${d.name.replace(/^(거실|침실)\s*/, "")} · ${s.text}`)
-}
-
-/** The home at a glance: LG Home Agent and what each room is doing. Opens the floor plan. */
-function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
-  const root = home.agents.find((a) => a.id === "root")
-  const total = home.spaces.reduce((n, s) => n + s.devices.length, 0)
-  const on = home.spaces.reduce((n, s) => n + s.devices.filter(isOn).length, 0)
-  return (
-    <button type="button" onClick={onOpen} className="grid w-full gap-3 rounded-2xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 구조도 보기">
-      <span className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.75} /></span>
-        <span className="grid min-w-0 flex-1">
-          <span className="text-[15px] font-medium">{nameOf("root")}</span>
-          <span className="truncate text-xs text-muted-foreground">
-            기기 {total}개 중 {on}개 켜짐 · {root?.connected ? (home.online.root === false ? "응답 없음" : "동작 중") : "연결 안 됨"}
-          </span>
-        </span>
-        <span className="flex items-center gap-0.5 text-xs text-primary">구조도<ChevronRight className="size-4" strokeWidth={1.75} /></span>
-      </span>
-      <span className="grid divide-y rounded-xl bg-muted/60">
-        {home.spaces.map((space) => {
-          const lit = isLit(space.devices)
-          const lines = roomLines(space.devices)
-          return (
-            <span key={space.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-              <Lamp className={cn("size-4 shrink-0", lit ? "text-amber-500" : "text-muted-foreground/50")} strokeWidth={1.75} aria-label={lit ? "조명 켜짐" : "조명 꺼짐"} />
-              <span className="w-8 shrink-0 font-medium">{spaceName(space.id)}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{lines.length ? lines.join(" · ") : "쉬는 중"}</span>
-            </span>
-          )
-        })}
-      </span>
-    </button>
   )
 }
 
@@ -334,7 +288,7 @@ function Me_({ me, onProfile, onHome, onActivity }: { me: Me | null; onProfile: 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuItem onClick={onProfile}><User />내 정보</DropdownMenuItem>
-        <DropdownMenuItem onClick={onHome}><House />공간과 기기</DropdownMenuItem>
+        <DropdownMenuItem onClick={onHome}><House />기기 관리</DropdownMenuItem>
         <DropdownMenuItem onClick={onActivity}><Bell />활동</DropdownMenuItem>
         <DropdownMenuItem onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>{resolvedTheme === "dark" ? <Sun /> : <Moon />}{resolvedTheme === "dark" ? "라이트 모드" : "다크 모드"}</DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -361,6 +315,8 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
 
   const [screen, setScreen] = useState<Screen>(initialScreen)
   const [query, setQuery] = useState("")
+  const [connectedOnly, setConnectedOnly] = useState(false) // the agents screen: only the connected ones
+  const [searching, setSearching] = useState(false) // opened from 에이전트 검색: the search box takes focus
   const [spaceId, setSpaceId] = useState<string | null>(null)
   const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(initialAgent ?? null)
   const [device, setDevice] = useState<string | null>(null)
@@ -500,17 +456,46 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
           </Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             <div className="grid gap-6">
-              {loading ? <Skeleton className="h-40 rounded-2xl" /> : <motion.div {...rise(0)}><HomeCard home={home} onOpen={() => go("home")} /></motion.div>}
+              <div className="grid grid-cols-2 gap-3">
+                <HubTile
+                  index={0}
+                  icon={Search}
+                  tint="bg-primary/10 text-primary"
+                  title="에이전트 검색"
+                  line={agents.data ? `에이전트 ${agents.data.filter((a) => !a.removed && a.id !== "root").length}개 둘러보기` : "에이전트 둘러보기"}
+                  onClick={() => { setConnectedOnly(false); setSearching(true); go("agents") }}
+                />
+                <HubTile
+                  index={1}
+                  icon={Lamp}
+                  tint="bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  title="기기 관리"
+                  line={loading ? "우리 집 기기" : `기기 ${home.spaces.reduce((n, sp) => n + sp.devices.length, 0)}개 · ${home.spaces.reduce((n, sp) => n + sp.devices.filter(isOn).length, 0)}개 켜짐`}
+                  onClick={() => go("home")}
+                />
+              </div>
+              <ConnectedAgents agents={agents.data} onOpen={(a) => open({ agent: a.id })} onMore={() => { setConnectedOnly(true); setSearching(false); go("agents") }} />
               <MakeAgentCard onOpen={() => go("studio")} />
-              <AgentCatalog
-                agents={agents.data}
-                error={agents.error}
-                onRetry={agents.reload}
-                query={query}
-                onQuery={setQuery}
-                onSelect={(a) => open({ agent: a.id, tab: a.connected || a.abilities?.length ? undefined : "connect" })}
-              />
             </div>
+          </main>
+        </>
+      )}
+
+      {screen === "agents" && (
+        <>
+          <Header title="에이전트" back={() => go("hub")}>{meMenu}</Header>
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+            <AgentCatalog
+              agents={agents.data}
+              error={agents.error}
+              onRetry={agents.reload}
+              query={query}
+              onQuery={setQuery}
+              connectedOnly={connectedOnly}
+              onConnectedOnly={setConnectedOnly}
+              autoFocus={searching}
+              onSelect={(a) => open({ agent: a.id, tab: a.connected || a.abilities?.length ? undefined : "connect" })}
+            />
           </main>
         </>
       )}
@@ -536,7 +521,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
 
       {screen === "home" && (
         <>
-          <Header title={spaceId ? spaceName(spaceId) : "우리 집"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
+          <Header title={spaceId ? spaceName(spaceId) : "기기 관리"} back={() => (spaceId ? setSpaceId(null) : go("hub"))}>{meMenu}</Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             {loading ? (
               <div className="grid gap-3">{[0, 1].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>
@@ -544,7 +529,6 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
               <SpaceView home={home} spaceId={spaceId} open={open} />
             ) : (
               <div className="grid gap-6">
-                <FloorPlan spaces={home.spaces} onDevice={(entity) => open({ device: entity })} />
                 <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
                   <span className="grid size-9 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.75} /></span>
                   <span className="grid min-w-0 flex-1">
