@@ -59,7 +59,8 @@ TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         ("health", "glucose", "건강", "혈당"),
-        ("혈당", "심박", "스트레스", "수면", "건강", "잠을", "잠이", "피곤"),
+        ("혈당", "심박", "스트레스", "수면", "건강", "잠을", "잠이", "피곤", "몸 상태", "몸상태",
+         "컨디션", "피로"),
     ),
     (
         ("calendar", "schedule", "일정", "캘린더"),
@@ -282,7 +283,9 @@ class Router:
             json={
                 "model": self.model,
                 "temperature": 0,
-                "max_tokens": 120,
+                # Korean reasons take many tokens: 120 cut the JSON off mid-way (finish_reason
+                # "length"), and every route fell back to the keywords.
+                "max_tokens": 400,
                 "messages": [
                     {"role": "system", "content": SYSTEM},
                     {"role": "user", "content": prompt(message, candidates, hint)},
@@ -303,18 +306,23 @@ def prompt(message: str, candidates: list[Candidate], hint: str | None) -> str:
     if hint is not None:
         named = next((c.label for c in candidates if c.id == hint), "LG Home Agent (root)")
         lines.append(
-            f"Conversation: the person was just talking with {named}; keep it unless the new "
-            "message is clearly for someone else."
+            f"Conversation: the previous message was answered by {named}. Keep it only for a "
+            "follow-up that names no topic of its own (e.g. '그럼 내일은?'); a message about "
+            "another agent's topic goes to that agent."
         )
     lines.append("Message: " + message)
     return "\n".join(lines)
 
 
 def parse(content: str, ids: set[str]) -> tuple[str, str | None]:
-    """The LLM's {"agent", "reason"}: the agent must be one of `ids`."""
+    """The LLM's {"agent", "reason"}: the agent must be one of `ids`. An answer cut off after
+    the agent (no closing brace) still names it."""
     found = re.search(r"\{.*\}", content, re.DOTALL)
     if found is None:
-        raise RouterError("no JSON object")
+        cut = re.search(r'"agent"\s*:\s*"([^"]+)"', content)
+        if cut is None or cut.group(1).strip() not in ids:
+            raise RouterError("no JSON object")
+        return cut.group(1).strip(), None
     try:
         data = json.loads(found.group(0))
     except ValueError:

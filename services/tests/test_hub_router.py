@@ -463,7 +463,10 @@ def test_a_follow_up_stays_with_the_same_agent():
         say(hub, HUNGRY)
         assert "Conversation:" not in llm.prompt
         say(hub, "다른 건 없어?")
-        assert "just talking with diet" in llm.prompt and "clearly for someone else" in llm.prompt
+        assert (
+            "answered by diet" in llm.prompt
+            and "another agent's topic goes to that agent" in llm.prompt
+        )
 
 
 def test_the_hint_lasts_fifteen_minutes():
@@ -624,3 +627,35 @@ def test_router_settings_come_from_the_environment():
     default = HubOptions.from_env({})
     assert default.router is True and default.router_model == "anthropic/claude-haiku-5.5"
     assert default.router_base_url == "https://openrouter.ai/api/v1"
+
+
+def test_an_answer_cut_off_after_the_agent_still_routes():
+    """Production 2026-11-29: Korean reasons hit max_tokens and the JSON was cut off mid-reason,
+    so every route fell back to the keywords."""
+    from agenthub.router import RouterError, parse
+
+    assert parse('{"agent": "health", "reason": "몸 상태를 묻는', {"root", "health"}) == (
+        "health",
+        None,
+    )
+    with pytest.raises(RouterError):
+        parse('{"agent": "nobody", "reason": "', {"root", "health"})
+
+
+def test_keywords_send_a_body_question_to_health_even_after_diet():
+    agents = [
+        Candidate(
+            id="diet",
+            name="diet",
+            description="식사 기록과 메뉴 추천",
+            skills=(Skill("Meal balance"),),
+        ),
+        Candidate(
+            id="health",
+            name="health",
+            description="혈당 심박 수면 스트레스",
+            skills=(Skill("Health summary"),),
+        ),
+    ]
+    assert keywords("요즘 내 몸 상태 어때?", agents, hint="diet").agent == "health"
+    assert keywords("그럼 내일은?", agents, hint="diet").agent == "diet"
