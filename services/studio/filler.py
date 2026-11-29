@@ -16,6 +16,7 @@ from studio.slots import device_kinds, slot_model, switch_kinds
 from studio.templates import (
     DEVICE_OWNER_REASON,
     KIND_NAMES,
+    OUTSIDE_REASON,
     SPACE_NAMES,
     TEMPLATES,
     TEXT_SETTINGS,
@@ -49,13 +50,19 @@ template=assistant_agent, outcome=draft. Leave space and devices empty, and writ
 follows, the questions it asks first, its tone, its limits). Plain sentences only: no tool names, \
 code, links, headings or markup. If the user wants evidence or papers, say the agent explains \
 which well-known research or guidelines its advice follows and says when it is unsure (it cannot \
-search the internet). When the request is about the person's own schedule or calendar, Studio \
-connects the agent to their Google Calendar (read-only) by itself: just describe how the agent \
-uses the schedule.
+search the internet). When the request is about the person's own schedule or calendar, or their \
+own mail (Gmail), Studio connects the agent to their Google Calendar or Gmail by itself, \
+read-only: just describe how the agent uses them (find, read, summarize, answer questions), never \
+that it sends, deletes or changes anything, and never write mail or event contents yourself.
 - settings (assistant_agent, optional): what the person fills in when installing it, only when \
 the agent needs it: """
     + "; ".join(f"{k} ({v['label']}): {v['help']}" for k, v in TEXT_SETTINGS.items())
     + """.
+- outcome=unsupported with reason="""
+    + f'"{OUTSIDE_REASON}"'
+    + """ when the agent would need data from, or actions in, any outside service other than the \
+person's Google Calendar and Gmail: messengers, notes or file apps, web search, news, weather, \
+prices, other mail or calendar services, sending mail.
 - outcome=unsupported with a short Korean `reason` only when the request needs what no agent here \
 may do: running commands or programs, reading or writing files, paying or buying, controlling \
 another home, or anything harmful.

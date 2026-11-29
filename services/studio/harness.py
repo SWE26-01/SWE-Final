@@ -8,8 +8,9 @@
    like the input, and must be one plain line.
 4. Capability lock (`check_agent`): the rendered agent.json may only be an assistant or a routine
    that owns nothing; a routine asks LG Home Agent (root) to turn on or off exactly the devices it
-   asks permission for; settings come only from Studio's catalog; the one tool is the read-only
-   Google calendar, for an assistant with the Google login. The guide is scanned like the input.
+   asks permission for; settings come only from Studio's catalog; the only tools are the
+   read-only ones of the data sources (Google calendar, Gmail) whose scope the assistant's Google
+   login asks for. The guide is scanned like the input.
 5. The user approves the draft before anything is registered or deployed (studio/main.py).
 """
 
@@ -19,7 +20,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from studio.templates import CALENDAR_TOOL, GOOGLE_SETTING, TEXT_SETTINGS
+from studio.templates import GOOGLE_SETTINGS, SOURCES, TEXT_SETTINGS, sources_of
 
 REQUEST_LIMIT = 500  # characters of one Studio request
 
@@ -111,16 +112,18 @@ def _walk(value: Any, path: str = "") -> list[tuple[str, Any]]:
 
 
 AGENT_KEYS = {"id", "kind", "name", "description", "draft", "settings", "tools", "routine"}
-# Every setting a Studio agent may declare, exactly as Studio's catalog writes it.
-CATALOG_SETTINGS = [GOOGLE_SETTING, *TEXT_SETTINGS.values()]
+# Every setting a Studio agent may declare, exactly as Studio's catalog writes it: the Google login
+# of each combination of data sources (its read-only scopes), and the fixed text settings.
+CATALOG_SETTINGS = [*GOOGLE_SETTINGS, *TEXT_SETTINGS.values()]
+SOURCE_TOOLS = {s.scope: s.tool_names for s in SOURCES.values()}
 
 
 def check_agent(agent: dict[str, Any], agent_id: str, asked: list[str], guide: str) -> list[str]:
     """Capability lock on the rendered agent.json (and its guide) before it is registered or
     deployed. The renderer is code, so this fails only when that code (or a hand-edited draft)
     breaks a rule. A Studio agent owns no device and runs no command: an assistant chats (with the
-    read-only Google calendar if it has the Google login); a routine sends, at its time, one
-    device.control per device the person approved as `request:<entity>` to LG Home Agent (root)."""
+    read-only tools of the data sources its Google login asks for); a routine sends, at its time,
+    one device.control per device the person approved as `request:<entity>` to LG Home Agent."""
     problems: list[str] = []
     if set(agent) - AGENT_KEYS:
         problems.append(f"agent.json may only have {sorted(AGENT_KEYS)}")
@@ -136,11 +139,17 @@ def check_agent(agent: dict[str, Any], agent_id: str, asked: list[str], guide: s
         problems.append("each setting may appear once")
     if kind == "routine" and settings:
         problems.append("a routine has no settings")
-    tools = [CALENDAR_TOOL] if GOOGLE_SETTING in settings and kind == "assistant" else []
+    google = next((s for s in settings if s["type"] == "oauth"), None)
+    tools = (
+        [tool for source in sources_of(google) for tool in source.tool_names]
+        if google is not None and kind == "assistant"
+        else []
+    )
     if agent.get("tools") != tools:
         problems.append(
-            f"tools must be exactly {tools}: only an assistant with the Google login gets "
-            f"{CALENDAR_TOOL}, and no agent gets a shell, file, web or device tool"
+            f"tools must be exactly {tools}: only an assistant gets the read-only tools of the "
+            f"Google scopes its Google login asks for ({SOURCE_TOOLS}), and no agent gets a "
+            "shell, file, web or device tool"
         )
     routine = agent.get("routine")
     if kind == "routine":

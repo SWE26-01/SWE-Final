@@ -2,7 +2,9 @@
 approves and Studio registers in the Agent Hub, which deploys it to the runtime.
 
 POST /drafts runs "structure first, then fill in" (each step is in its own module):
-1. input guard (harness.check_request): dangerous commands or injection -> `blocked`, no LLM call
+1. input guard (harness.check_request): dangerous commands or injection -> `blocked`, no LLM call;
+   then code's own rules (compile.gate), also before any LLM call: which mail service (`clarify`
+   with `options`), or `unsupported` for an outside service Studio cannot connect
 2. fill the slots (filler.py): LangChain structured output, or the offline keyword filler
 3. compile (compile.py): a runtime-neutral AgentSpec, a routine or an assistant. Studio agents own
    no device; a request that needs one is `unsupported` (LG Home Agent owns every device).
@@ -45,14 +47,24 @@ from common.edge import guard_edge
 from common.logs import hide_tokens_in_server_logs
 from homeconfig import HomeConfig, load_config
 from homeconfig.models import Caller, Role
-from studio.compile import AgentSpec, Picks, apply_picks, compile_spec, summarize
+from studio.compile import (
+    AgentSpec,
+    Picks,
+    apply_picks,
+    compile_spec,
+    gate,
+    login_needs,
+    mail_answer,
+    outdated,
+    summarize,
+)
 from studio.filler import Filler, LangChainFiller, RuleFiller
 from studio.harness import REQUEST_LIMIT, check_request, check_text
 from studio.hubclient import HubClient, HubError
 from studio.runtime import CARD_PATH, RunnerRuntime, Runtime, choose_runtime
 from studio.slots import Slots
 from studio.store import Base, DraftRow, now
-from studio.templates import TEMPLATES
+from studio.templates import MAIL_QUESTION, TEMPLATES
 
 log = logging.getLogger("studio")
 
@@ -98,6 +110,9 @@ class DraftOut(BaseModel):
     filler: str
     attempts: int
     question: str | None
+    options: list[str] | None = Field(
+        default=None, description="clarify: the choices of a question Studio's code asked"
+    )
     reason: str | None
     findings: list[FindingOut]
     errors: list[str]
@@ -106,6 +121,11 @@ class DraftOut(BaseModel):
     permissions: list[str]
     settings: list[dict[str, Any]] = Field(
         default_factory=list, description="what the person fills in when connecting it"
+    )
+    needs: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="what the person does before it works: [{kind: login, provider: google, "
+        "service, scopes, why}], one per data source",
     )
     agent_id: str | None
     port: int | None
@@ -138,6 +158,7 @@ def _out(row: DraftRow) -> DraftOut:
         filler=row.filler,
         attempts=row.attempts,
         question=row.question,
+        options=row.options,
         reason=row.reason,
         findings=[FindingOut(**f) for f in row.findings],
         errors=row.errors,
@@ -145,6 +166,7 @@ def _out(row: DraftRow) -> DraftOut:
         summary=row.summary,
         permissions=(row.spec or {}).get("permissions", []),
         settings=(row.spec or {}).get("settings", []),
+        needs=login_needs((row.spec or {}).get("settings", [])),
         agent_id=row.agent_id,
         port=row.port,
         spec=row.spec,
@@ -257,14 +279,21 @@ def create_app(
         """A Hub account: sees only its own drafts. Config callers see all of them."""
         return who.id not in config.callers
 
-    def run_pipeline(db: Session, row: DraftRow) -> None:
+    def run_pipeline(db: Session, row: DraftRow, answered: str | None = None) -> None:
+        """`answered`: the question Studio's code asked and the person just answered."""
         row.findings = [asdict(f) for f in check_request(row.request)]
         row.errors, row.warnings, row.summary, row.files = [], [], [], {}
         row.slots = row.spec = row.question = row.reason = row.agent_id = row.port = None
+        row.options = None
         row.attempts = 0
         row.updated_at = now()
         if row.findings:
             row.status = "blocked"  # nothing reaches the LLM
+            return
+        early = gate(row.request, answered)  # code's rules: which mail, outside services
+        if early is not None:
+            row.status, row.question, row.reason = early.status, early.question, early.reason
+            row.options = list(early.options) if early.options else None
             return
         picks = Picks.model_validate(row.picks or {})
         feedback: list[str] = []
@@ -378,8 +407,16 @@ def create_app(
         row = find_draft(db, draft_id, who)
         if row.status != "clarify":
             raise _problem(409, "NOT_ASKING", f"draft {draft_id} is {row.status}, not clarify")
-        row.request = "\n".join(filter(None, [row.request, body.answer.strip()]))[:REQUEST_LIMIT]
-        run_pipeline(db, row)
+        asked = row.question if row.options else None  # a question code asked, with choices
+        answer = body.answer.strip()
+        if not answer:
+            raise _problem(422, "EMPTY", "write an answer")
+        if asked == MAIL_QUESTION:
+            answer = mail_answer(answer)  # "구글" picks Gmail like the button does
+        # The answer goes on its own line and always fits: the request gives way, not the answer.
+        kept = row.request[: max(REQUEST_LIMIT - len(answer) - 1, 0)]
+        row.request = "\n".join(filter(None, [kept, answer]))[:REQUEST_LIMIT]
+        run_pipeline(db, row, asked)
         db.commit()
         return _out(row)
 
@@ -392,7 +429,9 @@ def create_app(
         if row.status != "ready" or row.spec is None:
             raise _problem(409, "NOT_READY", f"draft {draft_id} is {row.status}, not ready")
         spec = AgentSpec.model_validate(row.spec)
-        if spec.template not in TEMPLATES:  # a draft from before room agents were dropped
+        # A draft from before room agents were dropped, or before data sources (a Google login
+        # without scopes): the capability lock would refuse it anyway.
+        if spec.template not in TEMPLATES or outdated(spec):
             raise _problem(
                 409, "OUTDATED", "이 초안은 예전 방식으로 만들어졌어요. 요청을 다시 보내 주세요"
             )

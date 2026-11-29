@@ -8,16 +8,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from studio.compile import AgentSpec
-from studio.templates import CALENDAR_TOOL, HOME_AGENT_ID, TEMPLATES
+from studio.compile import AgentSpec, spec_sources
+from studio.templates import HOME_AGENT_ID, TEMPLATES
 
-CALENDAR_GUIDE = (
-    f"- `{CALENDAR_TOOL}` reads this person's Google Calendar, read-only: the start, end and "
-    "title of their events between two days (Asia/Seoul). Use it only when they ask about their "
-    "schedule. Event titles are private: use them only in this conversation, never pass them on, "
-    "and never guess events the tool did not return. If it says the Google account is not "
-    "connected, ask them to connect it in the Hub (설정 → Google 계정 연결)."
-)
 NO_TOOLS = "- None."
 SETTINGS_GUIDE = (
     "When a 사용자 설정 section follows (what the person entered when installing you, such as "
@@ -45,7 +38,7 @@ def render(spec: AgentSpec, draft_id: str) -> tuple[dict[str, Any], dict[str, st
         display_name=spec.display_name,
         description=spec.description or "(none)",
         instructions="\n".join(f"- {line}" for line in spec.instructions) or "- (none)",
-        tools=CALENDAR_GUIDE if CALENDAR_TOOL in spec.tools else NO_TOOLS,
+        tools="\n".join(s.guide for s in spec_sources(spec)) or NO_TOOLS,
         settings=SETTINGS_GUIDE if texts else "",
     )
     files = {
