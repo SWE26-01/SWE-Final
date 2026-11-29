@@ -20,6 +20,9 @@
 | `health` | 건강 에이전트 | 클라우드(partners) | 9103 | 심박, 수면, 스트레스, 혈당 |
 
 클라우드 에이전트 3개는 Python `a2a-sdk` 1.2.2로 만든다(집의 TypeScript 에이전트와 다른 프레임워크). 카드 `name`은 id와 같다.
+가진 데이터는 가상의 사람 한 명의 기록 파일(`partners/data/<agent>/`의 CSV·JSON)이다. 사람은 Hub를 통해 자기 기록을 읽고 쓸 수 있고
+(카드 스킬 `<agent>.records.read`·`<agent>.records.write`, spec 3절 `records.*`, 또는 "내 혈당 기록 보여줘" 같은 대화),
+다른 에이전트에게는 결론 필드만 간다. 시나리오 중 쓴 기록은 `/sim/reset`이 처음 파일로 되돌린다.
 
 ## 2. 집 기기 (모두 `root` 소유, `services/config/devices.yaml`)
 
@@ -124,7 +127,7 @@ type InboxItem = {
 | 메서드 | 경로 | 인증 | 설명 |
 |---|---|---|---|
 | GET | `/.well-known/agent-card.json` | 없음 | 카드 |
-| POST | `/a2a/v1` | Bearer(에이전트 토큰 또는 `hub_key`) | A2A JSON-RPC |
+| POST | `/a2a/v1` | Bearer(에이전트 토큰 또는 `hub_key`) | A2A JSON-RPC. `hub_key`(사람 대신 Hub)만 `user.decision`, `records.*`, 대화(TextPart)를 보낼 수 있다 |
 | POST / DELETE | `/hub/connection` | 본문의 토큰을 Hub로 확인 / Bearer `hub_key` | 토큰 전달·회수 |
 | POST | `/sim/reset {run}` | Bearer `SCENARIO_TOKEN` | 시나리오 처음으로 |
 | POST | `/sim/scene {run, scene, clock}` | Bearer `SCENARIO_TOKEN` | 그 장면을 이끄는 에이전트만 일을 시작하고, 자기 A2A 흐름이 끝나면 `{ok, request_id}`를 돌려준다 |
