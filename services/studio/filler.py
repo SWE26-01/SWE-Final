@@ -12,7 +12,7 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from homeconfig import HomeConfig
-from studio.slots import device_kinds, slot_model
+from studio.slots import device_kinds, slot_model, switch_kinds
 from studio.templates import KIND_NAMES, SPACE_NAMES, TEMPLATES
 
 SYSTEM = """\
@@ -27,9 +27,10 @@ How to fill the form:
 - Requests to automate this home's devices: template=room_agent with one space and at least one \
 skill or device kind from the catalog. outcome=clarify with a short Korean `question` when the \
 room is unclear.
-- Requests to do something to this home's devices at a time of day, every day ("7:30에 커피 \
-내려 줘"): template=routine_agent with the space, the device kinds, `command` (TURN_ON or \
-TURN_OFF) and `at` as HH:MM (24h). It owns nothing; it asks the Root Agent at that time.
+- Requests to turn this home's devices on or off at a time of day, every day ("밤 10시 반에 \
+침실 조명 꺼 줘"): template=routine_agent with the space, the device kinds (only the on/off \
+kinds of that space in the catalog), `command` (TURN_ON or TURN_OFF) and `at` as HH:MM (24h). It \
+owns nothing; it asks LG Home Agent at that time.
 - Everything else people want from an agent (coaching, exercise or study help, explanations, \
 planning, recipes, habits, conversation...): template=assistant_agent, outcome=draft. Leave \
 space, skills and devices empty, and write `instructions`: 3 to 10 short Korean lines on how the \
@@ -58,10 +59,12 @@ class Filler(Protocol):
 def catalog_text(config: HomeConfig) -> str:
     lines = ["Templates:"]
     lines += [f"- {t.id}: {t.description}" for t in TEMPLATES.values()]
-    lines.append("Spaces and their device kinds:")
+    lines.append("Spaces and their device kinds (on/off: the ones a routine can turn on or off):")
     for space in config.spaces:
         kinds = sorted({d.kind for d in config.devices_in(space) if d.kind})
-        lines.append(f"- {space} ({SPACE_NAMES.get(space, space)}): {', '.join(kinds)}")
+        switches = ", ".join(switch_kinds(config, space)) or "-"
+        where = f"{space} ({SPACE_NAMES.get(space, space)})"
+        lines.append(f"- {where}: {', '.join(kinds)}; on/off: {switches}")
     lines.append("Skills:")
     for s in config.skills.values():
         needs = s.needs_all + ([f"one of {'/'.join(s.needs_any)}"] if s.needs_any else [])
@@ -106,20 +109,23 @@ class LangChainFiller:
         return out if isinstance(out, self._slots) else self._slots.model_validate(out)
 
 
+# Lower case: the request is matched in lower case.
 KIND_WORDS = {
     "light": ["조명", "전등", "불을", "불 ", "light"],
-    "light_mode": ["조명 모드", "light mode"],
-    "ac": ["에어컨", "냉방", "air conditioner", "aircon"],
+    "light_scene": ["조명 장면", "분위기", "light scene"],
     "tv": ["tv", "티비", "텔레비전"],
+    "tv_content": ["영상", "콘텐츠", "컨텐츠"],
+    "playback_speed": ["재생 속도", "배속"],
+    "music": ["음악", "노래", "music"],
+    "announcement": ["안내 방송", "안내방송", "announcement"],
+    "ac": ["에어컨", "냉방", "air conditioner", "aircon"],
+    "ac_temperature": ["온도", "temperature"],
     "sleep_mode": ["수면 모드", "sleep mode"],
     "temperature": ["온도 센서"],
-    "coffee_machine": ["커피", "coffee", "duobo", "듀오보"],
 }
 SPACE_WORDS = {
     "living_room": ["거실", "living room"],
-    "my_room": ["내 방", "내방", "my room", "침실"],
-    "protected_room": ["아기", "아이 방", "아이방", "보호", "baby"],
-    "kitchen": ["주방", "부엌", "kitchen"],
+    "bedroom": ["침실", "내 방", "내방", "안방", "bedroom", "my room"],
 }
 TIME = re.compile(r"(\d{1,2})\s*(?::|시)\s*(\d{1,2}|반)?")
 
@@ -136,6 +142,7 @@ class RuleFiller:
         self._config = config
         self._slots = slot_model(config)
         self._kinds = set(device_kinds(config))
+        self._switches = set(switch_kinds(config))
 
     def fill(self, request: str, feedback: list[str]) -> BaseModel:
         text = request.lower()
@@ -159,8 +166,14 @@ class RuleFiller:
                 reason="결제·구매나 프로그램 실행은 에이전트가 할 수 없어요.",
             )
         when = TIME.search(text)
+        switches = [k for k in kinds if k in self._switches]
+        if when and switches:  # a routine turns devices on or off; it never sets a value
+            return self._routine(request, text, when, space, switches)
         if when and kinds:
-            return self._routine(request, text, when, space, kinds)
+            return self._slots(
+                outcome="unsupported",
+                reason="정해진 시각에는 기기를 켜거나 끄는 것만 부탁할 수 있어요.",
+            )
         if not skills and not kinds:
             return self._assistant(request)
         if space is None:
@@ -199,7 +212,7 @@ class RuleFiller:
         )
 
     def _routine(self, request: str, text: str, when: re.Match, space, kinds) -> BaseModel:
-        """A time and a device: ask the Root Agent for it every day at that time."""
+        """A time and an on/off device: ask LG Home Agent for it every day at that time."""
         hour = int(when.group(1)) % 24
         minute = 30 if when.group(2) == "반" else int(when.group(2) or 0)
         if any(w in text for w in ["오후", "저녁", "밤"]) and hour < 12:
@@ -215,10 +228,10 @@ class RuleFiller:
         return self._slots(
             outcome="draft",
             template="routine_agent",
-            display_name="커피 에이전트" if "coffee_machine" in kinds else "루틴 에이전트",
+            display_name="루틴 에이전트",
             description=(
-                f"매일 {hour:02d}:{minute:02d}에 {SPACE_NAMES.get(space, space)} {what}을(를) "
-                "부탁하는 에이전트"
+                f"매일 {hour:02d}:{minute:02d}에 {SPACE_NAMES.get(space, space)} {what} "
+                f"{'끄기' if off else '켜기'}를 부탁하는 에이전트"
             ),
             space=space,
             devices=kinds,

@@ -20,6 +20,13 @@ def device_kinds(config: HomeConfig) -> list[str]:
     return sorted({d.kind for d in config.devices.values() if d.kind})
 
 
+def switch_kinds(config: HomeConfig, space: str | None = None) -> list[str]:
+    """Kinds of the devices that turn on and off (input_boolean), the only ones a routine asks
+    for; in `space`, or anywhere."""
+    devices = config.devices_in(space) if space else config.devices.values()
+    return sorted({d.kind for d in devices if d.kind and d.domain == "input_boolean"})
+
+
 def slot_model(config: HomeConfig) -> type[BaseModel]:
     if not config.skills:
         raise ValueError("no skills in config/skills.yaml: Studio has nothing to build agents from")

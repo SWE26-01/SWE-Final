@@ -29,21 +29,64 @@ def problems(cfg_dir: Path, env: dict[str, str] = ENV) -> str:
     return "\n".join(exc.value.problems)
 
 
+# docs/evening-scenario.md 2: entity -> (space, kind, values). Change that document first.
+EVENING_DEVICES = {
+    "input_boolean.living_light": ("living_room", "light", None),
+    "input_select.living_light_scene": (
+        "living_room",
+        "light_scene",
+        ["normal", "bright", "soft", "indirect"],
+    ),
+    "input_boolean.living_tv": ("living_room", "tv", None),
+    "input_select.living_tv_content": (
+        "living_room",
+        "tv_content",
+        ["none", "walking", "stretching", "breathing"],
+    ),
+    "input_select.living_tv_speed": ("living_room", "playback_speed", ["normal", "slow", "slower"]),
+    "input_select.living_music": ("living_room", "music", ["silent", "upbeat", "moderate", "calm"]),
+    "input_select.living_announcement": (
+        "living_room",
+        "announcement",
+        ["none", "meal_warning", "workout_start", "bedtime", "morning_tip"],
+    ),
+    "input_boolean.bedroom_light": ("bedroom", "light", None),
+    "input_boolean.bedroom_ac": ("bedroom", "ac", None),
+    "input_number.bedroom_ac_temperature": ("bedroom", "ac_temperature", None),
+    "input_boolean.bedroom_sleep_mode": ("bedroom", "sleep_mode", None),
+}
+
+
 def test_repo_config_loads():
     cfg = load_config(env=ENV)
-    assert cfg.owner_of("input_boolean.living_tv_muted") == "root"
+    assert cfg.owner_of("input_select.living_music") == "root"
     assert cfg.owner_of("input_boolean.not_a_device") is None
-    assert set(cfg.owned_by("room2")) == {
-        "input_boolean.room2_light",
-        "input_boolean.room2_ac",
-        "input_boolean.room2_sleep_mode",
-    }
-    room1 = cfg.caller_by_token("t-room1")
-    assert room1 is not None and room1.id == "room1" and room1.role is Role.AGENT
-    assert room1.url == "http://127.0.0.1:19160/plugins/a2a"
+    assert cfg.owned_by("root") == list(EVENING_DEVICES)  # LG Home Agent owns every device
+    root = cfg.caller_by_token("t-root")
+    assert root is not None and root.id == "root" and root.role is Role.AGENT
+    assert root.url == "http://127.0.0.1:19040/plugins/a2a"
     assert cfg.caller_by_token("t-dashboard").role is Role.OPERATOR
-    agents = [a.id for a in cfg.agents()]
-    assert agents == ["desktop", "smartphone", "root", "room1", "room2", "kitchen"]
+    assert [a.id for a in cfg.agents()] == ["root"]
+    assert cfg.spaces == ["living_room", "bedroom"]
+
+
+def test_the_home_is_the_evening_scenarios():
+    devices = load_config(env=ENV).devices
+    assert {e: (d.space, d.kind, d.options) for e, d in devices.items()} == EVENING_DEVICES
+    names = [d.name for d in devices.values()]
+    assert names == [
+        "거실 조명",
+        "거실 조명 장면",
+        "거실 TV",
+        "거실 TV 콘텐츠",
+        "거실 TV 재생 속도",
+        "거실 음악",
+        "거실 안내 방송",
+        "침실 조명",
+        "침실 에어컨",
+        "침실 에어컨 온도",
+        "침실 수면 모드",
+    ]
 
 
 def test_every_owner_of_a_device_is_an_agent_with_a_url():
@@ -52,30 +95,35 @@ def test_every_owner_of_a_device_is_an_agent_with_a_url():
         assert cfg.callers[device.owner].url
 
 
-def test_devices_start_off_or_on_their_first_option():
+def test_devices_start_off_on_their_first_option_or_their_initial_number():
     devices = load_config(env=ENV).devices
-    assert devices["input_boolean.room1_light"].initial_state == "off"
-    mode = devices["input_select.room1_light_mode"]
-    assert (mode.initial_state, mode.name) == ("normal", "내 방 조명 모드")
+    assert devices["input_boolean.bedroom_light"].initial_state == "off"
+    scene = devices["input_select.living_light_scene"]
+    assert (scene.initial_state, scene.name) == ("normal", "거실 조명 장면")
+    assert devices["input_select.living_music"].initial_state == "silent"
+    temp = devices["input_number.bedroom_ac_temperature"]
+    assert (temp.min, temp.max, temp.step, temp.initial, temp.unit) == (18, 28, 0.5, 24, "°C")
+    assert temp.initial_state == "24.0"
 
 
 def test_missing_token_is_reported(cfg_dir):
-    env = {k: v for k, v in ENV.items() if k != "AGENT_TOKEN_ROOM2"}
-    assert "room2: environment variable AGENT_TOKEN_ROOM2 is not set" in problems(cfg_dir, env)
+    env = {k: v for k, v in ENV.items() if k != "AGENT_TOKEN_ROOT"}
+    assert "root: environment variable AGENT_TOKEN_ROOT is not set" in problems(cfg_dir, env)
 
 
 def test_shared_token_is_reported(cfg_dir):
-    env = {**ENV, "AGENT_TOKEN_ROOM2": "t-room1"}
-    assert "room2: same token as 'room1'" in problems(cfg_dir, env)
+    env = {**ENV, "DASHBOARD_TOKEN": "t-root"}
+    assert "dashboard: same token as 'root'" in problems(cfg_dir, env)
 
 
 def test_device_checks(cfg_dir):
     def bad(data):
         data["devices"] += [
-            {"entity": "input_boolean.x", "space": "attic", "owner": "room1"},
-            {"entity": "input_boolean.y", "space": "my_room", "owner": "dashboard"},
-            {"entity": "input_boolean.room1_light", "space": "my_room", "owner": "room1"},
-            {"entity": "Not An Entity", "space": "my_room", "owner": "room1"},
+            {"entity": "input_boolean.x", "space": "attic", "owner": "root"},
+            {"entity": "input_boolean.y", "space": "bedroom", "owner": "dashboard"},
+            {"entity": "input_boolean.z", "space": "bedroom", "owner": "health"},
+            {"entity": "input_boolean.bedroom_light", "space": "bedroom", "owner": "root"},
+            {"entity": "Not An Entity", "space": "bedroom", "owner": "root"},
         ]
 
     edit(cfg_dir / "devices.yaml", bad)
@@ -85,15 +133,16 @@ def test_device_checks(cfg_dir):
     found = problems(cfg_dir)
     assert "device 'input_boolean.x': unknown space 'attic'" in found
     assert "device 'input_boolean.y': owner 'dashboard' is not an agent" in found
-    assert "duplicate device 'input_boolean.room1_light'" in found
+    assert "device 'input_boolean.z': owner 'health' is not an agent" in found  # Hub, not config
+    assert "duplicate device 'input_boolean.bedroom_light'" in found
 
 
 def test_the_gateway_keeps_only_simple_devices(cfg_dir):
     def bad(data):
         data["devices"] += [
-            {"entity": "light.lamp", "space": "my_room", "owner": "room1"},
-            {"entity": "input_select.fan", "space": "my_room", "owner": "room1"},
-            {"entity": "input_boolean.z", "space": "my_room", "owner": "room1", "options": ["a"]},
+            {"entity": "light.lamp", "space": "bedroom", "owner": "root"},
+            {"entity": "input_select.fan", "space": "bedroom", "owner": "root"},
+            {"entity": "input_boolean.z", "space": "bedroom", "owner": "root", "options": ["a"]},
         ]
 
     edit(cfg_dir / "devices.yaml", bad)
@@ -196,10 +245,23 @@ def test_ordinary_option_names_pass(cfg_dir):
     assert load_config(cfg_dir, ENV).devices["input_select.x"].options == names
 
 
+def test_skills_subscribe_only_to_agents(cfg_dir):
+    skill = {
+        "id": "meeting_mode",
+        "name": "Meeting Mode",
+        "description": "x",
+        "templates": ["room_agent"],
+        "subscribes": {"desktop": ["meeting_app_active"]},  # an agent this home no longer has
+    }
+    (cfg_dir / "skills.yaml").write_text(yaml.safe_dump({"skills": [skill]}))
+    found = problems(cfg_dir)
+    assert "skill 'meeting_mode': subscribes to 'desktop', which is not an agent" in found
+
+
 def test_caller_cannot_be_agent_and_operator(cfg_dir):
-    edit(cfg_dir / "agents.yaml", lambda d: d["operators"].update(room1={"token_env": "X"}))
-    assert "'room1' is listed as both an agent and an operator" in problems(cfg_dir)
-    edit(cfg_dir / "agents.yaml", lambda d: d["operators"].pop("room1"))
+    edit(cfg_dir / "agents.yaml", lambda d: d["operators"].update(root={"token_env": "X"}))
+    assert "'root' is listed as both an agent and an operator" in problems(cfg_dir)
+    edit(cfg_dir / "agents.yaml", lambda d: d["operators"].pop("root"))
     edit(cfg_dir / "agents.yaml", lambda d: d["users"].update(dashboard={"token_env": "X"}))
     assert "'dashboard' is listed as both an operator and a user" in problems(cfg_dir)
 
@@ -225,8 +287,8 @@ def test_bad_user_token_does_not_stop_the_other_services():
 
 
 def test_unknown_keys_rejected(cfg_dir):
-    edit(cfg_dir / "agents.yaml", lambda d: d["agents"]["room1"].update(token="plain"))
-    assert "agents.room1.token: Extra inputs are not permitted" in problems(cfg_dir)
+    edit(cfg_dir / "agents.yaml", lambda d: d["agents"]["root"].update(token="plain"))
+    assert "agents.root.token: Extra inputs are not permitted" in problems(cfg_dir)
 
 
 def test_cors_origins():

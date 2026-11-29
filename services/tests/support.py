@@ -1,4 +1,9 @@
-"""Shared test values: the environment the services would get from the root .env."""
+"""Shared test values: the environment the services would get from the root .env.
+
+The home has one agent, LG Home Agent (`root`), which owns every device. Tests that need more
+agents (the cloud agents of the evening scenario, room agents) add them to a temporary copy of
+config/ with `config_with`; in the running home those agents connect through the Agent Hub.
+"""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -9,27 +14,27 @@ from homeconfig import HomeConfig, load_config
 from homeconfig.loader import DEFAULT_CONFIG_DIR
 
 ENV = {
-    "AGENT_TOKEN_DESKTOP": "t-desktop",
-    "AGENT_TOKEN_SMARTPHONE": "t-smartphone",
     "AGENT_TOKEN_ROOT": "t-root",
-    "AGENT_TOKEN_ROOM1": "t-room1",
-    "AGENT_TOKEN_ROOM2": "t-room2",
-    "AGENT_TOKEN_KITCHEN": "t-kitchen",
     "DASHBOARD_TOKEN": "t-dashboard",
     "HOME_USER_TOKEN": "t-user",
     "STUDIO_TOKEN": "t-studio",
     "RUNTIME_TOKEN": "t-runtime",
 }
 
+# The cloud agents of docs/evening-scenario.md and their ports.
+PARTNERS = {"workout": 9101, "diet": 9102, "health": 9103}
+
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-ROOM1 = bearer("t-room1")
-ROOM2 = bearer("t-room2")
-HOME = bearer("t-root")
-DESKTOP = bearer("t-desktop")
+def token_of(agent_id: str) -> dict[str, str]:
+    """The bearer header of an agent `config_with` added."""
+    return bearer(f"t-{agent_id}")
+
+
+HOME = bearer("t-root")  # LG Home Agent
 DASHBOARD = bearer("t-dashboard")
 USER = bearer("t-user")
 STUDIO = bearer("t-studio")

@@ -3,13 +3,11 @@
 # Agent ids and URLs match ../agents/shared.json5 `peers`. Tokens are not stored here: each
 # entry names the environment variable that holds it, so the services run with the root .env
 # (`--env-file ../.env`).
+# The home has one agent: LG Home Agent (`root`), the owner of every device (devices.yaml). The
+# cloud agents (workout, diet, health; docs/evening-scenario.md) and the agents made in Studio are
+# not listed here: people connect them in the Agent Hub, which issues their tokens.
 agents:
-  desktop: {token_env: AGENT_TOKEN_DESKTOP, url: "http://127.0.0.1:18800/plugins/a2a"}
-  smartphone: {token_env: AGENT_TOKEN_SMARTPHONE, url: "http://127.0.0.1:18920/plugins/a2a"}
   root: {token_env: AGENT_TOKEN_ROOT, url: "http://127.0.0.1:19040/plugins/a2a"}
-  room1: {token_env: AGENT_TOKEN_ROOM1, url: "http://127.0.0.1:19160/plugins/a2a"}
-  room2: {token_env: AGENT_TOKEN_ROOM2, url: "http://127.0.0.1:19280/plugins/a2a"}
-  kitchen: {token_env: AGENT_TOKEN_KITCHEN, url: "http://127.0.0.1:18680/plugins/a2a"}
 
 # Dashboards: read device states and events, command nothing.
 operators:

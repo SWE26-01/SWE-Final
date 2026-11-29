@@ -6,26 +6,27 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-HOME_AGENT_ID = "root"  # the Home Agent (agents/shared.json5); it delegates room devices
+# LG Home Agent (agents/shared.json5): it owns the home's devices, so every device request goes to
+# it; it passes a request on only for a device the Hub handed to another agent.
+HOME_AGENT_ID = "root"
 
-# Plain words for the user-facing summary and the offline filler.
+# Plain words for the user-facing summary and the offline filler (config/devices.yaml kinds).
 KIND_NAMES = {
     "light": "조명",
-    "light_mode": "조명 모드",
-    "ac": "에어컨",
+    "light_scene": "조명 장면",
     "tv": "TV",
-    "tv_muted": "TV 음소거",
-    "occupancy": "재실 센서",
+    "tv_content": "TV 콘텐츠",
+    "playback_speed": "재생 속도",
+    "music": "음악",
+    "announcement": "안내 방송",
+    "ac": "에어컨",
+    "ac_temperature": "에어컨 온도",
     "sleep_mode": "수면 모드",
-    "temperature": "온도 센서",
-    "coffee_machine": "커피머신",
-    "beans_low": "원두 부족 센서",
+    "temperature": "온도 센서",  # no room has one (skills.yaml temperature_monitoring)
 }
 SPACE_NAMES = {
     "living_room": "거실",
-    "my_room": "내 방",
-    "protected_room": "보호 방",
-    "kitchen": "주방",
+    "bedroom": "침실",
 }
 
 
@@ -47,8 +48,8 @@ ROOM_AGENT = Template(
     id="room_agent",
     name="Room agent",
     description=(
-        "Owns the devices of one room and runs the chosen skills. The Home Agent asks it for "
-        "changes; its own policies decide."
+        "Owns the devices of one room and runs the chosen skills. LG Home Agent passes it the "
+        "requests for those devices; its own policies decide."
     ),
     role="room",
     agents_md=_guide("room_agent"),
@@ -71,10 +72,10 @@ ROUTINE_AGENT = Template(
     id="routine_agent",
     name="Routine agent",
     description=(
-        "Does something at a time of day, every day (e.g. brew coffee at 07:30). It owns no "
-        "device: at that time it asks the Root Agent, which passes the request to the device's "
-        "owner, whose policies decide. Choose the space, the device kinds, the command and the "
-        "time `at` (HH:MM)."
+        "Turns devices on or off at a time of day, every day (e.g. the bedroom light off at "
+        "22:30). It owns no device: at that time it asks LG Home Agent, the devices' owner, whose "
+        "policies decide. Choose the space, the on/off device kinds, the command and the time "
+        "`at` (HH:MM)."
     ),
     role="external",
     agents_md=_guide("routine_agent"),
