@@ -265,7 +265,8 @@ def test_an_expired_state_is_refused(google):
         hub.post("/agents", json=coach(settings_schema=GOOGLE_SCHEMA), headers=STUDIO)
         state = start(hub, USER, agent_id="coach")["state"]
         payload = json.loads(base64.urlsafe_b64decode(state.split(".")[0] + "=="))
-        assert set(payload) == {"u", "n", "e", "a"} and payload["u"] == "home_user"
+        assert set(payload) == {"u", "n", "e", "a", "d"} and payload["u"] == "home_user"
+        assert payload["d"] == CLIENT.redirect_uri  # the redirect address the code is traded with
         clock.now += 601  # 10 minutes
         r = callback(hub, state)
         assert r.status_code == 400 and r.json()["detail"]["reason_code"] == "BAD_STATE"
@@ -408,3 +409,23 @@ def test_codes_tokens_and_addresses_never_reach_the_logs(hub, caplog):
     for secret in ("good-code", "bad-code", REFRESH, "ya29", EMAIL, CLIENT.client_secret):
         assert secret not in logged
     assert conn["token"] not in logged
+
+
+def test_a_sign_in_comes_back_to_the_site_it_started_from():
+    cloud = "https://cloud.example/api/oauth/google/callback"
+    phone = "https://phone.example/home/api/oauth/google/callback"
+    fake = StoredGoogle(f"openid email {CALENDAR_SCOPE}")
+    two = GoogleClient(STORED.client_id, STORED.client_secret, f"{cloud}, {phone}")
+    opts = Options(hub_secret=SECRET, google=two, google_transport=httpx.MockTransport(fake))
+    with TestClient(create_app(CONFIG, "sqlite://", sync_cards=False, options=opts)) as hub:
+        hub.post("/agents", json=coach(settings_schema=GOOGLE_SCHEMA), headers=STUDIO)
+        setup = hub.get("/oauth/google/setup", headers=USER).json()
+        assert setup["redirect_uris"] == [cloud, phone] and setup["redirect_uri"] == cloud
+        q = start(hub, USER, agent_id="coach", origin="https://phone.example")
+        assert q["redirect_uri"] == phone
+        assert callback(hub, q["state"]).status_code == 200
+        assert fake.seen[-1]["redirect_uri"] == phone  # traded with the same address
+        assert (
+            start(hub, USER, agent_id="coach", origin="https://elsewhere.example")["redirect_uri"]
+            == cloud
+        )

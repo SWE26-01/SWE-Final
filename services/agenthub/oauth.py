@@ -36,7 +36,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from cryptography.hazmat.primitives import hashes
@@ -126,7 +126,11 @@ class Google:
         # The environment's client wins; else the one set through the Hub (load / store).
         self.from_env = client is not None
         self.client = client
-        self.redirect_uri = client.redirect_uri if client else (redirect_uri or "")
+        # GOOGLE_OAUTH_REDIRECT_URI may list several sites (comma separated): a sign-in comes back
+        # to the one it started from (`origin`), else the first.
+        raw = client.redirect_uri if client else (redirect_uri or "")
+        self.redirect_uris = [u.strip() for u in raw.split(",") if u.strip()]
+        self.redirect_uri = self.redirect_uris[0] if self.redirect_uris else ""
         self.set_by: str | None = None
         self._loaded = client is not None
         self.sealer = sealer
@@ -173,6 +177,12 @@ class Google:
     def _mac(self, body: str) -> str:
         return _b64(hmac.new(self._key, body.encode(), hashlib.sha256).digest())
 
+    def redirect_for(self, origin: str | None) -> str:
+        """The registered address on the person's own site, else the first one."""
+        host = (urlsplit(origin or "").hostname or "").lower()
+        same = (u for u in self.redirect_uris if (urlsplit(u).hostname or "").lower() == host)
+        return next(same, self.redirect_uri)
+
     def start_url(
         self,
         user: str,
@@ -181,12 +191,15 @@ class Google:
         agent_id: str | None,
         scopes: list[str],
         return_to: str | None = None,
+        origin: str | None = None,
     ) -> str:
         assert self.client is not None
+        redirect = self.redirect_for(origin)
         payload: dict[str, Any] = {
             "u": user,
             "n": secrets.token_urlsafe(12),
             "e": int(self._clock()) + STATE_SECONDS,
+            "d": redirect,
         }
         payload |= {"c": connection_id} if connection_id else {"a": agent_id}
         if return_to:
@@ -194,7 +207,7 @@ class Google:
         body = _b64(json.dumps(payload, separators=(",", ":")).encode())
         query = {
             "client_id": self.client.client_id,
-            "redirect_uri": self.client.redirect_uri,
+            "redirect_uri": redirect,
             "response_type": "code",
             "scope": " ".join([*BASE_SCOPES, *scopes]),
             "access_type": "offline",
@@ -253,14 +266,14 @@ class Google:
             raise GoogleError(502, "GOOGLE_REJECTED", "Google이 요청을 받지 않았어요")
         return body
 
-    def exchange(self, code: str, scopes: list[str]) -> dict[str, Any]:
+    def exchange(self, code: str, scopes: list[str], redirect: str | None = None) -> dict[str, Any]:
         """The login to keep: {refresh_token, email, scope}. Every scope the agent needs must
         have been granted (Google lets people untick them)."""
         body = self._token_call(
             {
                 "code": code,
                 "grant_type": "authorization_code",
-                "redirect_uri": self.redirect_uri,
+                "redirect_uri": redirect or self.redirect_uri,
             }
         )
         granted = str(body.get("scope", "")).split()
@@ -345,6 +358,9 @@ class StartRequest(BaseModel):
     return_to: Literal["cloud", "home"] | None = Field(
         default=None, description="the app the person comes back to (the callback says it)"
     )
+    origin: Annotated[str, Field(max_length=200)] | None = Field(
+        default=None, description="the screens' site, to come back to the same one"
+    )
 
     @model_validator(mode="after")
     def _one(self) -> "StartRequest":
@@ -381,6 +397,7 @@ class SetupOut(BaseModel):
     configured: bool
     source: Literal["env", "hub"] | None
     redirect_uri: str
+    redirect_uris: list[str] = Field(default_factory=list, description="every one to register")
     scopes: list[str]
     set_by: str | None = None
 
@@ -422,6 +439,7 @@ def install(app: FastAPI, routes: Routes) -> None:
             if google is None or client is None
             else ("env" if google.from_env else "hub"),
             redirect_uri=google.redirect_uri if google is not None else "",
+            redirect_uris=list(google.redirect_uris) if google is not None else [],
             scopes=list(GOOGLE_SCOPES),
             set_by=None if google is None or google.from_env else google.set_by,
         )
@@ -478,6 +496,7 @@ def install(app: FastAPI, routes: Routes) -> None:
                 agent_id=None,
                 scopes=scopes_of(entry),
                 return_to=body.return_to,
+                origin=body.origin,
             )
         else:
             row = routes.seen(db, body.agent_id, who)
@@ -490,6 +509,7 @@ def install(app: FastAPI, routes: Routes) -> None:
                 agent_id=row.id,
                 scopes=scopes_of(entry),
                 return_to=body.return_to,
+                origin=body.origin,
             )
         return StartOut(url=url)
 
@@ -514,7 +534,7 @@ def install(app: FastAPI, routes: Routes) -> None:
         entry = google_entry(row)
         assert entry is not None
         try:
-            login = google.exchange(body.code, scopes_of(entry))
+            login = google.exchange(body.code, scopes_of(entry), str(state.get("d") or ""))
         except GoogleError as e:
             raise problem(e.status, e.reason_code, e.message) from e
         back = state.get("r") if state.get("r") in ("cloud", "home") else None

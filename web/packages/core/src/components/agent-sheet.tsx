@@ -38,7 +38,8 @@ import { Markdown } from "./markdown.tsx"
 /** Off to Google's sign-in page (the Hub makes the address); Google comes back to Agent Cloud's callback route. */
 async function connectGoogle(body: { agent_id: string } | { connection_id: string }) {
   const return_to = BASE_PATH === "/home" ? "home" : "cloud" // the smart home app or Agent Cloud
-  const { url } = await api<{ url?: string }>("hub/oauth/google/start", { method: "POST", body: { ...body, return_to } })
+  // origin: Google comes back to this same site (the Hub picks its registered address for it)
+  const { url } = await api<{ url?: string }>("hub/oauth/google/start", { method: "POST", body: { ...body, return_to, origin: window.location.origin } })
   if (!isGoogleSignIn(url)) throw new Error("Google 로그인 주소를 받지 못했어요")
   window.location.assign(url)
 }

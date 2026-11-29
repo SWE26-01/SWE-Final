@@ -18,6 +18,8 @@ export type GoogleSetup = {
   configured: boolean
   source: "env" | "hub" | null
   redirect_uri: string
+  /** every address to register (one per site the screens run on) */
+  redirect_uris?: string[]
   scopes: string[]
   set_by: string | null
 }
@@ -69,11 +71,13 @@ export function GoogleSetupForm({ setup, onDone }: { setup: GoogleSetup; onDone:
         <li className="grid grid-cols-[18px_1fr] gap-2">
           <span className="tabular-nums text-muted-foreground">2</span>
           <span className="grid gap-1.5">
-            승인된 리디렉션 URI에 이 주소를 넣어요
-            <span className="flex items-center gap-2 rounded-md border bg-card px-2 py-1.5">
-              <code className="min-w-0 flex-1 truncate font-mono text-xs select-all">{setup.redirect_uri}</code>
-              <Button type="button" variant="ghost" size="icon" className="size-7" onClick={() => void copy(setup.redirect_uri)} aria-label="리디렉션 주소 복사"><Copy className="size-3.5" /></Button>
-            </span>
+            승인된 리디렉션 URI에 {(setup.redirect_uris?.length ?? 0) > 1 ? "이 주소들을 모두" : "이 주소를"} 넣어요
+            {(setup.redirect_uris?.length ? setup.redirect_uris : [setup.redirect_uri]).map((uri) => (
+              <span key={uri} className="flex items-center gap-2 rounded-md border bg-card px-2 py-1.5">
+                <code className="min-w-0 flex-1 truncate font-mono text-xs select-all">{uri}</code>
+                <Button type="button" variant="ghost" size="icon" className="size-7" onClick={() => void copy(uri)} aria-label="리디렉션 주소 복사"><Copy className="size-3.5" /></Button>
+              </span>
+            ))}
           </span>
         </li>
         <li className="grid grid-cols-[18px_1fr] gap-2"><span className="tabular-nums text-muted-foreground">3</span>라이브러리에서 Gmail API와 Google Calendar API를 사용으로 바꿔요</li>
