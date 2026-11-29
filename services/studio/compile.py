@@ -285,7 +285,8 @@ def summarize(spec: AgentSpec) -> list[str]:
             [(NOTIFY_TOOL, "채팅으로 알리기"), (NOTE_TOOL, "메모 남기기")] if spec.watch else []
         )
         tools = ", ".join(f"{name}({what})" for name, what in named)
-        kind = "" if any(s.right for s in sources) else "읽기 전용인 "
+        # Read-only unless a source changes something or it messages its person on a schedule.
+        kind = "" if spec.watch or any(s.right for s in sources) else "읽기 전용인 "
         web = any(s.provider != "google" for s in sources)
         lines.append(
             f"쓸 수 있는 도구는 {kind}{tools}뿐이에요. "

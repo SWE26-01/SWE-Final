@@ -392,6 +392,8 @@ def test_needs_and_summary_name_the_naver_key_and_the_schedule():
     assert any(line.startswith("10분마다 스스로 확인하고") for line in lines)
     assert any("쿠팡" in line for line in lines)  # what a mall's prices depend on, said plainly
     assert not any("Google 계정으로 로그인" in line for line in lines)
+    # It messages its person: not read-only.
+    assert not any(line.startswith("쓸 수 있는 도구는 읽기 전용인") for line in lines)
 
 
 @pytest.mark.parametrize(
