@@ -1,6 +1,7 @@
 "use client"
 
-// Agent Cloud home: search first, then the most-starred shared agents and the agents running this home.
+// Agent Cloud home: search, then a way into Agent Studio, then the most-starred shared agents and the
+// agents running this home.
 import { ArrowRight, Search, Share2 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -8,6 +9,8 @@ import { useState } from "react"
 
 import { AgentCard } from "@workspace/core/components/agent-card"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
+import { LogoMark } from "@workspace/core/components/logo"
+import { MakeAgentCard } from "@workspace/core/components/make-agent-card"
 import { agentNote, displayName } from "@workspace/core/labels"
 import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent } from "@workspace/ui/components/card"
@@ -15,7 +18,6 @@ import { Input } from "@workspace/ui/components/input"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 
 import { useData } from "@/components/data"
-import { NewAgentButton } from "@/components/new-agent-button"
 
 const QUICK = ["운동", "식단", "건강", "수면", "거실"]
 
@@ -30,7 +32,8 @@ export default function Home() {
     <div className="grid gap-10">
       <Card className="overflow-hidden py-10">
         <CardContent className="grid justify-items-center gap-5 text-center">
-          <div className="grid gap-2">
+          <div className="grid justify-items-center gap-2">
+            <LogoMark className="mb-2 size-14" />
             <h1 className="text-4xl font-medium sm:text-5xl">Agent Cloud</h1>
             <p className="text-muted-foreground">LG Home Agent와 함께 일할 에이전트를 찾고, 만들고, 우리 집에 연결해요</p>
           </div>
@@ -59,6 +62,8 @@ export default function Home() {
           </dl>
         </CardContent>
       </Card>
+
+      <MakeAgentCard className="py-8" onOpen={() => router.push("/studio")} />
 
       <section className="grid gap-4">
         <div className="flex items-center justify-between">
@@ -96,7 +101,6 @@ export default function Home() {
           ))}
         </div>
       </section>
-      <NewAgentButton />
     </div>
   )
 }

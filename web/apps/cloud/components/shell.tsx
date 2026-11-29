@@ -2,7 +2,7 @@
 
 // Agent Cloud's frame: the top bar (sections, the smart home app, theme, account) and the agent
 // sheet, opened over any page by ?agent=<id>&panel=<tab>. Coming back from Google (?oauth=) says how it went.
-import { LogOut, Monitor, Moon, Network, Smartphone, Sun, User } from "lucide-react"
+import { Blocks, LogOut, Monitor, Moon, Smartphone, Sun, User } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
@@ -12,6 +12,7 @@ import { toast } from "sonner"
 import { logout } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
 import { useLinks } from "@workspace/core/components/links"
+import { LogoMark } from "@workspace/core/components/logo"
 import { Avatar, AvatarFallback } from "@workspace/ui/components/avatar"
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -114,7 +115,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b bg-background">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 sm:gap-4">
           <Link href="/" className="flex items-center gap-2.5 font-medium">
-            <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary"><Network className="size-4" strokeWidth={1.5} /></span>
+            <LogoMark className="size-8" />
             <span className="hidden sm:inline">Agent Cloud</span>
           </Link>
           <nav aria-label="Main navigation" className="flex min-w-0 flex-1 justify-start sm:justify-center">
@@ -126,8 +127,9 @@ export function Shell({ children }: { children: ReactNode }) {
                     key={s.href}
                     href={s.href}
                     aria-current={active ? "page" : undefined}
-                    className={cn("rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition hover:text-foreground", active && "bg-background text-foreground shadow-sm")}
+                    className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition hover:text-foreground", active && "bg-background text-foreground shadow-sm")}
                   >
+                    {s.href === "/studio" && <Blocks className="size-3.5 text-primary" strokeWidth={2} />}
                     {s.label}
                   </Link>
                 )

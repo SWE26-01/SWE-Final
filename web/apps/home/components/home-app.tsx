@@ -12,7 +12,9 @@ import { toast } from "sonner"
 import { logout, useApi } from "@workspace/core/api"
 import { AgentSheet, type AgentTab } from "@workspace/core/components/agent-sheet"
 import { StudioChat } from "@workspace/core/components/studio-chat"
+import { LogoMark } from "@workspace/core/components/logo"
 import { motion, rise } from "@workspace/core/components/motion"
+import { MakeAgentCard } from "@workspace/core/components/make-agent-card"
 import { AgentAvatar, Status } from "@workspace/core/components/bits"
 import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
@@ -176,7 +178,7 @@ function HomeCard({ home, onOpen }: { home: Home; onOpen: () => void }) {
   const total = home.spaces.reduce((n, s) => n + s.devices.length, 0)
   const on = home.spaces.reduce((n, s) => n + s.devices.filter(isOn).length, 0)
   return (
-    <button type="button" onClick={onOpen} className="grid gap-3 rounded-2xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 구조도 보기">
+    <button type="button" onClick={onOpen} className="grid w-full gap-3 rounded-2xl border bg-card p-4 text-left transition-colors hover:bg-accent/40" aria-label="우리 집 구조도 보기">
       <span className="flex items-center gap-3">
         <span className="grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><House className="size-[18px]" strokeWidth={1.75} /></span>
         <span className="grid min-w-0 flex-1">
@@ -312,10 +314,11 @@ function ProfileView({ home, me, open, onStudio }: { home: Home; me: Me | null; 
   )
 }
 
-function Header({ title, back, children }: { title: string; back?: () => void; children?: React.ReactNode }) {
+function Header({ title, back, logo, children }: { title: string; back?: () => void; logo?: boolean; children?: React.ReactNode }) {
   return (
     <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
       {back && <Button variant="ghost" size="icon" className="-ml-2 size-9" onClick={back} aria-label="뒤로"><ChevronLeft /></Button>}
+      {logo && <LogoMark className="mr-0.5 size-7" />}
       <h1 className="min-w-0 flex-1 truncate text-xl font-medium">{title}</h1>
       {children}
     </header>
@@ -488,7 +491,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
     <div className="mx-auto flex h-dvh max-w-lg flex-col bg-background sm:border-x">
       {screen === "hub" && (
         <>
-          <Header title="허브">
+          <Header title="허브" logo>
             <Button variant="ghost" size="icon" className="relative size-9 text-muted-foreground" onClick={openActivity} aria-label={unseenFlow ? "활동, 새 활동 있음" : "활동"}>
               <Bell strokeWidth={1.75} />{unseenFlow && <i className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
             </Button>
@@ -498,6 +501,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             <div className="grid gap-6">
               {loading ? <Skeleton className="h-40 rounded-2xl" /> : <motion.div {...rise(0)}><HomeCard home={home} onOpen={() => go("home")} /></motion.div>}
+              <MakeAgentCard onOpen={() => go("studio")} />
               <AgentCatalog
                 agents={agents.data}
                 error={agents.error}
@@ -513,7 +517,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
 
       {screen === "chat" && (
         <>
-          <Header title="채팅">
+          <Header title="채팅" logo>
             <Button variant="ghost" size="icon" className="size-9 text-muted-foreground" aria-label="이 브라우저의 대화 지우기" onClick={clearChat}><Trash2 strokeWidth={1.5} /></Button>
             {meMenu}
           </Header>

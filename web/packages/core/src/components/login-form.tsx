@@ -2,7 +2,6 @@
 
 // Log in or sign up (a demo: no terms or e-mail check). The Hub makes the session; the screen's
 // server keeps it in an httpOnly cookie (app/api/auth/[action]). Both apps share the cookie.
-import { Network } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
@@ -14,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger } from "@workspace/ui/components/tabs"
 
 import { BASE_PATH } from "../api.ts"
 import { reasonText } from "../labels.ts"
+import { LogoMark } from "./logo.tsx"
 
 /** Where to go after logging in: a path on this host (it carries the app's base path), else this app's start page. */
 function safeNext() {
@@ -85,7 +85,7 @@ export function LoginForm({ product = "Agent Cloud" }: { product?: string }) {
     <main className="grid min-h-svh place-items-center bg-background p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <span className="mb-2 grid size-10 place-items-center rounded-[10px] bg-primary/10 text-primary"><Network className="size-[18px]" strokeWidth={1.5} /></span>
+          <LogoMark className="mb-2 size-10" />
           <CardTitle className="text-2xl font-medium">{signup ? `${product} 가입` : `${product} 로그인`}</CardTitle>
           <CardDescription>
             {signup ? "계정을 만들면 에이전트를 만들고, 공유하고, 다른 사람의 에이전트를 설치할 수 있어요." : "에이전트를 찾고, 만들고, 우리 집에 연결해요."}
