@@ -1,0 +1,13 @@
+{
+  "name": "home-a2a-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs the home's agents (openclaw.json5 profiles and Studio agents) in one Node process, without OpenClaw",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test"
+  },
+  "dependencies": { "json5": "2.2.3" }
+}

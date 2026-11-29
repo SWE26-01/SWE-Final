@@ -1,6 +1,7 @@
 # Everything in one go:  docker compose up -d --build   (scripts/run_all.sh does that and waits)
 #
-#   agents     the six OpenClaw agents (Root = root, rooms, desktop, smartphone) + the Studio agent launcher
+#   agents     the LG Home Agent (root) and the agents made in Studio, in one Node process (agents/runner;
+#              AGENT_RUNTIME=openclaw runs OpenClaw gateways instead)
 #   gateway    Device Gateway: the virtual home's devices; checks who may move which device
 #   collector  Event Collector: every agent's events and request flows
 #   hub        Agent Hub: registry, discovery by Agent Card, connections, ownership (PostgreSQL)
@@ -18,25 +19,23 @@ x-service: &service
 
 services:
   agents:
-    build: {context: ., dockerfile: agents/Dockerfile}
+    build:
+      context: .
+      dockerfile: agents/Dockerfile
+      args: {AGENT_RUNTIME: "${AGENT_RUNTIME:-runner}"}  # openclaw: one OpenClaw gateway per agent (~1 GB each)
     env_file: .env
     environment:
       DEVICE_GATEWAY_URL: http://gateway:8100
       EVENT_COLLECTOR_URL: http://collector:8200
       AGENT_HUB_URL: http://hub:8400  # agents connected in the Hub (made in Studio)
-    # scripts/launcher.mjs listens on 18700 inside the Compose network only (the Hub starts and
-    # stops Studio agents through it); their ports (19400+) are not published either.
+    # The runner's control API listens on 18700 inside the Compose network only (the Hub deploys,
+    # starts and stops Studio agents through it); Studio agents' ports (19400+) are not published either.
     volumes:
       - agents-state:/state
-      - ./logs:/repo/logs  # events.jsonl for scripts/logs.sh, one log per agent
+      - ./logs:/repo/logs  # events.jsonl for scripts/logs.sh
       - ./agents/generated:/repo/agents/generated  # agents approved in Studio
     ports:
-      - 127.0.0.1:18680:18680  # kitchen
-      - 127.0.0.1:18800:18800  # desktop
-      - 127.0.0.1:18920:18920  # smartphone
-      - 127.0.0.1:19040:19040  # root (Root Agent)
-      - 127.0.0.1:19160:19160  # room1
-      - 127.0.0.1:19280:19280  # room2
+      - 127.0.0.1:19040:19040  # root (LG Home Agent)
     depends_on: [gateway, collector]
     restart: unless-stopped
 

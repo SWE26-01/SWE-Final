@@ -6,6 +6,7 @@ import type { Role } from "./core.ts";
 
 export type CardInfo = {
   agentId: string;
+  name?: string; // shown name (default: agentId), e.g. "LG Home Agent"
   role: Role;
   space?: string;
   publicUrl: string; // e.g. http://127.0.0.1:19160/plugins/a2a
@@ -36,7 +37,7 @@ function skills(c: CardInfo) {
 
 export function agentCard(c: CardInfo) {
   return {
-    name: c.agentId,
+    name: c.name || c.agentId,
     description: `Smart-home ${c.role} agent${c.space ? ` (${c.space})` : ""}`,
     version: "0.1.0",
     supportedInterfaces: [{ url: `${c.publicUrl}/a2a/v1`, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
@@ -61,7 +62,7 @@ export function cardInfo(card: any): { role?: Role; space?: string; owned_device
   };
 }
 
-/** First DataPart of a SendMessage request (also tolerates v0.3 `kind:"data"` parts). */
+/** First DataPart of a SendMessage request (extra keys on a part, like v0.3's `kind`, are ignored). */
 export function readData(params: any): Record<string, any> | null {
   const p = (params?.message?.parts ?? []).find((p: any) => p?.data && typeof p.data === "object");
   return p?.data ?? null;
