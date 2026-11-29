@@ -12,6 +12,8 @@
     "required": ["agentId", "role", "publicUrl", "peers", "tokens"],
     "properties": {
       "agentId": { "type": "string" },
+      "name": { "type": "string", "description": "Agent Card name (default: agentId)" },
+      "tools": { "type": "array", "items": { "type": "string" }, "description": "only these tools (default: every tool of the role)" },
       "role": { "enum": ["external", "home", "room"] },
       "publicUrl": { "type": "string" },
       "peers": { "type": "object" },

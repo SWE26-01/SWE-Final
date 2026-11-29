@@ -73,8 +73,18 @@ export class Publisher {
   expires_at = new Date(0).toISOString();
   subs = new Map<string, string[]>();
   extraAcl: Record<string, string[]> = {}; // from the Agent Hub: what the user approved when connecting an agent
+  // Plain fields, not constructor parameter properties: Node runs this file with type stripping only (agents/runner).
+  private self: string;
+  private subject: string;
+  private provides: string[];
+  private acl: Record<string, string[]>;
 
-  constructor(private self: string, private subject: string, private provides: string[], private acl: Record<string, string[]>) {}
+  constructor(self: string, subject: string, provides: string[], acl: Record<string, string[]>) {
+    this.self = self;
+    this.subject = subject;
+    this.provides = provides;
+    this.acl = acl;
+  }
 
   private allowed(requester: string, fields: string[]) {
     const mine = [...(this.acl[requester] ?? []), ...(this.extraAcl[requester] ?? [])];

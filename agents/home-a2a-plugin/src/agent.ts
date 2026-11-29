@@ -1,5 +1,5 @@
 // Agent runtime: inbound message handling, delegation, automation, subscriptions.
-// SDK-free so it can be driven by the OpenClaw plugin entry (index.ts) or by tests.
+// SDK-free so it can be driven by the OpenClaw plugin entry (index.ts), the runner (agents/runner) or tests.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -13,6 +13,8 @@ import { hubClient } from "./hub.ts";
 
 export type Config = {
   agentId: string;
+  name?: string; // Agent Card name (default: agentId)
+  tools?: string[]; // only these tools are offered to the LLM (default: every tool of the role)
   role: Role;
   space?: string;
   subject?: string; // external: whose context this is
@@ -37,6 +39,7 @@ export type Config = {
 };
 
 type Result = Decision & Record<string, unknown>;
+export type Agent = ReturnType<typeof createAgent>;
 
 export function createAgent(cfg: Config, logger: { info(m: string): void; warn(m: string): void } = console) {
   const owned = cfg.owned ?? [];
@@ -278,7 +281,7 @@ export function createAgent(cfg: Config, logger: { info(m: string): void; warn(m
     });
   }
 
-  const card = agentCard({ agentId: cfg.agentId, role: cfg.role, space: cfg.space, publicUrl: cfg.publicUrl, owned, provides: cfg.provides ?? [] });
+  const card = agentCard({ agentId: cfg.agentId, name: cfg.name, role: cfg.role, space: cfg.space, publicUrl: cfg.publicUrl, owned, provides: cfg.provides ?? [] });
 
   return { card, inbound, control, publish, status, call, energySavingAll, startSubscriptions };
 }
