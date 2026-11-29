@@ -12,5 +12,9 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
   const params = await searchParams
   const screen = first(params.screen) as Screen | undefined
   const initial: Screen = screen && SCREENS.includes(screen) ? screen : "hub"
-  return <HomeApp initialScreen={initial} follow={first(params.follow) === "1"} />
+  // Back from Google's sign-in (Agent Cloud's callback route): the agent's sheet and the result.
+  const agent = first(params.agent)
+  const panel = first(params.panel)
+  const opened = agent && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(agent) ? { id: agent, tab: panel === "settings" ? ("settings" as const) : ("connect" as const) } : undefined
+  return <HomeApp initialScreen={initial} follow={first(params.follow) === "1"} initialAgent={opened} oauth={first(params.oauth)} />
 }

@@ -34,3 +34,13 @@ test("a refusal at Google or at the Hub comes back as such", async () => {
   assert.equal((await googleCallback(request("?code=c&state=s"))).headers.get("location"), "/?oauth=failed")
   assert.equal((await googleCallback(request("?error=access_denied&state=s"))).headers.get("location"), "/?oauth=denied")
 })
+
+test("a sign-in started in the smart home app returns there (one site: /home)", async () => {
+  globalThis.fetch = (async () =>
+    Response.json({ agent_id: "mail-ab12", connection_id: "c0ffee", return_to: "home" })) as unknown as typeof fetch
+  const res = await googleCallback(request("?code=c0de&state=s1", "sess"))
+  assert.equal(res.headers.get("location"), "/home/?agent=mail-ab12&panel=settings&oauth=google")
+  globalThis.fetch = (async () => Response.json({ agent_id: "mail-ab12", return_to: "elsewhere.example" })) as unknown as typeof fetch
+  const odd = await googleCallback(request("?code=c0de&state=s1", "sess"))
+  assert.equal(odd.headers.get("location"), "/?agent=mail-ab12&panel=connect&oauth=google") // only "home" moves it
+})

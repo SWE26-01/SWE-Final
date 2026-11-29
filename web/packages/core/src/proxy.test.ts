@@ -14,6 +14,8 @@ test("the calls the screens make pass", () => {
     ["hub", "POST", "agents/root/star"],
     ["hub", "POST", "agents/assistant-ab12/chat"],
     ["hub", "POST", "agents/root/route"],
+    ["hub", "GET", "oauth/google/setup"],
+    ["hub", "PUT", "oauth/google/setup"],
     ["hub", "POST", "agents/routine-ab12/run"],
     ["hub", "GET", "scenarios/evening"],
     ["hub", "POST", "scenarios/evening/next"],

@@ -21,7 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@workspace/ui/componen
 import { Textarea } from "@workspace/ui/components/textarea"
 import { cn } from "@workspace/ui/lib/utils"
 
-import { ApiError, api, useApi } from "../api.ts"
+import { ApiError, BASE_PATH, api, useApi } from "../api.ts"
 import { useIsMobile } from "../hooks/use-mobile.ts"
 import { kindIcon } from "../icons.tsx"
 import {
@@ -29,6 +29,7 @@ import {
   kindOf, makerText, nameOf, permission, spaceName, stateOf, stateText, timeAgo,
 } from "../labels.ts"
 import { fieldStatus, isGoogleSignIn, missingSettings, typedSettings } from "../settings.ts"
+import { GoogleSetupForm, useGoogleSetup } from "./google-setup.tsx"
 import type { Agent, Connection, Device, Flow, SettingField, SettingsStatus } from "../types.ts"
 import { AgentAvatar, Status, StarButton } from "./bits.tsx"
 import { useConfirm } from "./confirm.tsx"
@@ -36,7 +37,8 @@ import { Markdown } from "./markdown.tsx"
 
 /** Off to Google's sign-in page (the Hub makes the address); Google comes back to Agent Cloud's callback route. */
 async function connectGoogle(body: { agent_id: string } | { connection_id: string }) {
-  const { url } = await api<{ url?: string }>("hub/oauth/google/start", { method: "POST", body })
+  const return_to = BASE_PATH === "/home" ? "home" : "cloud" // the smart home app or Agent Cloud
+  const { url } = await api<{ url?: string }>("hub/oauth/google/start", { method: "POST", body: { ...body, return_to } })
   if (!isGoogleSignIn(url)) throw new Error("Google 로그인 주소를 받지 못했어요")
   window.location.assign(url)
 }
@@ -51,12 +53,17 @@ function SettingsFields({ schema, values, status, disabled, onChange, onGoogle }
   onGoogle: () => Promise<void>
 }) {
   const [google, setGoogle] = useState(false)
+  const [setupNeeded, setSetupNeeded] = useState(false)
+  const setup = useGoogleSetup(setupNeeded)
   const signIn = async () => {
     setGoogle(true)
     try {
       await onGoogle() // leaves the page on success
     } catch (err) {
-      toast.error((err as Error).message)
+      const e = err as ApiError
+      // The Hub has no Google client yet: ask for it here, then sign in.
+      if (e.status === 409 && e.reasonCode === "GOOGLE_NOT_SET_UP") setSetupNeeded(true)
+      else toast.error(e.message)
       setGoogle(false)
     }
   }
@@ -76,10 +83,14 @@ function SettingsFields({ schema, values, status, disabled, onChange, onGoogle }
                   <Check className="size-4" />Google 계정 연결됨{saved.email ? ` (${saved.email})` : ""}
                 </p>
               )}
-              <Button type="button" variant={saved.saved ? "outline" : "default"} size="sm" className="w-fit" disabled={disabled || google} onClick={() => void signIn()}>
-                {google ? <Loader2 className="animate-spin" /> : <LogIn />}
-                {saved.saved ? "다른 Google 계정 연결" : "Google 계정 연결"}
-              </Button>
+              {setupNeeded && setup.data && !setup.data.configured ? (
+                <GoogleSetupForm setup={setup.data} onDone={() => { setSetupNeeded(false); void signIn() }} />
+              ) : (
+                <Button type="button" variant={saved.saved ? "outline" : "default"} size="sm" className="w-fit" disabled={disabled || google} onClick={() => void signIn()}>
+                  {google ? <Loader2 className="animate-spin" /> : <LogIn />}
+                  {saved.saved ? "다른 Google 계정 연결" : "Google 계정 연결"}
+                </Button>
+              )}
               {f.help && <small className="text-xs text-muted-foreground">{f.help}</small>}
             </div>
           )

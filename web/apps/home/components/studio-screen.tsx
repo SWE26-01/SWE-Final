@@ -8,6 +8,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api, useApi } from "@workspace/core/api"
+import { GoogleSetupForm, useGoogleSetup } from "@workspace/core/components/google-setup"
 import { permission, timeAgo } from "@workspace/core/labels"
 import type { Device } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
@@ -69,6 +70,14 @@ const SCOPE_WORDS: Record<string, string> = {
 }
 
 function LoginStep({ needs, onNext }: { needs: Need[]; onNext: () => void }) {
+  const google = needs.some((n) => n.provider === "google")
+  const setup = useGoogleSetup(google)
+  if (google && setup.data && !setup.data.configured) {
+    return <GoogleSetupForm setup={setup.data} onDone={() => void setup.reload()} />
+  }
+  if (google && !setup.data && !setup.error) {
+    return <div className="grid place-items-center py-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
+  }
   return (
     <div className="grid gap-4">
       {needs.map((n) => (

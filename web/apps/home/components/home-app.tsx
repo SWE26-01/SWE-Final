@@ -337,7 +337,13 @@ function Me_({ me, onProfile, onHome, onActivity }: { me: Me | null; onProfile: 
   )
 }
 
-export function HomeApp({ initialScreen = "hub", follow = false }: { initialScreen?: Screen; follow?: boolean }) {
+export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, oauth }: {
+  initialScreen?: Screen
+  follow?: boolean
+  /** back from Google's sign-in: the agent whose sheet opens, on its connect or settings tab */
+  initialAgent?: { id: string; tab: AgentTab }
+  oauth?: string
+}) {
   const me = useApi<Me>("auth/me")
   const spaces = useApi<Space[]>("hub/spaces", { interval: POLL })
   const devices = useApi<Device[]>("gateway/devices", { interval: POLL })
@@ -349,7 +355,7 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
   const [screen, setScreen] = useState<Screen>(initialScreen)
   const [query, setQuery] = useState("")
   const [spaceId, setSpaceId] = useState<string | null>(null)
-  const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(null)
+  const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(initialAgent ?? null)
   const [device, setDevice] = useState<string | null>(null)
   const [activity, setActivity] = useState(false)
   const [conversation, setConversation] = useState(0)
@@ -358,7 +364,11 @@ export function HomeApp({ initialScreen = "hub", follow = false }: { initialScre
   useEffect(() => {
     setSeenFlow(readKey(SEEN_FLOW))
     setSeenChat(readKey(SEEN_INBOX))
-  }, [])
+    if (oauth === "google") toast.success("Google 계정을 연결했어요")
+    else if (oauth === "denied") toast("Google 로그인을 취소했어요")
+    else if (oauth === "failed") toast.error("Google 계정을 연결하지 못했어요. 다시 시도해 주세요")
+    if (oauth || initialAgent) window.history.replaceState(null, "", window.location.pathname) // a reload does not repeat it
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hub spaces (who owns each device now) joined with the Gateway's device states and names.
   const home = useMemo<Home>(() => {

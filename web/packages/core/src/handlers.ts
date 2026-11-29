@@ -83,10 +83,12 @@ export async function googleCallback(request: NextRequest) {
   const query = new URL(request.url).searchParams
   const code = query.get("code")
   const state = query.get("state")
-  const back = (to: Record<string, string>) =>
+  // Back to the app the sign-in started from (the Hub keeps `return_to` in its state): the smart
+  // home app at /home on the same site, else this app.
+  const back = (to: Record<string, string>, returnTo?: unknown) =>
     new Response(null, {
       status: 303,
-      headers: { location: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/?${new URLSearchParams(to)}`, "cache-control": "no-store" },
+      headers: { location: `${returnTo === "home" ? "/home" : (process.env.NEXT_PUBLIC_BASE_PATH ?? "")}/?${new URLSearchParams(to)}`, "cache-control": "no-store" },
     })
   if (!code || !state) return back({ oauth: query.get("error") ? "denied" : "failed" })
   const session = request.cookies.get(COOKIE)?.value
@@ -107,7 +109,7 @@ export async function googleCallback(request: NextRequest) {
     ok = false
   }
   const agent = typeof data?.agent_id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(data.agent_id) ? data.agent_id : null
-  return back({ ...(agent ? { agent, panel: data.connection_id ? "settings" : "connect" } : {}), oauth: ok ? "google" : "failed" })
+  return back({ ...(agent ? { agent, panel: data.connection_id ? "settings" : "connect" } : {}), oauth: ok ? "google" : "failed" }, data?.return_to)
 }
 
 export async function authGet(request: NextRequest, { params }: Params<{ action: string }>) {
