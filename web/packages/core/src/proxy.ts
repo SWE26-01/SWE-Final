@@ -24,7 +24,9 @@ export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
       new RegExp(`^agents/${ID}/(refresh|share|star|chat|run)$`),
       /^scenarios\/evening\/(next|play|reset)$/,
       /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
+      /^oauth\/google\/start$/, // answers Google's sign-in address; Google comes back to app/api/oauth/google/callback
     ],
+    PUT: [/^connections\/[a-f0-9]{1,64}\/settings$/],
     DELETE: [/^connections\/[a-f0-9]{1,64}$/, new RegExp(`^agents/${ID}$`)],
   },
   studio: {

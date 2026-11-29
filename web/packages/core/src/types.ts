@@ -23,6 +23,34 @@ export type Agent = {
   stars: number
   starred: boolean
   installs: number
+  /** values the agent needs per install, asked when connecting */
+  settings_schema?: SettingField[] | null
+  /** before a connection exists: what the person already gave (a Google account connected first) */
+  settings_status?: SettingsStatus | null
+}
+
+/** A value an agent needs per install (Hub agent `settings_schema`): typed in, or a Google account by OAuth. */
+export type SettingField = {
+  name: string
+  label: string
+  type: "text" | "secret" | "oauth"
+  provider?: "google"
+  required: boolean
+  help?: string
+}
+
+/** What the Hub reports of saved settings, per field: saved or not, the Google account. Secrets never come back. */
+export type SettingsStatus = Record<string, { saved?: boolean; email?: string | null } | boolean | string | null>
+
+/** Hub GET /connections */
+export type Connection = {
+  id: string
+  agent_id: string
+  space: string | null
+  permissions: string[]
+  active: boolean
+  created_at: string
+  settings_status?: SettingsStatus | null
 }
 
 export type Device = {

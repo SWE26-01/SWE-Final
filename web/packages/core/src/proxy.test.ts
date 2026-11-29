@@ -21,6 +21,8 @@ test("the calls the screens make pass", () => {
     ["hub", "GET", "inbox"], // ?run=&limit= ride along
     ["hub", "POST", "inbox/9f3a0c1d2e4b5a6f/accept"],
     ["hub", "POST", "inbox/9f3a0c1d2e4b5a6f/decline"],
+    ["hub", "POST", "oauth/google/start"],
+    ["hub", "PUT", "connections/0123abcd/settings"],
     ["studio", "POST", "drafts"],
     ["studio", "POST", "drafts/a1b2c3d4/approve"],
     ["collector", "GET", "agents"],
@@ -54,6 +56,15 @@ test("service-only, device and unknown calls are refused", () => {
     ["hub", "GET", "scenarios/evening/next"],
     ["hub", "GET", "scenarios"],
     ["hub", "POST", "sim/reset"], // the scenario runner's own call to the agents
+    ["hub", "POST", "oauth/google/callback"], // only Agent Cloud's own callback route, server to server
+    ["hub", "GET", "oauth/google/callback"],
+    ["hub", "GET", "oauth/google/start"],
+    ["hub", "POST", "oauth/github/start"],
+    ["hub", "PUT", "connections/0123abcd"],
+    ["hub", "PUT", "connections/not-hex/settings"],
+    ["hub", "GET", "connections/0123abcd/settings"],
+    ["hub", "PUT", "agents/root"],
+    ["studio", "PUT", "drafts/a1b2"],
     ["collector", "POST", "events"],
     ["studio", "DELETE", "drafts/a1b2"],
     ["openclaw", "GET", "agents"],
