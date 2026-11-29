@@ -23,6 +23,11 @@
 가진 데이터는 가상의 사람 한 명의 기록 파일(`partners/data/<agent>/`의 CSV·JSON)이다. 사람은 Hub를 통해 자기 기록을 읽고 쓸 수 있고
 (카드 스킬 `<agent>.records.read`·`<agent>.records.write`, spec 3절 `records.*`, 또는 "내 혈당 기록 보여줘" 같은 대화),
 다른 에이전트에게는 결론 필드만 간다. 시나리오 중 쓴 기록은 `/sim/reset`이 처음 파일로 되돌린다.
+사람이 대화로 조언을 물으면 각자 정해진 규칙으로 답한다(카드 스킬 `diet.recommend` 메뉴 추천, `workout.recommend` 운동 추천,
+`health.summary` 건강 상태 요약; 예시 문장이 Hub 라우터의 근거다). 식단은 건강에게 `glucose_trend`를, 운동은 건강에게
+`body_state`와 식단에게 `minutes_since_meal`을 그 자리에서 `context.query`로 묻고(3초, 못 받으면 앞서 받은 값), 건강은 자기 기록만
+쓴다. 답 끝에는 "건강 에이전트에게 혈당 추세를 A2A로 물어보고 … 정리한 추천이에요"처럼 과정을 한 문장으로 말하고, 결과 DataPart의
+`trace`(5.1 `TraceStep`)에 그 단계를 라벨로만 담는다. 조언은 LLM을 거치지 않고 그 사람에게만 간다(요청 id는 `chat-<hex>/advice`).
 
 ## 2. 집 기기 (모두 `root` 소유, `services/config/devices.yaml`)
 

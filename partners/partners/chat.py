@@ -342,6 +342,53 @@ BODY = {
 }
 
 
+# What a peer's conclusion is called in the trace and the reply (labels only, never a value).
+FIELD_NAMES = {
+    "glucose_trend": "혈당 추세",
+    "body_state": "몸 상태",
+    "minutes_since_meal": "식사 후 지난 시간",
+}
+LABEL_NAMES = {
+    "glucose_trend": TRENDS,
+    "body_state": {"ok": "괜찮음", "caution": "무리하지 않기", "rest": "쉬기"},
+}
+
+
+def _final(word: str) -> bool:
+    """The last syllable has a final consonant (받침): picks 을/를, 과/와, 은/는."""
+    last = word[-1]
+    return "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
+
+
+def heard(field: str, value: Any) -> str:
+    """The trace label of a peer's answer: the conclusion's name and its label, or 받음."""
+    said = LABEL_NAMES.get(field, {}).get(value) if isinstance(value, str) else None
+    return f"{FIELD_NAMES[field]}: {said or '받음'}"
+
+
+def process(consulted: list[tuple[str, str, str]], own: str) -> str:
+    """The reply's last sentence: how the advice came about. `consulted`: (peer's name,
+    field, asked | stored | none) of each conclusion it needed; `own` names its own records."""
+    if not consulted:
+        return f"다른 에이전트에게 묻지 않고 {own}만으로 정리했어요."
+
+    def what(field: str) -> str:
+        name = FIELD_NAMES[field]
+        return f"{name}{'을' if _final(name) else '를'}"
+
+    asked = [f"{peer}에게 {what(f)}" for peer, f, how in consulted if how == "asked"]
+    if len(asked) == len(consulted):
+        joined = "과" if _final(own) else "와"
+        return f"{', '.join(asked)} A2A로 물어보고 {own}{joined} 함께 정리한 추천이에요."
+    said = [f"{', '.join(asked)} A2A로 물어봤어요."] if asked else []
+    for peer, name, how in consulted:
+        if how == "stored":
+            said.append(f"{peer}가 지금은 답하지 않아 앞서 받은 {what(name)} 썼어요.")
+        elif how == "none":
+            said.append(f"{peer}에게 {what(name)} 물었지만 답을 받지 못했어요.")
+    return " ".join([*said, f"{own}{'을' if _final(own) else '를'} 중심으로 정리한 추천이에요."])
+
+
 def _kcal(m: dict[str, Any]) -> float:
     return sum(float(m.get(k) or 0) * f for k, f in KCAL.items())
 
@@ -353,9 +400,7 @@ def _share(m: dict[str, Any], key: str) -> float:
 
 def _with(a: str, b: str) -> str:
     """'두부' + '브로콜리' -> '두부와 브로콜리' (와/과 after the last syllable)."""
-    last = a[-1]
-    final = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
-    return f"{a}{'과' if final else '와'} {b}"
+    return f"{a}{'과' if _final(a) else '와'} {b}"
 
 
 def _overlap(a: str, b: str) -> bool:
@@ -478,10 +523,15 @@ def workout_advice(
     now: int,
     walk_min: int,
     stretch_min: int,
+    minutes_since_meal: Any = None,
 ) -> str:
     """What to do now: the session in progress first, then the health agent's body state (a
-    body warning outranks the plan), then today's plan."""
+    body warning outranks the plan), then today's plan. `minutes_since_meal` is the diet
+    agent's conclusion (a small integer), if it answered."""
     plan = f"{WORKOUT_NAMES.get(today.kind, '운동')} {today.minutes}분"
+    meal = ""
+    if isinstance(minutes_since_meal, int | float) and not isinstance(minutes_since_meal, bool):
+        meal = f"식사하고 {int(minutes_since_meal)}분이 지났어요. "
     later = f"{WORKOUT_NAMES.get(next_slot.kind, '운동')} {next_slot.minutes}분"
     if session_state == "walking":
         return f"지금 식후 걷기 중이에요. 끝나면 스트레칭 {stretch_min}분으로 마무리해요."
@@ -497,15 +547,15 @@ def workout_advice(
         )
     if body_state == "caution" or plan_today == "walk20_stretch10":
         return (
-            "건강 에이전트가 지금은 무리하지 않는 게 좋겠대요. "
+            f"{meal}건강 에이전트가 지금은 무리하지 않는 게 좋겠대요. "
             f"식후 걷기 {walk_min}분과 스트레칭 {stretch_min}분을 추천해요. "
             f"{later}은 {when}에 하면 좋아요."
         )
     if body_state == "ok":
         start = f" {clock_of(today.t)}에 시작하면 돼요." if now < today.t else ""
-        return f"몸 상태가 괜찮대요. 오늘 계획대로 {plan}을 해요.{start}"
+        return f"{meal}몸 상태가 괜찮대요. 오늘 계획대로 {plan}을 해요.{start}"
     return (
-        f"오늘 계획은 {plan}이에요. 건강 에이전트에게서 몸 상태를 아직 받지 못해서, "
+        f"{meal}오늘 계획은 {plan}이에요. 건강 에이전트에게서 몸 상태를 아직 받지 못해서, "
         f"가벼운 걷기 {walk_min}분부터 시작하는 걸 추천해요."
     )
 
