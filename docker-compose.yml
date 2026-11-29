@@ -176,6 +176,61 @@ services:
     ports: ["127.0.0.1:9103:9103"]
     restart: unless-stopped
 
+  # Existing open-source A2A agents (github.com/inference-gateway), unmodified, for the Hub catalog
+  # (AWS runs them as the `ecosystem` service, infra/aws/services.json). Add one in Agent Cloud by its
+  # card URL, e.g. http://google-calendar:8080. Each listens on 8080 in its own container
+  # (127.0.0.1:8081-8085 here) and gets only the OpenRouter key. The model name starts with "openai/"
+  # because their ADK drops everything before the first "/". Telemetry is off (it would open a
+  # Prometheus port). The browser agent is heavy: profile `extra`.
+  google-calendar:
+    image: ghcr.io/inference-gateway/google-calendar-agent:0.5.23
+    environment:
+      <<: &ecosystem-env
+        A2A_AGENT_CLIENT_PROVIDER: openai
+        A2A_AGENT_CLIENT_BASE_URL: https://openrouter.ai/api/v1
+        A2A_AGENT_CLIENT_MODEL: openai/anthropic/claude-haiku-5.5
+        A2A_AGENT_CLIENT_API_KEY: ${OPENROUTER_API_KEY:-}
+        A2A_TELEMETRY_ENABLED: "false"
+        A2A_ARTIFACTS_ENABLED: "false"
+      A2A_AGENT_URL: http://google-calendar:8080/a2a
+      GOOGLE_CALENDAR_MOCK_MODE: "true"  # sample events, no Google account
+      GOOGLE_CALENDAR_TIMEZONE: Asia/Seoul
+    ports: ["127.0.0.1:8081:8080"]
+    restart: unless-stopped
+
+  n8n:
+    image: ghcr.io/inference-gateway/n8n-agent:0.3.21
+    environment:
+      <<: *ecosystem-env
+      A2A_AGENT_URL: http://n8n:8080/a2a
+    ports: ["127.0.0.1:8082:8080"]
+    restart: unless-stopped
+
+  documentation:
+    image: ghcr.io/inference-gateway/documentation-agent:0.3.21
+    environment:
+      <<: *ecosystem-env
+      A2A_AGENT_URL: http://documentation:8080/a2a
+    ports: ["127.0.0.1:8083:8080"]
+    restart: unless-stopped
+
+  mock:
+    image: ghcr.io/inference-gateway/mock-agent:0.5.3
+    environment:
+      <<: *ecosystem-env
+      A2A_AGENT_URL: http://mock:8080/a2a
+    ports: ["127.0.0.1:8084:8080"]
+    restart: unless-stopped
+
+  browser:
+    image: ghcr.io/inference-gateway/browser-agent:lightpanda-0.8.20  # lightest engine (no screenshots)
+    profiles: [extra]  # docker compose --profile extra up -d browser
+    environment:
+      <<: *ecosystem-env
+      A2A_AGENT_URL: http://browser:8080/a2a
+    ports: ["127.0.0.1:8085:8080"]
+    restart: unless-stopped
+
 volumes:
   agents-state:
   collector-data:
