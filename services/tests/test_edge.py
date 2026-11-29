@@ -97,6 +97,17 @@ def test_the_hub_from_outside(hub):
     assert hub.get("/audit", headers={**USER, "x-swe-edge": "0"}).status_code == 404
 
 
+def test_the_edge_keeps_no_answer(hub):
+    """CloudFront keeps a 404 for 10 s unless told not to: a screen that asked for a chat turn a
+    moment before it opened would see "unknown" for 10 s (docs: CloudFront error caching)."""
+    r = hub.get("/turns/0123abcd-ef", headers=outside(USER))
+    assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+    assert hub.get("/agents", headers=outside(USER)).headers["cache-control"] == "no-store"
+    denied = hub.get("/audit", headers=outside(USER))
+    assert denied.status_code == 404 and denied.headers["cache-control"] == "no-store"
+    assert "cache-control" not in hub.get("/agents", headers=USER).headers  # inside: as before
+
+
 def test_the_collector_and_the_gateway_from_outside(tmp_path: Path):
     app = create_collector(CONFIG, str(tmp_path / "e.sqlite"), watch_agents=False)
     with TestClient(app) as c:

@@ -9,6 +9,10 @@ still apply to everything.
 
 The lists follow the screens' proxy allowlist (web/packages/core/src/proxy.ts) plus what agents and
 the home call from outside: keep them in step when a screen or an agent needs a new route.
+
+Every answer to the edge says `Cache-Control: no-store` (unless the route set its own): they are a
+person's own and change from one second to the next. Without it CloudFront keeps even a 404 for
+10 seconds, so a screen that asked a moment too early (a chat turn not opened yet) kept seeing it.
 """
 
 from __future__ import annotations
@@ -17,9 +21,10 @@ import json
 import re
 from collections.abc import Iterable
 
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 HEADER = b"x-swe-edge"
+NO_STORE = (b"cache-control", b"no-store")
 ID = r"[a-z0-9][a-z0-9_-]{0,63}"
 HEX = r"[a-f0-9]{1,64}"
 FLOW = r"[A-Za-z0-9_.:-]{1,128}"
@@ -95,7 +100,7 @@ class EdgeGuard:
             return
         method = scope.get("method", "GET") if scope["type"] == "http" else "WEBSOCKET"
         if self.allows(method, scope.get("path", "")):
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, no_store(send) if scope["type"] == "http" else send)
             return
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
@@ -108,10 +113,24 @@ class EdgeGuard:
                 "headers": [
                     (b"content-type", b"application/json"),
                     (b"content-length", str(len(body)).encode()),
+                    NO_STORE,
                 ],
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+def no_store(send: Send) -> Send:
+    """`send` that adds `Cache-Control: no-store` to the answer unless it has a Cache-Control."""
+
+    async def send_no_store(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            headers = list(message.get("headers") or [])
+            if not any(key.lower() == NO_STORE[0] for key, _ in headers):
+                message = {**message, "headers": [*headers, NO_STORE]}
+        await send(message)
+
+    return send_no_store
 
 
 def guard_edge(app, rules: Iterable[Rule]) -> None:  # noqa: ANN001 (a Starlette/FastAPI app)
