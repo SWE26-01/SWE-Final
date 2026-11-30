@@ -7,7 +7,7 @@
 // words to the agent that answers (shrunk here first, @workspace/core/photos); this browser keeps only a
 // small thumbnail of each in its history.
 import { ArrowRight, ArrowUp, ChevronDown, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { api } from "@workspace/core/api"
 import { ProposalCard, agentTone, useProposalAnswers, type InboxFeed } from "@workspace/core/components/inbox"
@@ -78,12 +78,57 @@ const nameFor = (id: string, given: string | null | undefined, agents: Agent[]) 
 const dayText = (ts: number) => new Date(ts).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })
 
 /** The agent's tile: its own colour for the cloud agents, the accent for the home. */
-function Tile({ id }: { id: string }) {
+function Tile({ id, small = false }: { id: string; small?: boolean }) {
   const Icon = agentIconOf(id)
   return (
-    <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", id === "root" ? "bg-primary/10 text-primary" : agentTone(id))} aria-hidden="true">
-      <Icon className="size-4" strokeWidth={1.5} />
+    <span className={cn("grid shrink-0 place-items-center", small ? "size-6 rounded-md" : "size-8 rounded-lg", id === "root" ? "bg-primary/10 text-primary" : agentTone(id))} aria-hidden="true">
+      <Icon className={small ? "size-3.5" : "size-4"} strokeWidth={1.5} />
     </span>
+  )
+}
+
+const OUTSIDE = new Set(["hub", "user"])
+
+/** The A2A messages behind one asked agent's answer, in order, from the turn's trace: LG Home Agent's
+ * request, what the agent asked other agents (context.query) and their answers, the device changes
+ * it asked LG Home Agent for and their result. Its own steps (records, LLM) and its final answer (the
+ * bubble below) are left out. */
+function hopsOf(trace: TraceStep[] | undefined, agent: string): TraceStep[] {
+  const start = trace?.findIndex((t) => t.from === "root" && t.to === agent && t.kind === "a2a") ?? -1
+  if (!trace || start < 0) return []
+  const hops: TraceStep[] = []
+  for (const t of trace.slice(start)) {
+    if (t.from === agent && t.to === "root" && t.label.startsWith("답")) break
+    if (t.from !== t.to && (t.kind === "a2a" || t.kind === "context") && !OUTSIDE.has(t.from) && !OUTSIDE.has(t.to)) hops.push(t)
+  }
+  return hops
+}
+
+/** Who said what to whom on the way to an answer: each message with its sender's tile on one rail
+ * (홈 → 운동 → 건강 → 운동 → 홈). */
+function Hops({ hops, agents }: { hops: TraceStep[]; agents: Agent[] }) {
+  return (
+    <li>
+      <ol aria-label="에이전트끼리 주고받은 A2A 메시지" className="grid">
+        {hops.map((h, i) => (
+          <motion.li key={i} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
+            <span className="flex flex-col items-center">
+              <Tile id={h.from} small />
+              {i < hops.length - 1 && <span className="w-px flex-1 bg-border" />}
+            </span>
+            <span className="grid min-w-0 content-start gap-0.5 pt-0.5 pb-3 text-xs">
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="truncate font-medium">{nameOf(h.from, agents)}</span>
+                <ArrowRight className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-label="에게" />
+                <span className="truncate font-medium">{nameOf(h.to, agents)}</span>
+              </span>
+              {/* the arrow already says to whom: "LG Home Agent에게 기기 6개 변경 요청" reads "기기 6개 변경 요청" */}
+              <span className="break-keep text-muted-foreground">{h.label.replace(`${nameOf(h.to, agents)}에게 `, "")}</span>
+            </span>
+          </motion.li>
+        ))}
+      </ol>
+    </li>
   )
 }
 
@@ -112,16 +157,23 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
   const asked = Array.isArray(line.consulted) ? line.consulted : line.consulted ? [line.consulted as { id: string; name: string; text: string }] : []
   return (
     <>
-      {asked.map((a, i) => (
-        // The agents LG Home Agent asked answer first; LG Home Agent's own word closes the turn below.
-        <motion.li key={`${a.id}-${i}`} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
-          <Tile id={a.id} />
-          <div className="grid min-w-0 gap-1.5">
-            <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via />
-            <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
-          </div>
-        </motion.li>
-      ))}
+      {asked.map((a, i) => {
+        // The agents LG Home Agent asked answer first, after the A2A messages that led to their
+        // answer; LG Home Agent's own word closes the turn below.
+        const hops = hopsOf(line.trace, a.id)
+        return (
+          <Fragment key={`${a.id}-${i}`}>
+            {hops.length > 0 && <Hops hops={hops} agents={agents} />}
+            <motion.li {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
+              <Tile id={a.id} />
+              <div className="grid min-w-0 gap-1.5">
+                <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via={hops.length === 0} />
+                <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
+              </div>
+            </motion.li>
+          </Fragment>
+        )
+      })}
       <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={asked.length === 0 && Boolean(line.routed && id !== "root")} />
     </>
   )
