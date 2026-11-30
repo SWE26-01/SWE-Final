@@ -6,7 +6,7 @@
 // own lines and the replies stay only in this browser; the inbox comes from the Hub. Photos go with the
 // words to the agent that answers (shrunk here first, @workspace/core/photos); this browser keeps only a
 // small thumbnail of each in its history.
-import { ArrowRight, ArrowUp, ChevronDown, ImagePlus, Link2, Loader2, ShieldCheck, X } from "lucide-react"
+import { ArrowRight, ArrowUp, ChevronDown, ImagePlus, Link2, Loader2, Network, ShieldCheck, User, X } from "lucide-react"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { api } from "@workspace/core/api"
@@ -77,58 +77,18 @@ const nameFor = (id: string, given: string | null | undefined, agents: Agent[]) 
 
 const dayText = (ts: number) => new Date(ts).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })
 
-/** The agent's tile: its own colour for the cloud agents, the accent for the home. */
-function Tile({ id, small = false }: { id: string; small?: boolean }) {
-  const Icon = agentIconOf(id)
+const TILE_SIZES = { mini: ["size-4 rounded-[5px]", "size-2.5"], small: ["size-6 rounded-md", "size-3.5"], normal: ["size-8 rounded-lg", "size-4"] } as const
+
+/** The agent's tile: its own colour for the cloud agents, the accent for the home (and plain for the
+ * Hub and the person, in a trace). */
+function Tile({ id, size = "normal" }: { id: string; size?: keyof typeof TILE_SIZES }) {
+  const Icon = id === "hub" ? Network : id === "user" ? User : agentIconOf(id)
+  const [box, icon] = TILE_SIZES[size]
+  const tone = id === "root" ? "bg-primary/10 text-primary" : id === "hub" || id === "user" ? "bg-muted text-muted-foreground" : agentTone(id)
   return (
-    <span className={cn("grid shrink-0 place-items-center", small ? "size-6 rounded-md" : "size-8 rounded-lg", id === "root" ? "bg-primary/10 text-primary" : agentTone(id))} aria-hidden="true">
-      <Icon className={small ? "size-3.5" : "size-4"} strokeWidth={1.5} />
+    <span className={cn("grid shrink-0 place-items-center", box, tone)} aria-hidden="true">
+      <Icon className={icon} strokeWidth={1.5} />
     </span>
-  )
-}
-
-const OUTSIDE = new Set(["hub", "user"])
-
-/** The A2A messages behind one asked agent's answer, in order, from the turn's trace: LG Home Agent's
- * request, what the agent asked other agents (context.query) and their answers, the device changes
- * it asked LG Home Agent for and their result. Its own steps (records, LLM) and its final answer (the
- * bubble below) are left out. */
-function hopsOf(trace: TraceStep[] | undefined, agent: string): TraceStep[] {
-  const start = trace?.findIndex((t) => t.from === "root" && t.to === agent && t.kind === "a2a") ?? -1
-  if (!trace || start < 0) return []
-  const hops: TraceStep[] = []
-  for (const t of trace.slice(start)) {
-    if (t.from === agent && t.to === "root" && t.label.startsWith("답")) break
-    if (t.from !== t.to && (t.kind === "a2a" || t.kind === "context") && !OUTSIDE.has(t.from) && !OUTSIDE.has(t.to)) hops.push(t)
-  }
-  return hops
-}
-
-/** Who said what to whom on the way to an answer: each message with its sender's tile on one rail
- * (홈 → 운동 → 건강 → 운동 → 홈). */
-function Hops({ hops, agents }: { hops: TraceStep[]; agents: Agent[] }) {
-  return (
-    <li>
-      <ol aria-label="에이전트끼리 주고받은 A2A 메시지" className="grid">
-        {hops.map((h, i) => (
-          <motion.li key={i} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
-            <span className="flex flex-col items-center">
-              <Tile id={h.from} small />
-              {i < hops.length - 1 && <span className="w-px flex-1 bg-border" />}
-            </span>
-            <span className="grid min-w-0 content-start gap-0.5 pt-0.5 pb-3 text-xs">
-              <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate font-medium">{nameOf(h.from, agents)}</span>
-                <ArrowRight className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-label="에게" />
-                <span className="truncate font-medium">{nameOf(h.to, agents)}</span>
-              </span>
-              {/* the arrow already says to whom: "LG Home Agent에게 기기 6개 변경 요청" reads "기기 6개 변경 요청" */}
-              <span className="break-keep text-muted-foreground">{h.label.replace(`${nameOf(h.to, agents)}에게 `, "")}</span>
-            </span>
-          </motion.li>
-        ))}
-      </ol>
-    </li>
   )
 }
 
@@ -150,31 +110,102 @@ function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; 
   )
 }
 
+const OUTSIDE = new Set(["hub", "user"])
+const PATH_MAX = 8
+
+/** Who talked to whom, in order (홈 → 운동 → 건강 → 운동 → 홈): the agents of the trace's A2A steps
+ * between agents, each sender once per turn of the talk. */
+function pathOf(steps: TraceStep[]): string[] {
+  const path: string[] = []
+  for (const t of steps) {
+    if (t.from === t.to || OUTSIDE.has(t.from) || OUTSIDE.has(t.to) || (t.kind !== "a2a" && t.kind !== "context")) continue
+    if (path.at(-1) !== t.from) path.push(t.from)
+    path.push(t.to)
+  }
+  return path
+}
+
+/** How the answer came about, folded: one line with the path's tiles and the number of steps. A
+ * tap opens every step on one rail: who to whom and a one-line label (never a value or chat text). */
+function Flow({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
+  const [open, setOpen] = useState(false)
+  const path = pathOf(steps)
+  const shown = path.length > PATH_MAX ? path.slice(0, PATH_MAX - 1) : path
+  return (
+    <motion.li {...rise(0)} className="grid gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`이 답이 나온 통신 과정 ${steps.length}단계 ${open ? "접기" : "보기"}`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-fit max-w-full items-center gap-2 rounded-full border bg-card py-1 pr-2.5 pl-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {shown.length > 1 && (
+          <span className="flex items-center" aria-hidden="true">
+            {shown.map((id, i) => (
+              <Fragment key={i}>
+                {i > 0 && <ArrowRight className="mx-px size-2.5 text-muted-foreground/60" strokeWidth={2} />}
+                <Tile id={id} size="mini" />
+              </Fragment>
+            ))}
+            {shown.length < path.length && <span className="ml-1">…</span>}
+          </span>
+        )}
+        <span className="whitespace-nowrap">통신 과정 {steps.length}단계</span>
+        <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={1.75} />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.ol key="flow" {...unfold} aria-label="통신 과정" className="grid overflow-hidden">
+            {steps.map((t, i) => (
+              <li key={i} className="grid grid-cols-[32px_1fr] gap-x-3">
+                <span className="flex flex-col items-center">
+                  <Tile id={t.from} size="small" />
+                  {i < steps.length - 1 && <span className="w-px flex-1 bg-border" />}
+                </span>
+                <span className="grid min-w-0 content-start gap-0.5 pt-0.5 pb-3 text-xs">
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="truncate font-medium">{nameOf(t.from, agents)}</span>
+                    {t.to !== t.from && (
+                      <>
+                        <ArrowRight className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-label="에게" />
+                        <span className="truncate font-medium">{nameOf(t.to, agents)}</span>
+                      </>
+                    )}
+                  </span>
+                  {/* the arrow already says to whom: "LG Home Agent에게 기기 6개 변경 요청" reads "기기 6개 변경 요청" */}
+                  <span className="break-keep text-muted-foreground">{t.label.replace(`${nameOf(t.to, agents)}에게 `, "")}</span>
+                </span>
+              </li>
+            ))}
+          </motion.ol>
+        )}
+      </AnimatePresence>
+    </motion.li>
+  )
+}
+
 function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[]; onOpenAgent: (id: string) => void }) {
   const id = line.agent || "root"
   const name = nameFor(id, line.agentName, agents)
   // An older line kept in this browser may hold one answer instead of a list.
   const asked = Array.isArray(line.consulted) ? line.consulted : line.consulted ? [line.consulted as { id: string; name: string; text: string }] : []
+  const flow = (line.trace?.length ?? 0) > 1
   return (
     <>
-      {asked.map((a, i) => {
-        // The agents LG Home Agent asked answer first, after the A2A messages that led to their
-        // answer; LG Home Agent's own word closes the turn below.
-        const hops = hopsOf(line.trace, a.id)
-        return (
-          <Fragment key={`${a.id}-${i}`}>
-            {hops.length > 0 && <Hops hops={hops} agents={agents} />}
-            <motion.li {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
-              <Tile id={a.id} />
-              <div className="grid min-w-0 gap-1.5">
-                <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via={hops.length === 0} />
-                <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
-              </div>
-            </motion.li>
-          </Fragment>
-        )
-      })}
-      <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={asked.length === 0 && Boolean(line.routed && id !== "root")} />
+      {/* how the answer came about (it happened first), folded until the person opens it */}
+      {flow && <Flow steps={line.trace!} agents={agents} />}
+      {asked.map((a, i) => (
+        // The agents LG Home Agent asked answer first; LG Home Agent's own word closes the turn below.
+        <motion.li key={`${a.id}-${i}`} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">
+          <Tile id={a.id} />
+          <div className="grid min-w-0 gap-1.5">
+            <Speaker id={a.id} name={nameFor(a.id, a.name, agents)} ts={line.ts} via={!flow} />
+            <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={a.text} /></div>
+          </div>
+        </motion.li>
+      ))}
+      <AgentReply id={id} name={name} line={line} agents={agents} onOpenAgent={onOpenAgent} via={!flow && asked.length === 0 && Boolean(line.routed && id !== "root")} />
     </>
   )
 }
@@ -186,7 +217,6 @@ function AgentReply({ id, name, line, agents, onOpenAgent, via }: { id: string; 
       <div className="grid min-w-0 gap-1.5">
         <Speaker id={id} name={name} ts={line.ts} via={via} />
         <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3.5 py-2.5"><Markdown text={line.text} /></div>
-        {line.trace && line.trace.length > 0 && <Trace steps={line.trace} agents={agents} />}
         {line.connected?.map((c) => (
           <p key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <Link2 className="size-3.5" strokeWidth={1.5} />
@@ -196,43 +226,6 @@ function AgentReply({ id, name, line, agents, onOpenAgent, via }: { id: string; 
         ))}
       </div>
     </motion.li>
-  )
-}
-
-/** The A2A path an answer took, step by step (labels only, never a value): folded until the person opens it. */
-function Trace({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="grid gap-1.5">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
-        이 답이 나온 통신 과정 · {steps.length}단계
-        <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} strokeWidth={1.75} />
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div key="steps" {...unfold} className="overflow-hidden">
-            <TraceSteps steps={steps} agents={agents} />
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-function TraceSteps({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
-  return (
-    <ol aria-label="통신 과정" className="grid gap-1.5 rounded-lg border px-3 py-2.5 text-xs text-muted-foreground">
-      {steps.map((t, i) => (
-        <li key={i} className="grid grid-cols-[14px_1fr] gap-2">
-          <span className="tabular-nums">{i + 1}</span>
-          <span>
-            <span className="text-foreground/80">{nameOf(t.from, agents)}</span>
-            {t.to && t.to !== t.from && <> → <span className="text-foreground/80">{nameOf(t.to, agents)}</span></>}
-            {" · "}{t.label}
-          </span>
-        </li>
-      ))}
-    </ol>
   )
 }
 
