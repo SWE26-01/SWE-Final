@@ -6,9 +6,10 @@
 #
 # 1. accounts lg01..lg10 with DEMO_PASSWORD from .env; when it is empty a short one (lg-1234) is made,
 #    saved in .env and printed (HUB_SIGNUP_CODE is sent along when set)
-# 2. the cloud agents workout, diet and health: registered from their Agent Cards and connected with
-#    every permission they ask for (the Hub hands partner agents their token itself). One that is
-#    connected but not ready (it lost its token, e.g. after a restart) is connected again.
+# 2. the cloud agents workout, diet and health: registered from their Agent Cards, shared in every
+#    account's catalog (a person who disconnects one finds it in search and connects it again) and
+#    connected with every permission they ask for (the Hub hands partner agents their token itself).
+#    One that is connected but not ready (it lost its token, e.g. after a restart) is connected again.
 # 3. the open-source A2A agents (google-calendar, n8n, documentation, mock): registered and shared in
 #    every account's catalog; people connect them themselves. Those that do not answer are skipped.
 #
@@ -126,6 +127,12 @@ while IFS= read -r entry; do
   if discover "${candidates[@]}"; then partners+=("$AGENT_ID")
   else echo "  no answer from ${entry//|/ or } ($(reason))" >&2; fi
 done < <(cards_of "${PARTNER_CARDS:-}" "${defaults[@]}")
+# Shared: an account sees only shared agents, its own and what is connected, so without this a
+# disconnected cloud agent disappears from everyone's search.
+for agent in "${partners[@]}"; do
+  call POST "/agents/$agent/share" '{"shared": true}'
+  [ "$code" = 200 ] || echo "  share $agent: HTTP $code $(reason)" >&2
+done
 
 connect() { # agent id: connect with every permission it asks for; prints what happened
   call POST /connections "$(jq -cn --arg a "$1" '{agent_id: $a}')"
