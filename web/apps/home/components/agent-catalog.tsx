@@ -1,15 +1,17 @@
 "use client"
 
-// The agents screen (from the hub's 에이전트 검색 tile or 연결된 에이전트 더보기): every agent this
-// person may see, searchable by name or what it does (the Hub also searches descriptions), all or
-// only the connected ones, the connected first in their own colour. A tap opens the agent to
-// connect or manage it.
+// The agents screen (from the hub's 에이전트 검색 tile, 연결된 에이전트 더보기 or 에이전트 추가):
+// every agent this person may see, as tiles on one page. Without a search: the most popular, then
+// every agent under its group's heading (@workspace/core/categories); a search finds them by name or
+// what they do (the Hub also searches descriptions); 연결됨 shows only the connected ones. A tap
+// opens the agent to connect or manage it.
 import { Search } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { motion, rise } from "@workspace/core/components/motion"
 
 import { useApi } from "@workspace/core/api"
+import { CATEGORIES, OTHER, byPopularity, categoryOf } from "@workspace/core/categories"
 import { agentIcon } from "@workspace/core/icons"
 import { agentNote, displayName } from "@workspace/core/labels"
 import { toneOf } from "@workspace/core/tones"
@@ -66,46 +68,99 @@ function AgentCard({ agent, onSelect, index = 0 }: { agent: Agent; onSelect: (a:
   )
 }
 
-function Results({ agents, error, onRetry, onSelect, term, connectedOnly }: CatalogProps & { term: string; connectedOnly: boolean }) {
-  const search = useApi<Agent[]>(term ? `hub/agents?q=${encodeURIComponent(term)}` : null)
-  const failure = term ? search.error : error
-  const results = term ? search.data : agents
-  if (failure) return (
-    <div role="alert" className="grid justify-items-center gap-3 py-12 text-sm text-muted-foreground">
-      {failure.message}
-      <Button variant="outline" onClick={term ? search.reload : onRetry}>다시 시도</Button>
+/** What the screen lists: the app's current copy of each agent, without LG Home Agent or removed ones. */
+function visible(found: Agent[], agents: Agent[] | null) {
+  const current = new Map(agents?.map((a) => [a.id, a]))
+  return found.map((a) => current.get(a.id) ?? a).filter((a) => !a.removed && a.id !== "root")
+}
+
+const byOrder = (a: Agent, b: Agent) => order(a) - order(b) || displayName(a).localeCompare(displayName(b), "ko")
+
+function Grid({ cards, onSelect }: { cards: Agent[]; onSelect: (a: Agent) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      {cards.map((agent, i) => <AgentCard key={agent.id} agent={agent} onSelect={onSelect} index={i} />)}
     </div>
   )
-  if (!results) return (
+}
+
+function Status({ children }: { children: React.ReactNode }) {
+  return <p role="status" className="px-1 text-xs text-muted-foreground tabular-nums">{children}</p>
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="py-10 text-center text-sm text-muted-foreground">{children}</p>
+}
+
+function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="grid gap-2.5">
+      <h2 className="px-1 text-[15px] font-medium">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function SearchResults({ term, agents, onSelect }: { term: string; agents: Agent[] | null; onSelect: (a: Agent) => void }) {
+  const search = useApi<Agent[]>(`hub/agents?q=${encodeURIComponent(term)}`)
+  if (search.error) return (
+    <div role="alert" className="grid justify-items-center gap-3 py-12 text-sm text-muted-foreground">
+      {search.error.message}
+      <Button variant="outline" onClick={search.reload}>다시 시도</Button>
+    </div>
+  )
+  if (!search.data) return <Loading />
+  // The Hub searches what it stores; add the localized display names it doesn't.
+  const found = search.data
+  const localized = (agents ?? []).filter((a) => displayName(a).toLowerCase().includes(term.toLowerCase()) && !found.some((r) => r.id === a.id))
+  const cards = visible([...found, ...localized], agents).sort(byOrder)
+  return (
+    <>
+      <Status>검색 결과 {cards.length}개</Status>
+      {cards.length === 0 && <Empty>찾는 에이전트가 없어요. 하는 일로 찾아보세요</Empty>}
+      <Grid cards={cards} onSelect={onSelect} />
+    </>
+  )
+}
+
+function Loading() {
+  return (
     <div aria-label="에이전트 불러오는 중" className="grid grid-cols-2 gap-3">
       {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-36 rounded-2xl" />)}
     </div>
   )
-  // The Hub searches what it stores; add the localized display names it doesn't.
-  const localized = term ? (agents ?? []).filter((a) => displayName(a).toLowerCase().includes(term.toLowerCase()) && !results.some((r) => r.id === a.id)) : []
-  const current = new Map(agents?.map((a) => [a.id, a]))
-  const cards = [...results, ...localized]
-    .map((a) => current.get(a.id) ?? a)
-    .filter((a) => !a.removed && a.id !== "root" && (!connectedOnly || a.connected))
-    .sort((a, b) => order(a) - order(b) || displayName(a).localeCompare(displayName(b), "ko"))
-  const connected = cards.filter((a) => a.connected).length
-  const empty = term ? "찾는 에이전트가 없어요. 하는 일로 찾아보세요" : connectedOnly ? "아직 연결된 에이전트가 없어요" : "등록된 에이전트가 없어요"
+}
+
+/** Without a search: the most popular, then every agent under its group's heading. */
+function Overview({ all, onSelect }: { all: Agent[]; onSelect: (a: Agent) => void }) {
+  const popular = [...all].sort(byPopularity).slice(0, 4)
+  const groups = [...CATEGORIES, OTHER]
+    .map((c) => ({ c, cards: all.filter((a) => categoryOf(a).id === c.id).sort(byPopularity) }))
+    .filter(({ cards }) => cards.length > 0)
   return (
-    <>
-      <p role="status" className="px-1 text-xs text-muted-foreground tabular-nums">
-        {term ? `검색 결과 ${cards.length}개` : connectedOnly ? `연결된 에이전트 ${cards.length}개` : `에이전트 ${cards.length}개 · 연결됨 ${connected}개`}
-      </p>
-      {cards.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{empty}</p>}
-      <div className="grid grid-cols-2 gap-3">
-        {cards.map((agent, i) => <AgentCard key={agent.id} agent={agent} onSelect={onSelect} index={i} />)}
-      </div>
-    </>
+    <div className="grid gap-7">
+      <Section title="인기 에이전트"><Grid cards={popular} onSelect={onSelect} /></Section>
+      {groups.map(({ c, cards }) => (
+        <Section
+          key={c.id}
+          title={
+            <span className="flex items-center gap-2">
+              <span className={cn("grid size-6 place-items-center rounded-md", c.tone)}><c.icon className="size-3.5" strokeWidth={2} /></span>
+              {c.label}
+              <span className="text-muted-foreground tabular-nums">{cards.length}</span>
+            </span>
+          }
+        >
+          <Grid cards={cards} onSelect={onSelect} />
+        </Section>
+      ))}
+    </div>
   )
 }
 
 const FILTERS = [["all", "전체"], ["connected", "연결됨"]] as const
 
-export function AgentCatalog({ query, onQuery, connectedOnly, onConnectedOnly, autoFocus = false, ...props }: CatalogProps & {
+export function AgentCatalog({ agents, error, onRetry, onSelect, query, onQuery, connectedOnly, onConnectedOnly, autoFocus = false }: CatalogProps & {
   query: string
   onQuery: (value: string) => void
   connectedOnly: boolean
@@ -117,23 +172,45 @@ export function AgentCatalog({ query, onQuery, connectedOnly, onConnectedOnly, a
     const timeout = window.setTimeout(() => setTerm(query.trim()), 220)
     return () => window.clearTimeout(timeout)
   }, [query])
+  const all = agents ? visible(agents, agents) : null
+  let content: React.ReactNode
+  if (term) content = <SearchResults key={term} term={term} agents={agents} onSelect={onSelect} />
+  else if (error && !agents) content = (
+    <div role="alert" className="grid justify-items-center gap-3 py-12 text-sm text-muted-foreground">
+      {error.message}
+      <Button variant="outline" onClick={onRetry}>다시 시도</Button>
+    </div>
+  )
+  else if (!all) content = <Loading />
+  else if (connectedOnly) {
+    const cards = all.filter((a) => a.connected).sort(byOrder)
+    content = (
+      <>
+        <Status>연결된 에이전트 {cards.length}개</Status>
+        {cards.length === 0 && <Empty>아직 연결된 에이전트가 없어요</Empty>}
+        <Grid cards={cards} onSelect={onSelect} />
+      </>
+    )
+  } else content = <Overview all={all} onSelect={onSelect} />
   return (
     <section className="grid content-start gap-3" aria-label="허브의 에이전트">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
         <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} autoFocus={autoFocus} placeholder="어떤 에이전트를 찾으세요?" aria-label="에이전트 검색" className="h-11 w-full rounded-xl border bg-card pr-3 pl-10 text-base outline-none placeholder:text-muted-foreground focus:border-primary/40" />
       </div>
-      <div className="flex gap-1.5" role="group" aria-label="보기">
-        {FILTERS.map(([id, label]) => {
-          const on = (id === "connected") === connectedOnly
-          return (
-            <button key={id} type="button" aria-pressed={on} onClick={() => onConnectedOnly(id === "connected")} className={cn("rounded-full border px-3 py-1 text-[13px] transition-colors", on ? "border-primary/30 bg-primary/10 font-medium text-primary" : "bg-card text-muted-foreground hover:text-foreground")}>
-              {label}
-            </button>
-          )
-        })}
-      </div>
-      <Results key={term} term={term} connectedOnly={connectedOnly} {...props} />
+      {!term && (
+        <div className="flex gap-1.5" role="group" aria-label="보기">
+          {FILTERS.map(([id, label]) => {
+            const on = (id === "connected") === connectedOnly
+            return (
+              <button key={id} type="button" aria-pressed={on} onClick={() => onConnectedOnly(id === "connected")} className={cn("rounded-full border px-3 py-1 text-[13px] transition-colors", on ? "border-primary/30 bg-primary/10 font-medium text-primary" : "bg-card text-muted-foreground hover:text-foreground")}>
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {content}
     </section>
   )
 }

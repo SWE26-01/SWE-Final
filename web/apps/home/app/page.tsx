@@ -4,7 +4,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
 
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
 
-const SCREENS: Screen[] = ["hub", "agents", "chat", "studio", "home", "profile"]
+const SCREENS: Screen[] = ["hub", "agents", "custom", "chat", "studio", "home", "profile"]
 
 /** The app opens on 허브 (the home's agents). ?screen=chat opens the conversation; &follow=1 opens it
  * again on every new proposal (a phone left on the conversation during a demo). */

@@ -91,6 +91,7 @@ const REASONS: Record<string, string> = {
   UNKNOWN_DEVICE: "집에 없는 기기예요",
   INVALID_CARD: "Agent Card를 읽을 수 없어요",
   AGENT_EXISTS: "이미 등록된 에이전트예요",
+  HOST_NOT_ALLOWED: "Agent Hub가 아직 받지 않는 주소예요",
   CARD_UNAVAILABLE: "에이전트가 응답하지 않아요",
   PLATFORM_AGENT: "기본 에이전트는 삭제할 수 없고 연결만 해제할 수 있어요",
   NOT_READY: "아직 승인할 수 있는 상태가 아니에요",

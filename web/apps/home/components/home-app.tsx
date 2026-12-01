@@ -27,6 +27,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@workspace/ui/components/skeleton"
 import { cn } from "@workspace/ui/lib/utils"
 
+import { AddAgentSheet, type AddWay, CustomAgent } from "./add-agent"
 import { AgentCatalog } from "./agent-catalog"
 import { Conversation, clearConversation } from "./conversation"
 import { ConnectedAgents, HubTile } from "./hub"
@@ -40,7 +41,7 @@ const SEEN_INBOX = "smarthome.seen-inbox"
 // moves the line to now.
 const CHAT_FROM = "smarthome.chat-from"
 
-export type Screen = "hub" | "agents" | "chat" | "studio" | "home" | "profile"
+export type Screen = "hub" | "agents" | "custom" | "chat" | "studio" | "home" | "profile"
 type Dev = {
   entity: string; kind: string | null; owner: string | null; space: string; name: string
   state?: string; attributes?: Device["attributes"]; last_changed?: string
@@ -317,6 +318,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
   const [query, setQuery] = useState("")
   const [connectedOnly, setConnectedOnly] = useState(false) // the agents screen: only the connected ones
   const [searching, setSearching] = useState(false) // opened from 에이전트 검색: the search box takes focus
+  const [adding, setAdding] = useState(false) // 에이전트 추가: the three ways to add one
   const [spaceId, setSpaceId] = useState<string | null>(null)
   const [agent, setAgent] = useState<{ id: string; tab?: AgentTab } | null>(initialAgent ?? null)
   const [device, setDevice] = useState<string | null>(null)
@@ -429,6 +431,16 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
       setAgent({ id: to.agent, tab: to.tab })
     }
   }
+  const addBy = (way: AddWay) => {
+    setAdding(false)
+    if (way === "studio") go("studio")
+    else if (way === "custom") go("custom")
+    else {
+      setConnectedOnly(false)
+      setSearching(false)
+      go("agents")
+    }
+  }
   const openActivity = () => {
     setActivity(true)
     if (latestFlow) {
@@ -451,7 +463,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
             <Button variant="ghost" size="icon" className="relative size-9 text-muted-foreground" onClick={openActivity} aria-label={unseenFlow ? "활동, 새 활동 있음" : "활동"}>
               <Bell strokeWidth={1.75} />{unseenFlow && <i className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
             </Button>
-            <Button variant="outline" className="h-9" onClick={() => go("studio")}><Plus />만들기</Button>
+            <Button variant="outline" className="h-9" onClick={() => setAdding(true)}><Plus />추가</Button>
             {meMenu}
           </Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
@@ -475,7 +487,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
                 />
               </div>
               <ConnectedAgents agents={agents.data} onOpen={(a) => open({ agent: a.id })} onMore={() => { setConnectedOnly(true); setSearching(false); go("agents") }} />
-              <MakeAgentCard onOpen={() => go("studio")} />
+              <MakeAgentCard title="에이전트 추가" line="Studio로 만들거나, 찾아서 연결하거나, 직접 등록해요" onOpen={() => setAdding(true)} />
             </div>
           </main>
         </>
@@ -548,6 +560,15 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
         </>
       )}
 
+      {screen === "custom" && (
+        <>
+          <Header title="커스텀 에이전트 등록" back={() => go("hub")}>{meMenu}</Header>
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+            <CustomAgent onConnect={(a) => { reload(); open({ agent: a.id, tab: "connect" }) }} />
+          </main>
+        </>
+      )}
+
       {screen === "profile" && (
         <>
           <Header title="내 정보" back={() => go("hub")} />
@@ -567,6 +588,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
         </nav>
       )}
 
+      {adding && <AddAgentSheet onPick={addBy} onClose={() => setAdding(false)} />}
       {agent && (
         <AgentSheet
           key={agent.id}

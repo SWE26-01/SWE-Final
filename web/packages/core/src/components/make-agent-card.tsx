@@ -1,13 +1,19 @@
 "use client"
 
-// The main screens' way into Agent Studio: a plain card with a plus.
+// The main screens' way to a new agent: a plain card with a plus (Agent Cloud: into Agent Studio; the
+// smart home app: the three ways to add one).
 import { Plus } from "lucide-react"
 
 import { cn } from "@workspace/ui/lib/utils"
 
 import { motion, rise } from "./motion.tsx"
 
-export function MakeAgentCard({ onOpen, className }: { onOpen: () => void; className?: string }) {
+export function MakeAgentCard({ onOpen, title = "새 에이전트 만들기", line = "말로 설명하면 Agent Studio가 만들어 줘요", className }: {
+  onOpen: () => void
+  title?: string
+  line?: string
+  className?: string
+}) {
   return (
     <motion.button
       type="button"
@@ -20,8 +26,8 @@ export function MakeAgentCard({ onOpen, className }: { onOpen: () => void; class
         <Plus className="size-6" strokeWidth={2} />
       </span>
       <span className="grid gap-0.5">
-        <span className="text-[15px] font-medium">새 에이전트 만들기</span>
-        <span className="text-xs text-muted-foreground">말로 설명하면 Agent Studio가 만들어 줘요</span>
+        <span className="text-[15px] font-medium">{title}</span>
+        <span className="text-xs text-muted-foreground">{line}</span>
       </span>
     </motion.button>
   )
