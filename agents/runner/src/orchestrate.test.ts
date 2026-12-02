@@ -43,7 +43,7 @@ describe("LG Home Agent's door tools", () => {
     assert.equal(status, 200);
     assert.deepEqual(out, { reply: "침실을 맞췄어요" });
     assert.deepEqual(hub.calls.map((c) => `${c.method} ${c.path}`), ["GET /turns/turn-1234/cards", "POST /turns/turn-1234/ask"]);
-    assert.deepEqual(hub.calls[1].body, { agent_id: "health", request: "수면 환경 맞춰 줘" });
+    assert.deepEqual(hub.calls[1].body, { agent_id: "health", request: "수면 환경 맞춰 줘", for_person: false });
   });
 
   test("do nothing outside a turn, and check the agent id", async () => {
@@ -79,5 +79,14 @@ describe("agents attached to the home", () => {
     } finally {
       await desk.close();
     }
+  });
+});
+
+describe("asking for the person's own records", () => {
+  test("for_person goes to the Hub, and a wrong one is refused before anything is sent", async () => {
+    const [, ask] = orchestrationTools({ hubUrl: hub.url, token: TOKEN });
+    await ask.run({ agent: "health", request: "내 혈당 기록 보여줘", for_person: true }, { turn: "turn-1234" });
+    assert.deepEqual(hub.calls.at(-1)!.body, { agent_id: "health", request: "내 혈당 기록 보여줘", for_person: true });
+    assert.deepEqual(checkAskArgs({ agent: "health", request: "x", for_person: "yes" }), ["/for_person must be true or false"]);
   });
 });

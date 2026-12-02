@@ -162,7 +162,7 @@ async def test_each_agent_answers_its_advice_through_the_hub(stack: Stack) -> No
         ("workout", "diet"),
         ("diet", "workout"),
     ]
-    assert data["trace"][3]["label"] == "식사 후 지난 시간: 받음"  # not the number
+    assert data["trace"][3]["label"] == "식사 후 지난 시간 알려 줌"  # not the number
 
     text, data = reply_of(await stack.chat("health", "요즘 혈당 어때"))
     assert data and data["kind"] == "glucose"
@@ -612,3 +612,62 @@ def test_the_diet_card_shows_what_it_can_do() -> None:
     write = skills["diet.records.write"]
     assert write.name == "사진·대화로 칼로리 계산하고 기록" and "image/jpeg" in write.input_modes
     assert skills["diet.recommend"].name == "오늘 먹을 음식 추천"
+
+
+def test_an_answer_for_lg_home_agent_keeps_no_record_value() -> None:
+    from partners.assistant import without_records
+
+    said = (
+        "몸 상태는 무리하지 않기예요. 혈당은 19:30에 194 mg/dL였어요.\n• 걷기 20분으로 줄여요\n"
+        "• 어제 5.4시간 잤어요. 3,284kcal 먹었어요. 단백질 109g이에요. 침실을 26도로 맞췄어요."
+    )
+    assert (
+        without_records(said)
+        == "몸 상태는 무리하지 않기예요. 걷기 20분으로 줄여요. 침실을 26도로 맞췄어요."
+    )
+
+
+async def test_lg_home_agent_gets_conclusions_and_the_person_gets_nothing_raw() -> None:
+    """LG Home Agent asks (metadata.audience "home"): the agent is told its answer goes to LG Home
+    Agent, and a sentence with a record's value is dropped even when the LLM writes one."""
+    asked: list[dict[str, Any]] = []
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):
+            return httpx.Response(500)
+        asked.append(body)
+        message = {
+            "role": "assistant",
+            "content": "혈당이 빠르게 오르고 있어요. 오늘 19:30에 194 mg/dL였어요. "
+            "식후에 가볍게 걸어요.",
+        }
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        text, data = reply_of(await stack.chat("health", "내 혈당 어때?", audience="home"))
+        person, _ = reply_of(await stack.chat("health", "내 혈당 어때?", context_id="ctx-2"))
+    finally:
+        await stack.close()
+    assert text == "혈당이 빠르게 오르고 있어요. 식후에 가볍게 걸어요."
+    assert DISCLAIMER not in text  # LG Home Agent tells the person, the app keeps the note on top
+    assert data and data["accepted"]
+    system = asked[0]["messages"][0]["content"]
+    assert "LG Home Agent에게 가고" in system and "기록의 값은 쓰지 않는다" in system
+    assert "194 mg/dL" in person  # the person's own chat with the agent still shows their records
+
+
+async def test_without_the_llm_lg_home_agent_gets_one_line_and_no_record() -> None:
+    async def llm(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        text, data = reply_of(await stack.chat("diet", "오늘 뭐 먹었는지 알려 줘", audience="home"))
+    finally:
+        await stack.close()
+    assert text.startswith("식단 에이전트가 지금 답을 정리하지 못했어요")
+    assert data and data["accepted"] and "records" not in data

@@ -13,7 +13,7 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
   person sees or adds raw records: `records.read`/`records.write` or a TextPart from the Hub with
   this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. The person's chat is answered
   by an LLM with tools (`assistant.py`, since 2026-11-29 at the user's request): their own records
-  may go into that one LLM call answering that same person, nothing else. Photos the person sends
+  may go into that one LLM call answering that same person, nothing else. When LG Home Agent asks (A2A `metadata.audience` "home", `codec.audience_of`) the answer goes to it, so it holds conclusions and advice only: the prompt says so and `assistant.without_records` drops every sentence with a record's value (measures, kcal/g, record times and dates); without the LLM it is one fixed line, never the rules' records. Photos the person sends
   with their words (A2A file parts) go into that same LLM call only (`VISION_MODEL`), never stored,
   logged or passed on. Nothing may send them to
   another agent, the Hub inbox, the Collector, a scene's LLM sentence (`llm.py`), or log them. Shared fields are

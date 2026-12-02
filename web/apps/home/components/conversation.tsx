@@ -113,17 +113,25 @@ function Speaker({ id, name, ts, via }: { id: string; name: string; ts: number; 
 const OUTSIDE = new Set(["hub", "user"])
 const PATH_MAX = 8
 
-/** Who talked to whom, in order (홈 → 운동 → 건강 → 운동 → 홈): the agents of the trace's A2A steps
- * between agents, each sender once per turn of the talk. */
-function pathOf(steps: TraceStep[]): string[] {
+/** The steps the fold shows: the A2A messages between agents (who asked whom, and the answer). An
+ * agent's own work (its records, its LLM) and the Hub's steps stay out: they read oddly as talk. */
+const hopsOf = (steps: TraceStep[]) =>
+  steps.filter((t) => t.from !== t.to && !OUTSIDE.has(t.from) && !OUTSIDE.has(t.to) && ["a2a", "context", "chat"].includes(t.kind))
+
+/** Who talked to whom, in order (홈 → 운동 → 건강 → 운동 → 홈), each sender once per turn of the talk. */
+function pathOf(hops: TraceStep[]): string[] {
   const path: string[] = []
-  for (const t of steps) {
-    if (t.from === t.to || OUTSIDE.has(t.from) || OUTSIDE.has(t.to) || (t.kind !== "a2a" && t.kind !== "context")) continue
+  for (const t of hops) {
     if (path.at(-1) !== t.from) path.push(t.from)
     path.push(t.to)
   }
   return path
 }
+
+/** A step's label as the fold shows it: without the recipient the arrow already names, or an A2A
+ * task state ("답 (TASK_STATE_COMPLETED)" reads "답"). */
+const labelOf = (t: TraceStep, agents: Agent[]) =>
+  t.label.replace(`${nameOf(t.to, agents)}에게 `, "").replace(/\s*\((TASK_STATE_[A-Z_]+|메시지)\)$/, "")
 
 /** How the answer came about, folded: one line with the path's tiles and the number of steps. A
  * tap opens every step on one rail: who to whom and a one-line label (never a value or chat text). */
@@ -173,8 +181,7 @@ function Flow({ steps, agents }: { steps: TraceStep[]; agents: Agent[] }) {
                       </>
                     )}
                   </span>
-                  {/* the arrow already says to whom: "LG Home Agent에게 기기 6개 변경 요청" reads "기기 6개 변경 요청" */}
-                  <span className="break-keep text-muted-foreground">{t.label.replace(`${nameOf(t.to, agents)}에게 `, "")}</span>
+                  <span className="break-keep text-muted-foreground">{labelOf(t, agents)}</span>
                 </span>
               </li>
             ))}
@@ -190,11 +197,12 @@ function AgentLine({ line, agents, onOpenAgent }: { line: Line; agents: Agent[];
   const name = nameFor(id, line.agentName, agents)
   // An older line kept in this browser may hold one answer instead of a list.
   const asked = Array.isArray(line.consulted) ? line.consulted : line.consulted ? [line.consulted as { id: string; name: string; text: string }] : []
-  const flow = (line.trace?.length ?? 0) > 1
+  const hops = hopsOf(line.trace ?? [])
+  const flow = hops.length > 0
   return (
     <>
       {/* how the answer came about (it happened first), folded until the person opens it */}
-      {flow && <Flow steps={line.trace!} agents={agents} />}
+      {flow && <Flow steps={hops} agents={agents} />}
       {asked.map((a, i) => (
         // The agents LG Home Agent asked answer first; LG Home Agent's own word closes the turn below.
         <motion.li key={`${a.id}-${i}`} {...rise(i)} className="grid grid-cols-[32px_1fr] gap-x-3">

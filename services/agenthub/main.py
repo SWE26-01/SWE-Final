@@ -93,7 +93,7 @@ from agenthub.store import (
     renew_agent,
     token_hash,
 )
-from agenthub.turns import Turn, Turns
+from agenthub.turns import Turn, Turns, a2a_log, log_step
 from common.auth import make_auth
 from common.cors import allow_dashboards
 from common.db import add_missing_columns, database_url, ensure_database, make_engine
@@ -168,6 +168,7 @@ Photo = Annotated[
 
 
 TurnId = Annotated[str, Field(pattern=r"^[a-z0-9-]{8,64}$")]
+HOME_REPLY_MAX = 1200  # characters of a cloud agent's answer to LG Home Agent
 CustomAgentId = Annotated[str, Field(pattern=r"^custom-[a-z0-9-]{1,48}$")]
 
 
@@ -271,6 +272,11 @@ class CustomAgentIn(_In):
 class AskIn(_In):
     agent_id: AgentId
     request: Annotated[str, Field(min_length=1, max_length=2000)]
+    for_person: bool = Field(
+        default=False,
+        description="the person asked to see their own records: the agent's answer goes to them "
+        "as it is; otherwise a cloud agent answers LG Home Agent with conclusions (`reply`)",
+    )
 
 
 class HomeChange(BaseModel):
@@ -286,6 +292,11 @@ class AskOut(BaseModel):
     reason: str | None = Field(default=None, description="why it did not answer")
     home: list[HomeChange] = Field(
         default_factory=list, description="the device changes it asked LG Home Agent for"
+    )
+    reply: str | None = Field(
+        default=None,
+        description="a cloud agent's answer to LG Home Agent: conclusions, no record value; LG "
+        "Home Agent combines the answers into its own",
     )
     note: str | None = None
 
@@ -1339,23 +1350,28 @@ def create_app(
         if conn is None:
             raise _problem(409, "NOT_CONNECTED", f"connect {home.id} first")
         turn = turns.open(turn_id or uuid.uuid4().hex, who, images or [])
+        log_step(turn.id, "hub", home.id, "route", "모든 요청은 LG Home Agent가 먼저 받아요")
         try:
             reply, state, _, _ = chats.turn(db, home, conn, who.id, message, images, turn=turn.id)
         finally:
             turns.close(turn.id)
-        log.info("chat: %s asked %d agent(s)", home.id, len(turn.consulted))  # counts only
+        asked = sum(
+            1 for s in turn.steps if s.from_ == home.id and s.label.startswith("A2A SendMessage")
+        )
+        log.info("chat: %s asked %d agent(s)", home.id, asked)  # counts only
         trace = [
             step("hub", home.id, "route", "모든 요청은 LG Home Agent가 먼저 받아요"),
             *turn.steps,
         ]
-        if turn.consulted:
+        if len(trace) > 1:
             trace.append(step(home.id, "user", "chat", "LG Home Agent가 결과를 모아 마지막 답"))
+        log_step(turn.id, home.id, "user", "chat", "LG Home Agent가 답함")
         return ChatReply(
             reply=reply,
             state=state,
             agent_id=home.id,
             agent_name=home.name,
-            routed=bool(turn.consulted),
+            routed=len(trace) > 2,
             connected=turn.connected,
             trace=trace,
             consulted=[ConsultedAnswer(**c) for c in turn.consulted],
@@ -1385,15 +1401,18 @@ def create_app(
         turn = turn_of_home(turn_id, who)
         found = chat_candidates(db, turn.caller)
         turn.stage = {"stage": "cards"}
-        turn.steps.append(step(HOME_AGENT, "hub", "catalog", f"A2A 카드 {len(found)}개 확인"))
+        turn.add(step(HOME_AGENT, "hub", "catalog", f"A2A 카드 {len(found)}개 확인"))
         return TurnCards(agents=[card_view(row) for row, _ in found.values()])
 
     @app.post("/turns/{turn_id}/ask")
     def turn_ask(turn_id: TurnId, body: AskIn, db: DB, who: callers.agent) -> AskOut:
         """For LG Home Agent answering a turn: ask one agent over A2A as the person (with their
-        photos). The agent's answer goes to the person (`consulted`); LG Home Agent gets whether
-        it answered and the device changes it asked LG Home Agent for, never the answer (it holds
-        the person's records, spec §3)."""
+        photos). A cloud agent (workout, diet, health) answers LG Home Agent (`reply`) with
+        conclusions and no record value (A2A metadata audience "home"), and LG Home Agent combines
+        the answers into its own. When the person asked to see their own records (`for_person`),
+        and for any other agent, the answer goes to the person as it is (`consulted`) and LG Home
+        Agent gets only whether it answered (it holds their records, spec §3). Either way LG Home
+        Agent gets the device changes the agent asked it for."""
         turn = turn_of_home(turn_id, who)
         found = chat_candidates(db, turn.caller)
         if body.agent_id not in found:
@@ -1406,7 +1425,7 @@ def create_app(
         if conn is None:
             conn = auto_connect(db, row, turn.caller)
             if conn is None:
-                turn.steps.append(step("hub", row.id, "connect", "설정이 필요해 연결하지 않음"))
+                turn.add(step("hub", row.id, "connect", "설정이 필요해 연결하지 않음"))
                 return AskOut(
                     agent_id=row.id,
                     agent_name=row.name,
@@ -1416,17 +1435,24 @@ def create_app(
             turn.connected.append(
                 ConnectedAgent(id=row.id, name=row.name, permissions=conn.permissions)
             )
-            turn.steps.append(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
+            turn.add(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
         a2a = row.origin == "external"
+        for_home = a2a and not body.for_person and options.is_partner(row.url)
         sent = "A2A SendMessage로 요청" + (f" (사진 {len(turn.images)}장)" if turn.images else "")
-        turn.steps.append(step(HOME_AGENT, row.id, "a2a" if a2a else "chat", sent))
+        turn.add(step(HOME_AGENT, row.id, "a2a" if a2a else "chat", sent))
         try:
             reply, state, raw, asked = chats.turn(
-                db, row, conn, turn.user, body.request, turn.images
+                db,
+                row,
+                conn,
+                turn.user,
+                body.request,
+                turn.images,
+                audience="home" if for_home else None,
             )
         except HTTPException as e:
             code = e.detail.get("reason_code") if isinstance(e.detail, dict) else None
-            turn.steps.append(step(row.id, HOME_AGENT, "a2a", "답하지 못함"))
+            turn.add(step(row.id, HOME_AGENT, "a2a", "답하지 못함"))
             return AskOut(
                 agent_id=row.id,
                 agent_name=row.name,
@@ -1434,27 +1460,33 @@ def create_app(
                 reason=f"{row.name}이(가) 답하지 못했어요 ({code or e.status_code})",
             )
         known = {"hub", HOME_AGENT, "user", *db.scalars(select(AgentRow.id))}
-        turn.steps += [TraceStep.model_validate(s) for s in agent_steps(raw, known)]
-        turn.steps.append(
-            step(row.id, HOME_AGENT, "a2a" if a2a else "chat", f"답 ({state or '메시지'})")
-        )
-        turn.consulted.append(
-            {"agent_id": row.id, "agent_name": row.name, "reply": reply, "state": state}
-        )
+        turn.add(*[TraceStep.model_validate(s) for s in agent_steps(raw, known)])
+        answer = "LG Home Agent에게 결론" if for_home else f"답 ({state or '메시지'})"
+        turn.add(step(row.id, HOME_AGENT, "a2a" if a2a else "chat", answer))
+        if not for_home:
+            turn.consulted.append(
+                {"agent_id": row.id, "agent_name": row.name, "reply": reply, "state": state}
+            )
         router.answered(turn.user, row.id)
         turn.stage = {"stage": "closing"}
+        changes = [
+            HomeChange(change=device_words(c), done=c["accepted"], reason_code=c["reason_code"])
+            for c in asked
+        ]
+        if for_home:
+            return AskOut(
+                agent_id=row.id,
+                agent_name=row.name,
+                answered=True,
+                home=changes,
+                reply=reply[:HOME_REPLY_MAX],
+                note="이 에이전트의 결론이에요. 다른 답과 합쳐 사람에게 한 번에 알려 주세요.",
+            )
         return AskOut(
             agent_id=row.id,
             agent_name=row.name,
             answered=True,
-            home=[
-                HomeChange(
-                    change=device_words(c),
-                    done=c["accepted"],
-                    reason_code=c["reason_code"],
-                )
-                for c in asked
-            ],
+            home=changes,
             note="답은 사람에게 바로 보여 줬어요. 개인 기록이 있어 내용은 전하지 않아요.",
         )
 
@@ -1818,8 +1850,20 @@ def _slug(name: str) -> str:
     return "-".join(p for p in out.split("-") if p)[:64]
 
 
+def _a2a_lines() -> None:
+    """The A2A steps of the phone chat, one line each on stdout (scripts/a2a_log.sh reads them):
+    only this logger, not httpx's or the others' (which may print a URL with a key)."""
+    if not a2a_log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        a2a_log.addHandler(handler)
+        a2a_log.setLevel(logging.INFO)
+        a2a_log.propagate = False
+
+
 def build() -> FastAPI:
     """App for `uvicorn agenthub.main:build --factory` (config files + environment)."""
+    _a2a_lines()
     return create_app(
         load_config(),
         database_url("hub"),

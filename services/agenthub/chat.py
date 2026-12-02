@@ -273,12 +273,13 @@ class Chats:
         images: list[str] | None = None,
         timeout: float = 180,
         turn: str | None = None,
+        audience: str | None = None,
     ) -> tuple[str, str | None, list[Any], list[dict[str, Any]]]:
         """(reply, A2A task state for external agents, the agent's own trace steps unchecked:
         `agent_steps` filters them, the device changes it asked LG Home Agent for: `home_changes`
         checked them). `timeout`: how long a runner may take (the home's or the Studio runtime)."""
         if row.origin == "external":
-            return self._external(db, row, conn, user, message, images or [])
+            return self._external(db, row, conn, user, message, images or [], audience)
         runner = self.home_runner if row.origin == "platform" else self.runtime
         if runner is None:
             raise problem(
@@ -322,6 +323,7 @@ class Chats:
         user: str,
         message: str,
         images: list[str],
+        audience: str | None = None,
     ) -> tuple[str, str | None, list[Any], list[dict[str, Any]]]:
         url = row.a2a_url or a2a_endpoint(row.card)
         if not url:
@@ -348,7 +350,7 @@ class Chats:
             db.add(ctx)
         try:
             reply, state, context_id, task_id, steps, home = self._send(
-                row.id, url, message, headers, params, ctx, images
+                row.id, url, message, headers, params, ctx, images, audience
             )
         except RpcError as e:
             if not (ctx.context_id or ctx.task_id):
@@ -356,7 +358,7 @@ class Chats:
             ctx.context_id = ctx.task_id = None  # its context is gone (a restart?): start afresh
             try:
                 reply, state, context_id, task_id, steps, home = self._send(
-                    row.id, url, message, headers, params, ctx, images
+                    row.id, url, message, headers, params, ctx, images, audience
                 )
             except RpcError as again:
                 raise problem(
@@ -388,9 +390,11 @@ class Chats:
         params: dict[str, str],
         ctx: ChatContextRow,
         images: list[str] | None = None,
+        audience: str | None = None,
     ) -> tuple[str, str | None, str | None, str | None, list[Any], list[Any]]:
         """(reply, state, contextId, taskId to continue next time, the agent's trace steps, the
-        device changes it asked LG Home Agent for)."""
+        device changes it asked LG Home Agent for). `audience` "home" (metadata): LG Home Agent
+        asked, and the cloud agent answers it with conclusions and no record."""
         deadline = self.clock() + self.budget
         message: dict[str, Any] = {
             "messageId": uuid.uuid4().hex,
@@ -401,6 +405,8 @@ class Chats:
             message["contextId"] = ctx.context_id
         if ctx.task_id:
             message["taskId"] = ctx.task_id
+        if audience:
+            message["metadata"] = {"audience": audience}
         result = self._rpc(
             agent, url, "SendMessage", {"message": message}, headers, params, self.budget
         )

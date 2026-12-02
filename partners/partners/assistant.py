@@ -20,6 +20,7 @@ import csv
 import io
 import json
 import logging
+import re
 import secrets
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -109,7 +110,25 @@ def _peers(partner: Partner) -> list[tuple[str, str]]:
     return out
 
 
-def system_prompt(partner: Partner, now: datetime) -> str:
+# A record's value in a sentence: a measure with its unit, a recorded time or date. An answer for
+# LG Home Agent drops each sentence that holds one (the person's records go only to the person).
+RECORD_VALUE = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:mg/?dl|mmol|bpm|kcal|칼로리|kg|킬로|g(?![a-z])|그램|%)"
+    r"|\d{1,2}:\d{2}|\d{1,2}/\d{1,2}|\d+(?:\.\d+)?\s*시간\s*(?:잤|잠|수면)",
+    re.IGNORECASE,
+)
+
+
+def without_records(reply: str) -> str:
+    """The answer for LG Home Agent: its sentences without a record's value, as one paragraph."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
+    kept = [p.strip().lstrip("•-* ").strip() for p in parts]
+    return " ".join(
+        p if p[-1] in ".!?" else f"{p}." for p in kept if p and not RECORD_VALUE.search(p)
+    )
+
+
+def system_prompt(partner: Partner, now: datetime, audience: str | None = None) -> str:
     kinds = ", ".join(
         f"{k}({partner.book.kinds[k].label}: {KIND_COLUMNS[k]})" for k in partner.book.kinds
     )
@@ -119,7 +138,13 @@ def system_prompt(partner: Partner, now: datetime) -> str:
     )
     lines = [
         f"너는 스마트홈 앱의 '{partner.conf.display}'다. {ROLE[partner.id]}.",
-        "사람은 LG Home Agent에게 말했고, Agent Hub가 그 말을 A2A로 너에게 넘겼다. 네 답은 같은 대화 화면에 보인다.",
+        (
+            "사람은 LG Home Agent에게 말했고, LG Home Agent가 그 말을 A2A로 너에게 물었다. 네 답은 "
+            "LG Home Agent에게 가고, LG Home Agent가 다른 에이전트의 답과 합쳐 사람에게 한 번에 알린다."
+            if audience == "home"
+            else "사람은 LG Home Agent에게 말했고, Agent Hub가 그 말을 A2A로 너에게 넘겼다. "
+            "네 답은 같은 대화 화면에 보인다."
+        ),
         f"지금(시연 시나리오의 시각): {now:%Y-%m-%d %H:%M} ({WEEKDAYS[now.weekday()]}요일). '오늘'은 이 날짜다.",
         f"너는 이 사람의 기록을 가지고 있다: {kinds}. read_records로 읽고, 사람이 먹은 것·잰 값·한 운동을 말하면 write_record로 적는다.",
         f"다른 에이전트의 결론은 ask_agent로 A2A context.query를 보내 물을 수 있다: {peers or '없음'}.",
@@ -134,10 +159,21 @@ def system_prompt(partner: Partner, now: datetime) -> str:
             else []
         ),
         "규칙:",
-        "- 한국어 해요체로 짧게 답한다(5문장 이내, 목록은 '• '). 인사만 길게 하지 않는다.",
+        *(
+            [
+                "- 결론과 할 일만 한국어 해요체 2~3문장으로 답한다. 목록·인사·제목은 쓰지 않는다.",
+                "- 기록의 값은 쓰지 않는다: 혈당·심박·체중 같은 수치, kcal·g, 잰 시각과 날짜, 먹은 "
+                "음식 이름. 사람의 기록은 사람에게만 가고 다른 에이전트(LG Home Agent도)에게는 가지 "
+                "않는다. '혈당이 빠르게 오르고 있어요'처럼 결론으로 말한다.",
+            ]
+            if audience == "home"
+            else [
+                "- 한국어 해요체로 짧게 답한다(4문장 이내, 결론 먼저, 목록은 '• '). 인사만 길게 하지 않는다."
+            ]
+        ),
         "- 기록이나 다른 에이전트의 결론이 필요하면 추측하지 말고 도구로 확인한다. 기록에 없는 것은 없다고 말한다.",
-        "- ask_agent로 다른 에이전트에게 물었다면 마지막 문장에 어떤 통신 과정으로 나온 답인지 밝힌다. "
-        "예: '건강 에이전트에게 혈당 추세를 A2A로 물어보고 오늘 식사 기록과 함께 정리했어요.'",
+        "- 어떤 에이전트에게 물었는지, 어떤 도구를 썼는지는 말하지 않는다. 통신 과정은 화면이 따로 보여 준다.",
+        "- 값이 비었거나 기록이 이상해도 그 속사정은 말하지 않는다. 아는 만큼만 말한다.",
         "- 진단·병·약·치료를 말하지 않는다. 필요하면 의료진과 상의하라고 한다.",
         *(
             [
@@ -351,20 +387,28 @@ class Assistant:
         self.vision_model = settings.llm_vision_model
 
     async def answer(
-        self, text: str, photos: list[str] | None = None
+        self, text: str, photos: list[str] | None = None, audience: str | None = None
     ) -> tuple[str, list[dict[str, str]], list[dict[str, Any]]] | None:
-        """(reply, trace, the device changes it asked LG Home Agent for with their results)."""
+        """(reply, trace, the device changes it asked LG Home Agent for with their results).
+        `audience` "home": the reply is for LG Home Agent, so no sentence keeps a record's value."""
         if not self.enabled:
             return None
         trace: list[dict[str, str]] = []
         home: list[dict[str, Any]] = []
         try:
-            reply = await asyncio.wait_for(self._run(text, trace, photos or [], home), TIMEOUT)
+            reply = await asyncio.wait_for(
+                self._run(text, trace, photos or [], home, audience), TIMEOUT
+            )
         except Exception as e:  # noqa: BLE001 - any failure: the rules answer instead
             log.info("chat: LLM answer failed (%s); rules answer", type(e).__name__)
             return None
+        if reply and audience == "home":
+            reply = without_records(reply)
         if not reply:
             return None
+        if audience == "home":
+            trace.append(self.partner.step(self.partner.id, "llm", "LLM이 결론으로 답을 씀"))
+            return reply, trace, home
         if self.partner.id == "health" and not reply.rstrip().endswith(DISCLAIMER):
             reply = f"{reply.rstrip()}\n{DISCLAIMER}"
         trace.append(self.partner.step(self.partner.id, "llm", "LLM이 기록과 결론으로 답을 씀"))
@@ -376,6 +420,7 @@ class Assistant:
         trace: list[dict[str, str]],
         photos: list[str],
         home: list[dict[str, Any]] | None = None,
+        audience: str | None = None,
     ) -> str | None:
         p = self.partner
         # Photos go after the words; such a turn runs on the vision model (the default reads them).
@@ -386,7 +431,7 @@ class Assistant:
             else text
         )
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt(p, p.now_at)},
+            {"role": "system", "content": system_prompt(p, p.now_at, audience)},
             {"role": "user", "content": content},
         ]
         offered = tools(p)
@@ -466,7 +511,11 @@ class Assistant:
                     return json.dumps({"error": "you may ask only for the listed agent fields"})
                 value, _ = await p.consult(peer, field, trace)
                 said = (
-                    chat.LABEL_NAMES.get(field, {}).get(value) if isinstance(value, str) else None
+                    chat.LABEL_NAMES.get(field, {}).get(value)
+                    if isinstance(value, str)
+                    else f"마지막 식사 후 {value}분"
+                    if field == "minutes_since_meal" and isinstance(value, int)
+                    else None
                 )
                 return json.dumps(
                     {"agent": peer, "field": field, "value": value, "meaning": said},

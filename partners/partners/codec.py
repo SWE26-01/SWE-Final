@@ -52,6 +52,16 @@ PHOTO_MAX = 3_000_000  # bytes of one photo
 PHOTOS_MAX = 3
 
 
+def audience_of(message: Any) -> str | None:
+    """The Hub's chat message `metadata.audience`: "home" when the answer goes to LG Home Agent,
+    which tells the person (such an answer carries no record); otherwise the person reads it."""
+    try:
+        value = message.metadata.fields.get("audience")
+    except AttributeError:
+        return None
+    return "home" if value is not None and value.string_value == "home" else None
+
+
 def photos_of(parts: Sequence[Part]) -> list[str]:
     """The photos the person sent with their words (A2A file parts: raw bytes and an image
     mediaType), as data: URLs for the LLM; at most PHOTOS_MAX, each at most PHOTO_MAX bytes."""

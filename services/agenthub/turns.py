@@ -11,12 +11,31 @@ logged.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 TTL = 300.0  # seconds a turn is kept (a turn's chat ends long before)
+
+# One line per step of a turn, for scripts/a2a_log.sh: who to whom, the kind and the step's short
+# label (never a message, a photo or a value). Its handler is set where the Hub runs (main.build).
+a2a_log = logging.getLogger("agenthub.a2a")
+
+
+def loggable(label: str) -> str:
+    """A step's label as a log may hold it: a query names the conclusion it asks for; an answer's
+    label ("몸 상태: 무리하지 않기") loses its value ("몸 상태 답함")."""
+    if label.startswith("context.query") or ":" not in label:
+        return label
+    return f"{label.split(':', 1)[0].strip()} 답함"
+
+
+def log_step(turn_id: str, sender: str, to: str, kind: str, label: str) -> None:
+    a2a_log.info(
+        "A2A turn=%s from=%s to=%s kind=%s | %s", turn_id[:8], sender, to, kind, loggable(label)
+    )
 
 
 @dataclass
@@ -30,6 +49,12 @@ class Turn:
     consulted: list[dict[str, Any]] = field(default_factory=list)  # agents' answers, in order
     connected: list[Any] = field(default_factory=list)  # ConnectedAgent: connected for this turn
     stage: dict[str, str] = field(default_factory=lambda: {"stage": "home"})
+
+    def add(self, *steps: Any) -> None:
+        """Record steps (TraceStep) of how the answer came about, and log each (labels only)."""
+        for s in steps:
+            self.steps.append(s)
+            log_step(self.id, s.from_, s.to, s.kind, s.label)
 
 
 class Turns:

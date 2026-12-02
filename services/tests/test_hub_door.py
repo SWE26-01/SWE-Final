@@ -46,11 +46,10 @@ class Door:
         self.calls.append(body)
         turn = body.get("turn")
         assert self.hub is not None
-        for agent, ask in self.plan(body["message"]):
+        for agent, ask, *for_person in self.plan(body["message"]):
             self.cards.append(self.hub.get(f"/turns/{turn}/cards", headers=HOME).json())
-            out = self.hub.post(
-                f"/turns/{turn}/ask", json={"agent_id": agent, "request": ask}, headers=HOME
-            )
+            asking = {"agent_id": agent, "request": ask, "for_person": bool(for_person)}
+            out = self.hub.post(f"/turns/{turn}/ask", json=asking, headers=HOME)
             self.asked.append(out.json())
             self.stages.append(self.hub.get(f"/turns/{turn}", headers=USER).json())
         return httpx.Response(200, json={"reply": DOOR_REPLY})
@@ -76,14 +75,10 @@ def test_lg_home_agent_reads_the_cards_and_asks_the_diet_agent_over_a2a():
         conn = hub.get("/connections?agent_id=diet&active=true", headers=USER).json()[0]
     body = r.json()
     assert body["reply"] == DOOR_REPLY and body["agent_id"] == "root" and body["routed"] is True
-    assert body["consulted"] == [
-        {
-            "agent_id": "diet",
-            "agent_name": "diet",
-            "reply": "diet의 답",
-            "state": "TASK_STATE_COMPLETED",
-        }
-    ]
+    # a cloud agent answers LG Home Agent (conclusions only), which combines the answers
+    assert body["consulted"] == []
+    assert door.asked[0]["reply"] == "diet의 답"
+    assert agents.messages[-1]["metadata"] == {"audience": "home"}
     assert body["connected"] == [
         {"id": "diet", "name": "diet", "permissions": ["context:health.glucose_trend"]}
     ]
@@ -96,7 +91,7 @@ def test_lg_home_agent_reads_the_cards_and_asks_the_diet_agent_over_a2a():
     ]
     assert body["trace"][4] == QUERY and body["trace"][5] == ANSWER
     assert steps[-2:] == [
-        ("diet", "root", "a2a", "답 (TASK_STATE_COMPLETED)"),
+        ("diet", "root", "a2a", "LG Home Agent에게 결론"),
         ("root", "user", "chat", "LG Home Agent가 결과를 모아 마지막 답"),
     ]
     # LG Home Agent saw the cards (no machine tags) and got no answer text back.
@@ -111,7 +106,8 @@ def test_lg_home_agent_reads_the_cards_and_asks_the_diet_agent_over_a2a():
             "answered": True,
             "reason": None,
             "home": [],
-            "note": "답은 사람에게 바로 보여 줬어요. 개인 기록이 있어 내용은 전하지 않아요.",
+            "reply": "diet의 답",
+            "note": "이 에이전트의 결론이에요. 다른 답과 합쳐 사람에게 한 번에 알려 주세요.",
         }
     ]
     assert door.stages == [{"stage": "closing"}]
@@ -143,12 +139,11 @@ def test_the_agent_gets_the_photos_and_lg_home_agent_only_the_device_results():
         discover(hub, "diet", "workout", "health")
         r = chat(hub, "내 상태 보고 수면 환경 설정해 줘", images=[PHOTO])
     body = r.json()
-    assert body["consulted"][0]["reply"] == "health의 답"
+    assert body["consulted"] == [] and door.asked[0]["reply"] == "health의 답"
     assert door.asked[0]["home"] == [
         {"change": "침실 에어컨 온도 26", "done": True, "reason_code": "OK"},
         {"change": "침실 수면 모드 켜기", "done": True, "reason_code": "OK"},
     ]
-    assert "health의 답" not in json.dumps(door.asked, ensure_ascii=False)  # never to root
     assert door.calls[0]["images"] == [PHOTO]
     assert agents.parts[-1][1] == {
         "raw": PHOTO.split(",", 1)[1],
@@ -260,6 +255,7 @@ def test_agents_the_person_may_not_see_are_never_asked():
             "answered": False,
             "reason": "이 사람이 쓸 수 없는 에이전트예요",
             "home": [],
+            "reply": None,
             "note": None,
         }
         assert hub.get("/connections?agent_id=notes", headers=USER).json() == []
@@ -273,8 +269,11 @@ def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
         chat(hub, HUNGRY, images=[PHOTO])
     lines = [r.getMessage() for r in caplog.records]
     assert any("chat: root asked 1 agent(s)" in line for line in lines)
+    # the A2A steps for scripts/a2a_log.sh: who to whom, the asked conclusion's name, no value
+    assert any("from=diet to=health kind=a2a | context.query: 혈당 추세" in line for line in lines)
+    assert any("from=health to=diet kind=a2a | 혈당 추세 답함" in line for line in lines)
     for line in lines:
-        for secret in (HUNGRY, "밥먹으려고", "diet의 답", "혈당 추세", PHOTO[30:]):
+        for secret in (HUNGRY, "밥먹으려고", "diet의 답", "빠르게 오르는 중", PHOTO[30:]):
             assert secret not in line, line
 
 
@@ -297,3 +296,18 @@ def test_an_agents_abilities_are_its_card_skills_without_machine_tags():
     )
     assert any("뭘 먹으면 될까" in a["examples"] for a in abilities)
     assert "request:" not in json.dumps(abilities) and "field:" not in json.dumps(abilities)
+
+
+def test_the_persons_own_records_go_to_them_and_not_to_lg_home_agent():
+    """'내 혈당 기록 보여줘': LG Home Agent asks for the person (`for_person`): the agent's answer
+    (it holds their records) is shown to them as it is and never comes back to LG Home Agent."""
+    agents = Agents()
+    door = Door(lambda message: [("health", message, True)])
+    with door_hub(agents, door) as hub:
+        discover(hub, "diet", "workout", "health")
+        body = chat(hub, "내 혈당 기록 보여줘").json()
+    assert body["consulted"][0]["agent_id"] == "health"
+    assert body["consulted"][0]["reply"] == "health의 답"
+    assert door.asked[0]["reply"] is None
+    assert "health의 답" not in json.dumps(door.asked, ensure_ascii=False)
+    assert "metadata" not in agents.messages[-1]

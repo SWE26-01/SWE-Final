@@ -130,6 +130,7 @@ class Agents(httpx.BaseTransport):
         self.keys: dict[str, str] = {}  # agent -> hub_key it was handed
         self.chats: list[tuple[str, str, str]] = []  # (agent, authorization, text)
         self.parts: list[list] = []  # each chat's parts (the photos ride along)
+        self.messages: list[dict] = []  # each chat's whole A2A message (its metadata too)
         self.handoff_status = 200
         self.home: list = []  # health: the device changes it says it asked LG Home Agent for
 
@@ -145,6 +146,7 @@ class Agents(httpx.BaseTransport):
         if request.url.path == "/a2a/v1":
             text = body["params"]["message"]["parts"][0]["text"]
             self.parts.append(body["params"]["message"]["parts"])
+            self.messages.append(body["params"]["message"])
             self.chats.append((agent, request.headers.get("authorization", ""), text))
             if agent == "diet":  # like the partners: a Task, its result DataPart with a trace
                 data = {"accepted": True, "reason_code": "OK", "message": "advice"}

@@ -271,15 +271,17 @@ class Partner:
         data: dict[str, Any] | None,
         text: str | None = None,
         photos: list[str] | None = None,
+        audience: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         """A new message from an authenticated caller: (result DataPart, reply text or None).
         A message with text and no DataPart is the person's chat, if the Hub sent it; photos may
-        come with it (never stored, logged or passed on)."""
+        come with it (never stored, logged or passed on). `audience` "home": the answer goes to
+        LG Home Agent, which tells the person, so it carries conclusions and no record."""
         kind = data.get("type") if isinstance(data, dict) else None
         reply = None
         if data is None and text and caller == HUB_CALLER:
             kind = "user.message"
-            answer, reply = await self.chat(text, photos or [])
+            answer, reply = await self.chat(text, photos or [], audience)
         elif not isinstance(kind, str):
             answer = result(False, "BAD_REQUEST", "expected one DataPart with a `type`")
         else:
@@ -355,11 +357,20 @@ class Partner:
         except RecordError as e:
             return result(False, "BAD_REQUEST", str(e))
 
-    async def chat(self, text: str, photos: list[str] | None = None) -> tuple[dict[str, Any], str]:
+    async def chat(
+        self, text: str, photos: list[str] | None = None, audience: str | None = None
+    ) -> tuple[dict[str, Any], str]:
         """The person's words (TextPart through the Hub) and their photos, if any. The LLM answers
         with its tools (its own records, the other agents' conclusions over A2A); without it,
-        chat.py's rules do (from the words only)."""
-        answered = await self.assistant.answer(text, photos or [])
+        chat.py's rules do (from the words only). For LG Home Agent (`audience` "home") the answer
+        holds conclusions only; without the LLM it is one line, never the rules' records."""
+        answered = await self.assistant.answer(text, photos or [], audience)
+        if answered is None and audience == "home":
+            line = (
+                f"{self.conf.display}가 지금 답을 정리하지 못했어요. "
+                "자세한 건 에이전트 화면에서 물어봐 주세요."
+            )
+            return result(True, "OK", "chat", trace=[]), line
         if answered is not None:
             reply, trace, home = answered
             # The device changes it asked LG Home Agent for (ids, values, results; no record):

@@ -51,10 +51,15 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   `agenthub/turns.py`): LG Home Agent reads the A2A cards of the agents this person may use
   (`GET /turns/{id}/cards`) and asks the one that fits (`POST /turns/{id}/ask`, LG Home Agent's
   token only): the Hub connects it for the person with its `context:` grants only, never
-  `request:`/`device:`, sends the person's words and photos as them, shows the agent's answer to
-  the person (`consulted`) and gives LG Home Agent only whether it answered and the device
-  changes it asked for (`home`), never the answer. The screen asks `GET /turns/{id}` who is
-  talking. `POST /agents/root/route` (`agenthub/router.py`) only says which agent fits and
+  `request:`/`device:`, sends the person's words and photos as them. A cloud agent (partner) is
+  asked with A2A `metadata.audience` "home" and answers LG Home Agent (`reply`) with conclusions
+  and no record value; LG Home Agent combines the answers into its one answer. When LG Home
+  Agent asks `for_person` (the person wants to see their own records), and for every other
+  agent, the answer goes to the person as it is (`consulted`) and LG Home Agent gets only whether
+  it answered. Either way it gets the device changes the agent asked for (`home`). Every step of
+  a turn is logged as one `A2A turn=...` line (`turns.log_step`: ids, kind, label, an answer's
+  label without its value; never a message) for `../scripts/a2a_log.sh`; only that logger has a
+  handler (`main._a2a_lines`). The screen asks `GET /turns/{id}` who is talking. `POST /agents/root/route` (`agenthub/router.py`) only says which agent fits and
   changes nothing (logs: ids and counts only, never the text). The reply's `trace` copies an
   agent's own steps only through `chat.agent_steps` (known ids, short one-line labels).
   Custom agents (a desktop agent, a person's own A2A agent) attach to the home, not the Hub:

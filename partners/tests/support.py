@@ -376,15 +376,18 @@ class Stack:
         text: str,
         context_id: str = "ctx-person",
         photos: list[dict[str, str]] | None = None,
+        audience: str | None = None,
     ) -> dict[str, Any]:
         """The Hub relaying the person's words: one TextPart (and the photos' file parts), the
-        hub_key, one contextId."""
-        message = {
+        hub_key, one contextId; `audience` "home": LG Home Agent asked, for its own answer."""
+        message: dict[str, Any] = {
             "messageId": str(uuid.uuid4()),
             "role": "ROLE_USER",
             "contextId": context_id,
             "parts": [{"text": text}, *(photos or [])],
         }
+        if audience:
+            message["metadata"] = {"audience": audience}
         return await self.a2a(agent, self.cloud.connections[agent].hub_key, {"message": message})
 
     async def close(self) -> None:

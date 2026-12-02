@@ -413,9 +413,10 @@ def _final(word: str) -> bool:
 
 
 def heard(field: str, value: Any) -> str:
-    """The trace label of a peer's answer: the conclusion's name and its label, or 받음."""
+    """The trace label of a peer's answer: the conclusion's name and its label; for a value
+    without a label (a number), only that it came (a trace never holds a value)."""
     said = LABEL_NAMES.get(field, {}).get(value) if isinstance(value, str) else None
-    return f"{FIELD_NAMES[field]}: {said or '받음'}"
+    return f"{FIELD_NAMES[field]}: {said}" if said else f"{FIELD_NAMES[field]} 알려 줌"
 
 
 def process(consulted: list[tuple[str, str, str]], own: str) -> str:
