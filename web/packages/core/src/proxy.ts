@@ -15,9 +15,10 @@ export const SERVICES: Record<string, Service> = {
 }
 
 const ID = "[a-z0-9][a-z0-9_-]{0,63}"
+const CUSTOM = "custom-[a-z0-9-]{1,48}" // an agent attached to the home by its address (the home keeps it)
 export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
   hub: {
-    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/, /^turns\/[a-z0-9-]{8,64}$/],
+    GET: [/^agents$/, new RegExp(`^agents/${ID}$`), new RegExp(`^agents/${ID}/activity$`), /^spaces$/, /^connections$/, /^scenarios\/evening$/, /^inbox$/, /^oauth\/google\/setup$/, /^turns\/[a-z0-9-]{8,64}$/, /^home\/custom-agents$/],
     POST: [
       /^connections$/,
       /^agents\/discover$/,
@@ -26,9 +27,10 @@ export const ALLOWED: Record<string, Record<string, RegExp[]>> = {
       /^scenarios\/evening\/(next|play|reset)$/,
       /^inbox\/[a-f0-9]{1,64}\/(accept|decline)$/,
       /^oauth\/google\/start$/, // answers Google's sign-in address; Google comes back to app/api/oauth/google/callback
+      /^home\/custom-agents$/, // attach an agent the person runs: the home reads its card at the address
     ],
     PUT: [/^connections\/[a-f0-9]{1,64}\/settings$/, /^oauth\/google\/setup$/], // the platform's Google client, set once and sealed by the Hub
-    DELETE: [/^connections\/[a-f0-9]{1,64}$/, new RegExp(`^agents/${ID}$`)],
+    DELETE: [/^connections\/[a-f0-9]{1,64}$/, new RegExp(`^agents/${ID}$`), new RegExp(`^home/custom-agents/${CUSTOM}$`)],
   },
   studio: {
     GET: [/^drafts$/, /^drafts\/[a-f0-9]{1,64}$/],

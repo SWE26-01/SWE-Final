@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { createChat } from "./chat.ts";
+import { CustomAgents } from "./custom.ts";
 import { fakeService } from "./fixtures.ts";
 import { ASK_TOOL, CARDS_TOOL, checkAskArgs, orchestrationTools } from "./orchestrate.ts";
 
@@ -51,5 +52,32 @@ describe("LG Home Agent's door tools", () => {
     assert.match(String(((await ask.run({ agent: "health", request: "x" })) as any).error), /only while answering/);
     assert.equal(checkAskArgs({ agent: "../etc", request: "x" }).length, 1);
     assert.equal(checkAskArgs({ agent: "health", request: "" }).length, 1);
+  });
+});
+
+describe("agents attached to the home", () => {
+  test("are on LG Home Agent's list, and it asks them itself (not through the Hub)", async () => {
+    const desk = await fakeService(({ method, path, body }) => {
+      if (method === "GET" && path === "/.well-known/agent-card.json")
+        return { body: { name: "Desktop", supportedInterfaces: [{ url: `${desk.url}/a2a/v1`, protocolBinding: "JSONRPC", protocolVersion: "1.0" }], skills: [{ name: "PC 상태" }] } };
+      if (method === "POST" && path === "/a2a/v1") return { body: { jsonrpc: "2.0", id: body.id, result: { message: { role: "ROLE_AGENT", parts: [{ text: "지금 PC를 쓰는 중이에요" }] } } } };
+      return { status: 404 };
+    });
+    try {
+      const custom = new CustomAgents(null, { resolve: async () => [{ address: "127.0.0.1" }] });
+      const attached = await custom.attach(desk.url);
+      const [cards, ask] = orchestrationTools({ hubUrl: hub.url, token: TOKEN, custom });
+      const listed: any = await cards.run({}, { turn: "turn-1234" });
+      assert.deepEqual(listed.agents.map((a: any) => [a.id, a.attached ?? "hub"]), [["health", "hub"], [attached.id, "home"]]);
+      const throughHub = hub.calls.filter((c) => c.path.endsWith("/ask")).length;
+      const out: any = await ask.run({ agent: attached.id, request: "지금 PC 쓰는 중이야?" }, { turn: "turn-1234" });
+      assert.equal(out.answered, true);
+      assert.equal(out.reply, "지금 PC를 쓰는 중이에요");
+      assert.equal(out.attached, "home");
+      assert.equal(hub.calls.filter((c) => c.path.endsWith("/ask")).length, throughHub);
+      assert.deepEqual(await ask.run({ agent: attached.id, request: "x" }), { error: "this tool works only while answering a person's message in the phone chat" });
+    } finally {
+      await desk.close();
+    }
   });
 });

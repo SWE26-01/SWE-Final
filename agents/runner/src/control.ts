@@ -31,6 +31,7 @@ import { readBody } from "../../home-a2a-plugin/src/http.ts";
 import { hubClient } from "../../home-a2a-plugin/src/hub.ts";
 import { textOf, textTask } from "./a2atext.ts";
 import { type Chat, type ChatResult, checkImages } from "./chat.ts";
+import { CUSTOM_ID, CustomAgents } from "./custom.ts";
 import { type Hosted, type Logger, prefixed, startHost } from "./host.ts";
 import { type Audience, type LightAgent, type Mode, type RoutineRun, deployLight } from "./light.ts";
 import { HttpError, bearerOk, closeServer, listen, readJson, sendJson } from "./net.ts";
@@ -64,6 +65,7 @@ export type RunnerOptions = {
   logger?: Logger;
   agentLogger?: (id: string) => Logger;
   retryMs?: number; // recover(): wait between tries while the Hub is down
+  custom?: CustomAgents; // the home's custom agents (tests give their own); default: AGENT_HOME/state/custom-agents.json
 };
 
 type Entry = { kind: "profile"; studio: boolean; hosted: Hosted } | { kind: "light"; light: LightAgent };
@@ -76,6 +78,8 @@ export function createRunner(o: RunnerOptions) {
   const agents = new Map<string, Entry>();
   const queues = new Map<string, Promise<unknown>>();
   let closed = false;
+  // Agents attached to the home by address (custom.ts): only the home's runner keeps them.
+  const custom = mode === "home" ? (o.custom ?? new CustomAgents(join(o.home, "state", "custom-agents.json"))) : null;
 
   const internalDir = (id: string) => join(o.agentsDir, "internal", id);
   const generatedDir = (id: string) => join(o.agentsDir, "generated", id);
@@ -99,7 +103,7 @@ export function createRunner(o: RunnerOptions) {
     for (const [other, e] of agents)
       if (e.kind === "profile" && other !== p.id && e.hosted.profile.port === p.port) throw new ProfileError(`${p.id}: port ${p.port} is taken by ${other}`);
     if (p.port === o.controlPort) throw new ProfileError(`${p.id}: port ${p.port} is the control API's`);
-    return startHost(p, { chat: o.chat, logger: agentLogger(p.id) });
+    return startHost(p, { chat: o.chat, logger: agentLogger(p.id), custom: p.id === "root" ? (custom ?? undefined) : undefined });
   }
 
   /** Drop whatever runs under `id` (its card too). */
@@ -363,6 +367,26 @@ export function createRunner(o: RunnerOptions) {
   const waiting = () => [...agents].filter(([, e]) => e.kind === "light" && !e.light.active).map(([id]) => id).sort();
   const studioActing = () => [...agents].filter(([, e]) => (e.kind === "light" ? e.light.active : e.studio)).map(([id]) => id).sort();
 
+  /** The person's custom agents, through the Hub (GET/POST /home/custom-agents): the home reads the card itself. */
+  async function customAgents(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (!custom) return sendJson(res, 404, { error: "custom agents attach to the home's runner" });
+    if (req.method === "GET" && path === "/custom-agents") return sendJson(res, 200, { agents: custom.list() });
+    if (req.method === "POST" && path === "/custom-agents") {
+      const body = await readJson(req, 16 * 1024);
+      if (typeof body?.url !== "string" || !body.url.trim() || body.url.length > 500) throw new HttpError(400, "url must be an address of at most 500 characters");
+      const agent = await custom.attach(body.url);
+      say.info(`custom agent ${agent.id} attached`); // its id only, never the address or the card
+      return sendJson(res, 201, agent);
+    }
+    const one = path.match(/^\/custom-agents\/([^/]+)$/);
+    if (req.method === "DELETE" && one && CUSTOM_ID.test(one[1])) {
+      if (!custom.detach(one[1])) return sendJson(res, 404, { error: "no such custom agent" });
+      say.info(`custom agent ${one[1]} detached`);
+      return sendJson(res, 200, { id: one[1], detached: true });
+    }
+    sendJson(res, 404, { error: "not found" });
+  }
+
   const server = createServer(async (req, res) => {
     const path = (req.url ?? "").split("?")[0];
     try {
@@ -376,6 +400,7 @@ export function createRunner(o: RunnerOptions) {
       if (req.method === "GET" && path === "/health") return void sendJson(res, 200, { ok: true, agents: acting(), deployed: waiting() });
       if (!bearerOk(req.headers.authorization, o.runtimeToken)) return void sendJson(res, 401, { error: "unauthorized" });
 
+      if (path === "/custom-agents" || path.startsWith("/custom-agents/")) return void (await customAgents(req, res, path));
       if (req.method === "GET" && path === "/launch") return void sendJson(res, 200, { running: studioActing() });
       if (req.method === "POST" && path === "/launch") return void sendJson(res, 200, await launch(await readJson(req, 1 << 20)));
       if (req.method === "POST" && path === "/deploy") return void sendJson(res, 200, await deploy(await readJson(req, 1 << 20)));

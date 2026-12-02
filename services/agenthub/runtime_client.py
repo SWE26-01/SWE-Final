@@ -114,6 +114,15 @@ class RuntimeClient:
     def run(self, agent_id: str) -> httpx.Response:
         return self._client.post(f"/run/{agent_id}", timeout=60)
 
+    def custom(self, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
+        """The home's custom agents (agents/runner custom.ts): its status and JSON as they came.
+        Raises httpx errors when the home cannot be reached. The home reads a card for up to 5 s."""
+        r = self._client.request(method, path, json=body, timeout=20)
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, None
+
     def close(self) -> None:
         self._client.close()
 

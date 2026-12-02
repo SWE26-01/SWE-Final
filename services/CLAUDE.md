@@ -57,6 +57,10 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   talking. `POST /agents/root/route` (`agenthub/router.py`) only says which agent fits and
   changes nothing (logs: ids and counts only, never the text). The reply's `trace` copies an
   agent's own steps only through `chat.agent_steps` (known ids, short one-line labels).
+  Custom agents (a desktop agent, a person's own A2A agent) attach to the home, not the Hub:
+  `/home/custom-agents` only passes the person's request on to the home's runner, which reads
+  the card at the address itself and keeps it (`../agents/runner/src/custom.ts`); the Hub stores
+  nothing of them and never reads their card.
 - Studio (`studio/`): the LLM only fills the slot form (`studio/slots.py`, enums from the catalogs).
   It never writes device ids, permissions, settings, tools or paths: `studio/compile.py` does.
   Studio never makes an agent that owns devices (LG Home Agent owns them all; such a request is

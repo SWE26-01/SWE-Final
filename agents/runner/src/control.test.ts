@@ -233,3 +233,28 @@ describe("recover", () => {
     }
   });
 });
+
+describe("custom agents attached to the home", () => {
+  test("the home reads the card at the address the person gives (the Hub only passes the request on)", async () => {
+    const desk = await fakeService(({ method, path }) =>
+      method === "GET" && path === "/.well-known/agent-card.json"
+        ? { body: { name: "Desktop", supportedInterfaces: [{ url: "http://127.0.0.1:9/a2a/v1", protocolBinding: "JSONRPC", protocolVersion: "1.0" }], skills: [] } }
+        : { status: 404 },
+    );
+    try {
+      assert.equal((await ctl("GET", "/custom-agents", undefined, null)).status, 401);
+      const made = await ctl("POST", "/custom-agents", { url: desk.url });
+      assert.equal(made.status, 201, JSON.stringify(made.body));
+      assert.equal(made.body.id, "custom-desktop");
+      assert.deepEqual((await ctl("GET", "/custom-agents")).body.agents.map((a: any) => a.id), ["custom-desktop"]);
+      assert.ok(existsSync(join(home, "state", "custom-agents.json")));
+      const refused = await ctl("POST", "/custom-agents", { url: "http://169.254.169.254/latest" });
+      assert.equal(refused.status, 422);
+      assert.equal((await ctl("POST", "/custom-agents", { url: 42 })).status, 400);
+      assert.equal((await ctl("DELETE", "/custom-agents/custom-desktop")).status, 200);
+      assert.equal((await ctl("DELETE", "/custom-agents/custom-desktop")).status, 404);
+    } finally {
+      await desk.close();
+    }
+  });
+});

@@ -16,6 +16,9 @@ test("the calls the screens make pass", () => {
     ["hub", "POST", "agents/root/route"],
     ["hub", "GET", "oauth/google/setup"],
     ["hub", "GET", "turns/0123abcd-ef"], // who is talking while the chat waits
+    ["hub", "GET", "home/custom-agents"], // agents attached to the home by their address
+    ["hub", "POST", "home/custom-agents"],
+    ["hub", "DELETE", "home/custom-agents/custom-desktop"],
     ["hub", "PUT", "oauth/google/setup"],
     ["hub", "POST", "agents/routine-ab12/run"],
     ["hub", "GET", "scenarios/evening"],
@@ -50,6 +53,9 @@ test("service-only, device and unknown calls are refused", () => {
     ["hub", "POST", "inbox"], // agents post messages with their own token
     ["hub", "GET", "turns/0123abcd-ef/cards"], // LG Home Agent's own, inside the cloud
     ["hub", "POST", "turns/0123abcd-ef/ask"],
+    ["hub", "DELETE", "home/custom-agents/root"], // only agents attached to the home by their address
+    ["hub", "PUT", "home/custom-agents"],
+    ["hub", "GET", "home/custom-agents/custom-desktop/card"],
     ["hub", "GET", "inbox/9f3a0c1d"],
     ["hub", "DELETE", "inbox/9f3a0c1d"],
     ["hub", "POST", "inbox/9f3a0c1d/accept/again"],

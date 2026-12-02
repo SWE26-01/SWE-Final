@@ -34,6 +34,17 @@ export type Agent = {
   settings_status?: SettingsStatus | null
 }
 
+/** An agent the person attached to the home by its address (Hub GET /home/custom-agents): the home keeps it. */
+export type CustomAgent = {
+  id: string
+  name: string
+  description: string
+  skills: { name: string; description: string; examples: string[] }[]
+  card_url: string
+  a2a_url: string
+  attached_at: string
+}
+
 /** A value an agent needs per install (Hub agent `settings_schema`): typed in, or a Google account by OAuth. */
 export type SettingField = {
   name: string

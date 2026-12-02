@@ -19,7 +19,7 @@ import { useInbox } from "@workspace/core/components/inbox"
 import { useIsMobile } from "@workspace/core/hooks/use-mobile"
 import { SPACE_ICONS, kindIcon } from "@workspace/core/icons"
 import { actionLine, agentNote, codeText, countText, displayName, nameOf, spaceName, stateOf, timeAgo, valuesText } from "@workspace/core/labels"
-import type { Agent, AgentStatus, Device, Flow, InboxItem, Me, Space } from "@workspace/core/types"
+import type { Agent, AgentStatus, CustomAgent as AttachedAgent, Device, Flow, InboxItem, Me, Space } from "@workspace/core/types"
 import { Button } from "@workspace/ui/components/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@workspace/ui/components/drawer"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@workspace/ui/components/dropdown-menu"
@@ -312,6 +312,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
   const agents = useApi<Agent[]>("hub/agents", { interval: POLL })
   const statuses = useApi<AgentStatus[]>("collector/agents", { interval: POLL })
   const flows = useApi<Flow[]>("collector/flows?limit=30", { interval: POLL })
+  const attached = useApi<{ agents: AttachedAgent[] }>("hub/home/custom-agents") // the home's own, by address
   const inbox = useInbox()
 
   const [screen, setScreen] = useState<Screen>(initialScreen)
@@ -486,7 +487,13 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
                   onClick={() => go("home")}
                 />
               </div>
-              <ConnectedAgents agents={agents.data} onOpen={(a) => open({ agent: a.id })} onMore={() => { setConnectedOnly(true); setSearching(false); go("agents") }} />
+              <ConnectedAgents
+                agents={agents.data}
+                attached={attached.data?.agents}
+                onOpen={(a) => open({ agent: a.id })}
+                onAttached={() => go("custom")}
+                onMore={() => { setConnectedOnly(true); setSearching(false); go("agents") }}
+              />
               <MakeAgentCard title="에이전트 추가" line="Studio로 만들거나, 찾아서 연결하거나, 직접 등록해요" onOpen={() => setAdding(true)} />
             </div>
           </main>
@@ -564,7 +571,7 @@ export function HomeApp({ initialScreen = "hub", follow = false, initialAgent, o
         <>
           <Header title="커스텀 에이전트 등록" back={() => go("hub")}>{meMenu}</Header>
           <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-            <CustomAgent onConnect={(a) => { reload(); open({ agent: a.id, tab: "connect" }) }} />
+            <CustomAgent onChanged={() => void attached.reload()} />
           </main>
         </>
       )}

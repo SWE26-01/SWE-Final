@@ -168,6 +168,7 @@ Photo = Annotated[
 
 
 TurnId = Annotated[str, Field(pattern=r"^[a-z0-9-]{8,64}$")]
+CustomAgentId = Annotated[str, Field(pattern=r"^custom-[a-z0-9-]{1,48}$")]
 
 
 class RouteRequest(_In):
@@ -259,6 +260,12 @@ def card_skills(card: dict[str, Any] | None) -> list[CardSkillView]:
             )
         )
     return skills[:12]
+
+
+class CustomAgentIn(_In):
+    url: Annotated[str, Field(min_length=1, max_length=500)] = Field(
+        description="the agent's address or its Agent Card address; the home reads it itself"
+    )
 
 
 class AskIn(_In):
@@ -1458,6 +1465,48 @@ def create_app(
         if turn is None or turn.user != who.id:
             raise _problem(404, "UNKNOWN_TURN", "this chat turn is over or unknown")
         return turn.stage
+
+    # --- custom agents: attached to the home, not the Hub's --------------------------------------
+    # The person attaches an agent they run (a desktop agent, their own A2A agent) by its
+    # address: the home's runner reads its card and keeps it (agents/runner custom.ts); LG Home
+    # Agent asks it itself. The Hub only passes the person's request on: it stores nothing of it
+    # and reads no card.
+
+    def to_home(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        if home_runner is None:
+            raise _problem(503, "HOME_UNAVAILABLE", "the home's runner is not set up")
+        try:
+            code, out = home_runner.custom(method, path, body)
+        except httpx.HTTPError as e:
+            raise _problem(502, "HOME_UNREACHABLE", "the home did not answer") from e
+        if code >= 400:
+            said = out.get("error") if isinstance(out, dict) else None
+            reason = {400: "BAD_REQUEST", 404: "UNKNOWN_AGENT", 409: "CUSTOM_AGENTS_FULL"}.get(
+                code, "CUSTOM_AGENT_REFUSED"
+            )
+            raise _problem(
+                code if code in (400, 404, 409, 422) else 502,
+                reason,
+                said if isinstance(said, str) else "the home refused it",
+            )
+        return out
+
+    @app.get("/home/custom-agents")
+    def custom_agents(who: User) -> dict[str, Any]:
+        """The agents attached to the home by their address (the home keeps them)."""
+        return to_home("GET", "/custom-agents")
+
+    @app.post("/home/custom-agents", status_code=status.HTTP_201_CREATED)
+    def attach_custom_agent(body: CustomAgentIn, who: User) -> dict[str, Any]:
+        """Attach an agent the person runs: the home reads its A2A card at `url` itself."""
+        out = to_home("POST", "/custom-agents", {"url": body.url})
+        attached = out.get("id") if isinstance(out, dict) else "?"
+        log.info("custom agent %s attached to the home", attached)  # its id only
+        return out
+
+    @app.delete("/home/custom-agents/{agent_id}")
+    def detach_custom_agent(agent_id: CustomAgentId, who: User) -> dict[str, Any]:
+        return to_home("DELETE", f"/custom-agents/{agent_id}")
 
     def device_words(change: dict[str, Any]) -> str:
         """ "침실 에어컨 온도 26" in the words of the home's devices (config/devices.yaml)."""

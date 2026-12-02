@@ -44,6 +44,10 @@ HUB: list[Rule] = [
     # conversations and the evening scenario (docs/evening-scenario.md 5.1)
     ("GET", f"/inbox|/scenarios/{ID}"),
     ("GET", "/turns/[a-z0-9-]{8,64}"),  # who is talking now in the person's chat turn
+    # agents attached to the home by their address (the home reads the card; the Hub passes it on)
+    ("GET", "/home/custom-agents"),
+    ("POST", "/home/custom-agents"),
+    ("DELETE", "/home/custom-agents/custom-[a-z0-9-]{1,48}"),
     ("POST", f"/inbox|/inbox/{HEX}/(accept|decline)|/scenarios/{ID}/(next|play|reset)"),
     # connection settings and the Google account connection (docs/evening-scenario.md 7)
     ("PUT", f"/connections/{HEX}/settings"),

@@ -6,14 +6,17 @@
 //                     person, with their photos, and shows the agent's answer to them directly).
 // The agent's answer holds the person's records, so it never comes back here: LG Home Agent gets whether it answered
 // and the device changes it asked LG Home Agent for, with their results (services/agenthub/turns.py).
+// Agents the person attached to the home by address (custom.ts, `attached: "home"` on the list) are not the Hub's:
+// LG Home Agent asks them itself over A2A and their answer comes back to it, to tell the person.
 // Both tools act only inside a person's chat turn; they call the Hub with LG Home Agent's own token.
 import type { ChatTool, ToolContext } from "./chat.ts";
+import { CUSTOM_ID, type CustomAgents } from "./custom.ts";
 
 export const CARDS_TOOL = "list_agent_cards";
 export const ASK_TOOL = "ask_agent";
 const AGENT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-export type HubAccess = { hubUrl: string; token: string };
+export type HubAccess = { hubUrl: string; token: string; custom?: CustomAgents };
 
 async function hub(o: HubAccess, method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
   const res = await fetch(`${o.hubUrl.replace(/\/+$/, "")}${path}`, {
@@ -47,17 +50,24 @@ export function orchestrationTools(o: HubAccess): ChatTool[] {
       name: CARDS_TOOL,
       description:
         "Read the A2A Agent Cards of the agents this person may use: each agent's id, name, description and skills " +
-        "(name, description, example requests). Call it before ask_agent to find the agent whose skills fit.",
+        "(name, description, example requests), and the agents attached to the home (attached: home). Call it before " +
+        "ask_agent to find the agent whose skills fit.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
-      run: async (_args: unknown, ctx?: ToolContext) =>
-        ctx?.turn ? hub(o, "GET", `/turns/${encodeURIComponent(ctx.turn)}/cards`) : noTurn,
+      run: async (_args: unknown, ctx?: ToolContext) => {
+        if (!ctx?.turn) return noTurn;
+        const cards: any = await hub(o, "GET", `/turns/${encodeURIComponent(ctx.turn)}/cards`);
+        const home = (o.custom?.list() ?? []).map((a) => ({ id: a.id, name: a.name, description: a.description, skills: a.skills, attached: "home" }));
+        if (!home.length) return cards;
+        return { ...(cards?.error ? { hub_error: cards.error } : cards), agents: [...(Array.isArray(cards?.agents) ? cards.agents : []), ...home] };
+      },
     },
     {
       name: ASK_TOOL,
       description:
         "Ask one agent over A2A on the person's behalf. `request` is what the person needs, in their own words (add what " +
         "the agent should also do, e.g. ask you for the bedroom devices it recommends). The agent answers the person " +
-        "directly in this chat; you get back whether it answered and the device changes it asked you for, with results.",
+        "directly in this chat; you get back whether it answered and the device changes it asked you for, with results. " +
+        "An agent attached to the home (attached: home) answers you instead: pass its answer on.",
       parameters: {
         type: "object",
         properties: {
@@ -67,10 +77,21 @@ export function orchestrationTools(o: HubAccess): ChatTool[] {
         required: ["agent", "request"],
         additionalProperties: false,
       },
-      run: async (args: { agent: string; request: string }, ctx?: ToolContext) =>
-        ctx?.turn
-          ? hub(o, "POST", `/turns/${encodeURIComponent(ctx.turn)}/ask`, { agent_id: args.agent, request: args.request.trim() })
-          : noTurn,
+      run: async (args: { agent: string; request: string }, ctx?: ToolContext) => {
+        if (!ctx?.turn) return noTurn;
+        const attached = CUSTOM_ID.test(args.agent) ? o.custom?.get(args.agent) : undefined;
+        if (attached) {
+          const out = await o.custom!.ask(attached.id, args.request.trim());
+          return {
+            agent_id: attached.id,
+            agent_name: attached.name,
+            attached: "home",
+            ...out,
+            note: "This agent is attached to the home, not the Hub: its answer came back to you. Tell the person what it said, as its answer.",
+          };
+        }
+        return hub(o, "POST", `/turns/${encodeURIComponent(ctx.turn)}/ask`, { agent_id: args.agent, request: args.request.trim() });
+      },
     },
   ];
 }
