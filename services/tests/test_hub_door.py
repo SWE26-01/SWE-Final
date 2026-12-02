@@ -272,9 +272,29 @@ def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
     # the A2A steps for scripts/a2a_log.sh: who to whom, the asked conclusion's name, no value
     assert any("from=diet to=health kind=a2a | context.query: 혈당 추세" in line for line in lines)
     assert any("from=health to=diet kind=a2a | 혈당 추세 답함" in line for line in lines)
+    # the wire log (scripts/a2a_log.sh): the JSON that went over the wire, words and photos masked
+    wire = [
+        json.loads(line.removeprefix("A2A-WIRE ")) for line in lines if line.startswith("A2A-WIRE ")
+    ]
+    sent = next(w for w in wire if w["dir"] == "request" and w["to"] == "diet")
+    assert sent["body"]["method"] == "SendMessage"
+    assert sent["body"]["params"]["message"]["metadata"] == {"audience": "home"}
+    assert sent["body"]["params"]["message"]["parts"][0] == {"text": f"‹텍스트 {len(HUNGRY)}자›"}
+    assert sent["body"]["params"]["message"]["parts"][1]["raw"].startswith("‹파일 ")
+    got = next(w for w in wire if w["dir"] == "response" and w["from"] == "diet")
+    steps = got["body"]["result"]["task"]["artifacts"][0]["parts"][1]["data"]["trace"]
+    assert steps[1] == {
+        "from": "health",
+        "to": "diet",
+        "kind": "a2a",
+        "label": "혈당 추세: 빠르게 오르는 중",
+    }
+    assert any(w["url"].endswith("/cards") and w["dir"] == "response" for w in wire)
     for line in lines:
-        for secret in (HUNGRY, "밥먹으려고", "diet의 답", "빠르게 오르는 중", PHOTO[30:]):
+        for secret in (HUNGRY, "밥먹으려고", "diet의 답", PHOTO[30:], "211"):
             assert secret not in line, line
+        if not line.startswith("A2A-WIRE "):  # a conclusion's label only in the wire log
+            assert "빠르게 오르는 중" not in line, line
 
 
 def test_the_routers_hint_follows_the_agent_lg_home_agent_asked():

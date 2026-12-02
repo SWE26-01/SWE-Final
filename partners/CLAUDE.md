@@ -24,7 +24,7 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
 - The evening scenario's decisions are deterministic rules (the same demo every time); the
   person's chat is the LLM's (`assistant.py`), with chat.py's rules only when it is off or fails. Text shown to people comes from `messages.py` templates, which
   take only labels; `llm.py` may reword them (Haiku via OpenRouter) and must keep the guard, the
-  cache, the 4 s timeout and the fallback. Never log a chat text; never put a value in a log line.
+  cache, the 4 s timeout and the fallback. Never log a chat text; never put a value in a log line, except in the A2A wire log (`wire.py`, read by `../scripts/a2a_log.sh`): it writes the A2A JSON-RPC this agent sends and gets with text parts, files and records masked and a DataPart reduced to the protocol's keys, so it may show the conclusion labels agents share and device commands, never a person's words, a photo, a record or a header.
 - Authentication stays at the HTTP layer (`server.BearerAuth`), before the SDK, so GetTask and
   CancelTask are covered too. The caller's name is the SDK task owner; proposal Tasks are saved under
   `tasks.HUB_CALLER` so only the Hub (with this agent's `hub_key`) can see or continue them.

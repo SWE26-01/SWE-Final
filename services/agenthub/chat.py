@@ -36,6 +36,7 @@ import httpx
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from agenthub import wire
 from agenthub.cards import card_location
 from agenthub.context import problem
 from agenthub.oauth import GoogleError
@@ -293,9 +294,13 @@ class Chats:
             body["images"] = list(images)
         if turn:  # LG Home Agent's door tools ask the Hub within this turn
             body["turn"] = turn
+        where = f"{getattr(runner, 'base_url', '')}/chat"
+        wire.request("hub", row.id, "POST", where, body, turn)
         for again in (True, False):
             try:
-                return runner.chat(body, timeout=timeout), None, [], []
+                reply = runner.chat(body, timeout=timeout)
+                wire.response(row.id, "hub", 200, where, {"reply": reply}, turn)
+                return reply, None, [], []
             except httpx.TimeoutException as e:
                 raise problem(504, "AGENT_TIMEOUT", f"{row.id} did not answer in time") from e
             except httpx.HTTPStatusError as e:
@@ -451,6 +456,7 @@ class Chats:
         timeout: float,
     ) -> dict[str, Any]:
         body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": method, "params": params}
+        wire.request("hub", agent, "POST", url, body)
         try:
             r = self.a2a.post(
                 url,
@@ -473,6 +479,7 @@ class Chats:
             data = r.json() if r.status_code == 200 else None
         except ValueError:
             data = None
+        wire.response(agent, "hub", r.status_code, url, data)
         if not isinstance(data, dict):
             log.warning("A2A %s to %s: HTTP %s, not JSON-RPC", method, agent, r.status_code)
             raise problem(502, "AGENT_UNREACHABLE", f"{agent} did not answer over A2A")

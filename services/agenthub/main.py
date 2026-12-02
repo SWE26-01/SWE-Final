@@ -51,7 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agenthub import oauth
+from agenthub import oauth, wire
 from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
 from agenthub.callers import make_callers
@@ -1402,7 +1402,11 @@ def create_app(
         found = chat_candidates(db, turn.caller)
         turn.stage = {"stage": "cards"}
         turn.add(step(HOME_AGENT, "hub", "catalog", f"A2A 카드 {len(found)}개 확인"))
-        return TurnCards(agents=[card_view(row) for row, _ in found.values()])
+        out = TurnCards(agents=[card_view(row) for row, _ in found.values()])
+        where = f"/turns/{turn_id}/cards"
+        wire.request(HOME_AGENT, "hub", "GET", where, None, turn.id)
+        wire.response("hub", HOME_AGENT, 200, where, out.model_dump(), turn.id)
+        return out
 
     @app.post("/turns/{turn_id}/ask")
     def turn_ask(turn_id: TurnId, body: AskIn, db: DB, who: callers.agent) -> AskOut:
@@ -1414,6 +1418,12 @@ def create_app(
         Agent gets only whether it answered (it holds their records, spec §3). Either way LG Home
         Agent gets the device changes the agent asked it for."""
         turn = turn_of_home(turn_id, who)
+        wire.request(HOME_AGENT, "hub", "POST", f"/turns/{turn_id}/ask", body.model_dump(), turn.id)
+        out = ask(turn, body, db)
+        wire.response("hub", HOME_AGENT, 200, f"/turns/{turn_id}/ask", out.model_dump(), turn.id)
+        return out
+
+    def ask(turn: Turn, body: AskIn, db: Session) -> AskOut:
         found = chat_candidates(db, turn.caller)
         if body.agent_id not in found:
             return AskOut(

@@ -29,7 +29,7 @@ import httpx
 from a2a.helpers.proto_helpers import new_text_part
 from a2a.types.a2a_pb2 import Message, Role, Task, TaskState, TaskStatus
 
-from . import chat, rules
+from . import chat, rules, wire
 from .assistant import Assistant
 from .client import A2AClient, event_fields
 from .codec import data_part
@@ -100,7 +100,12 @@ class Partner:
         self.scenes = settings.config.scenes
         # One client for A2A (it carries A2A-Version), one for the Hub, Collector and LLM
         # (`transport` replaces the latter's, e.g. to stub the LLM in tests).
-        self.a2a_http = httpx.AsyncClient(timeout=settings.a2a_timeout)
+        # Its A2A requests and answers go to the wire log too, masked (wire.py, scripts/a2a_log.sh).
+        ports = {a.port: aid for aid, a in settings.config.agents.items()}
+        self.a2a_http = httpx.AsyncClient(
+            timeout=settings.a2a_timeout,
+            event_hooks=wire.hooks(settings.agent_id, settings.root_url, ports),
+        )
         self.http = httpx.AsyncClient(timeout=10.0, transport=transport)
         self.hub = HubLink(settings.hub_url, self.id, self.http)
         self.events = EventLog(settings.collector_url, self.id, self.http, self.hub)

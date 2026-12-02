@@ -33,6 +33,10 @@ class RuntimeClient:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
 
+    @property
+    def base_url(self) -> str:
+        return str(self._client.base_url).rstrip("/")
+
     @classmethod
     def connect(
         cls, base_url: str, token: str, transport: httpx.BaseTransport | None = None
