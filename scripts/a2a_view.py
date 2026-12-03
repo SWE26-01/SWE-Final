@@ -1,11 +1,14 @@
 """The A2A wire log in a browser page that looks like a terminal (scripts/a2a_log.sh --html).
 
 Reads the same `A2A-WIRE {json}` lines as scripts/a2a_log.py from stdin, in the same time order,
-and draws the same plain-text sequence diagram (a2a_log.Story and a2a_log.Diagram), at the width of
-the browser window. Serves on 127.0.0.1 only: `/` is the page (a2a_view.html), `/events?cols=N` a
-server-sent event stream of drawn blocks that starts with everything seen so far (a reload, a
-resize or a second tab misses nothing). A message's block opens to the JSON that went over the
-wire. What the services masked stays masked. Standard library only.
+and reads them into the same story (a2a_log.Story). The page writes each message as text, live:
+indented under the request it serves, its arrow drawn and its words typed as it arrives, a wait
+with a running timer until the answer comes; or, switched to the drawing, the same plain-text
+sequence diagram as the terminal (a2a_log.Diagram, at the width of the browser window). Serves on
+127.0.0.1 only: `/` is the page (a2a_view.html), `/events?cols=N` a server-sent event stream that
+starts with everything seen so far (`hello`, one `view` each, then `live`; a reload, a resize or a
+second tab misses nothing). A message opens to the JSON that went over the wire. What the services
+masked stays masked. Standard library only.
 
   python3 scripts/a2a_view.py [--port 8787] [--no-open] < lines
 """
@@ -107,23 +110,21 @@ def handler(feed: Feed, port: int) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            diagram, seen, told_end = a2a_log.Diagram(cols), 0, False
+            diagram, seen, told_end, caught_up = a2a_log.Diagram(cols), 0, False, False
             try:
+                self.send("hello", {"names": a2a_log.NAMES})
                 while True:
-                    views, seen, ended = feed.after(seen, PING)
+                    views, seen, ended = feed.after(seen, PING if caught_up else 0)
                     for view in views:
-                        for lines, body in diagram.render(view):
-                            self.send(
-                                "block",
-                                {
-                                    "lines": [
-                                        a2a_log.html_line(line, diagram.span + diagram.GAP)
-                                        for line in lines
-                                    ],
-                                    "body": body,
-                                    "chat": view["type"] in ("open", "close"),
-                                },
-                            )
+                        drawn = a2a_log.Diagram.GAP + diagram.span
+                        blocks = [
+                            {"lines": [a2a_log.html_line(line, drawn) for line in lines]}
+                            for lines, _ in diagram.render(view)
+                        ]
+                        self.send("view", {"view": view, "blocks": blocks})
+                    if not caught_up:  # everything before this was already there: no animation
+                        self.send("live", {})
+                        caught_up = True
                     if ended and not told_end:
                         self.send("end", {})
                         told_end = True

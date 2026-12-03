@@ -327,6 +327,7 @@ class Story:
 
     def _pair(self, entry: dict, seen: dict) -> None:
         stamp, key = when(entry), self._key(entry)
+        seen["pair"] = "|".join(str(k) for k in key)  # a request and its answer share it
         if entry.get("dir") == "request":
             mine = next((v for label, v in seen["ids"] if label == "messageId"), "")
             self.sent[key] = (stamp, mine)
