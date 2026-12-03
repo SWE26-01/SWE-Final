@@ -240,7 +240,7 @@
       return "var(--warn)";
     }
     if (A2A.has(kind)) return "var(--send)";
-    if (kind === "사람의 말") return "var(--user)";
+    if (kind === "사용자 쿼리") return "var(--user)";
     if (kind === "LG Home Agent의 답") return "var(--root)";
     if (kind.startsWith("HTTP") || kind.startsWith("JSON-RPC error")) return "var(--bad)";
     return "var(--hub)";
@@ -341,7 +341,7 @@
     home.appendChild(el);
     if (e.closes !== undefined && chat) {
       chat.classList.remove("pending");
-      chat.querySelector(".close").innerHTML = `LG Home Agent가 사람에게 답함 <span class="sub">· ${Number(e.closes).toFixed(1)}초</span>`;
+      chat.querySelector(".close").innerHTML = `LG Home Agent가 사용자에게 답함 <span class="sub">· ${Number(e.closes).toFixed(1)}초</span>`;
       chat = null;
     }
     counts.all++;

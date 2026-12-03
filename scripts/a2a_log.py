@@ -178,7 +178,7 @@ def summarize(entry: dict) -> dict:
     if url.endswith("/chat"):  # the Hub and LG Home Agent's runner: a person's words, its answer
         out["ids"] = _ids(("turn", entry.get("turn") or body.get("turn")))
         if request:
-            out["kind"] = "사람의 말"
+            out["kind"] = "사용자 쿼리"
             out["texts"] = [body["message"]] if isinstance(body.get("message"), str) else []
             images = body.get("images")
             if images:
@@ -213,7 +213,7 @@ def summarize(entry: dict) -> dict:
             out["kind"] = "ask_agent"
             out["texts"] = [body["request"]] if isinstance(body.get("request"), str) else []
             out["note"] = f"→ {NAMES.get(body.get('agent_id'), body.get('agent_id'))}" + (
-                " · 사람에게 바로 (for_person)" if body.get("for_person") else ""
+                " · 사용자에게 바로 (for_person)" if body.get("for_person") else ""
             )
         else:
             out["kind"] = "ask_agent 결과"
@@ -439,7 +439,7 @@ def main() -> None:
             print("\n" + paint(f"━━━ 새 메시지 · {clock(entry.get('t'))} " + "━" * 48, "1"))
         show(entry, seen)
         if "closes" in seen:
-            closing = f"━━━ LG Home Agent가 사람에게 답함 · {seen['closes']:.1f}초 "
+            closing = f"━━━ LG Home Agent가 사용자에게 답함 · {seen['closes']:.1f}초 "
             print("\n" + paint(closing + "━" * 36, "1"))
 
 
