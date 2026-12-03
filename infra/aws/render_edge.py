@@ -90,7 +90,7 @@ WEB_ROUTES = (
 WEB_NAMES = (WEB_DOMAIN, f"www.{WEB_DOMAIN}", f"cloud.{WEB_DOMAIN}")
 
 ALL_METHODS = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
-ORIGIN_READ_TIMEOUT = 60  # seconds; the default quota's maximum (180 after a quota increase)
+ORIGIN_READ_TIMEOUT = 120  # seconds: this account's quota (L-AECE9FA7 Response timeout per origin); a chat can take over 60
 
 
 def _pairs(items: list[str] | None, what: str) -> dict[str, str]:
