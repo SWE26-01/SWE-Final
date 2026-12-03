@@ -155,9 +155,6 @@
   .data .t { color: #ffd479; font-weight: 700; }
   .files { color: var(--mask); margin-top: 2px; }
   .note { color: var(--dim); margin-top: 2px; }
-  .row.check { cursor: default; }
-  .check-line { color: var(--dim); }
-  .check-line b { color: var(--ok); font-weight: 600; }
   pre.json {
     margin: 8px 0 2px; padding: 10px 12px; background: #070a0f; border: 1px solid var(--rule-soft);
     border-radius: 8px; overflow-x: auto; font: 12px/1.5 var(--mono); color: var(--text); cursor: text;
@@ -293,13 +290,8 @@
   }
 
   function row(e) {
-    if (e.kind === "권한 검사 요청") return null;  // its answer says it
+    if (e.kind === "권한 검사 요청" || e.kind === "권한 검사") return null;  // the Hub's check: not shown
     const el = document.createElement("div");
-    if (e.kind === "권한 검사") {  // the Hub's check, in one quiet line
-      el.className = "row check door";
-      el.innerHTML = `<div class="time">${esc(e.clock)}</div><div class="main"><div class="check-line">─── 권한 검사 ─── <b>${esc(e.note || "")}</b></div></div>`;
-      return el;
-    }
     const door = DOOR.has(e.kind);
     el.className = "row " + (e.dir === "request" ? "req" : "res") + (door ? " door" : "");
     const msg = (e.ids || []).find(([label]) => label === "msg");
@@ -346,8 +338,9 @@
     const stick = near();
     if (e.opens !== undefined) chat = section(e);
     const el = row(e);
+    if (!el) return;
     const home = chat ? chat.querySelector(".rows") : log;
-    if (el) home.appendChild(el);
+    home.appendChild(el);
     if (e.closes !== undefined && chat) {
       chat.classList.remove("pending");
       chat.querySelector(".close").innerHTML = `LG Home Agent가 사용자에게 답함 <span class="sub">· ${Number(e.closes).toFixed(1)}초</span>`;

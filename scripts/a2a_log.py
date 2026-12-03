@@ -418,12 +418,8 @@ def said(text: str) -> str:
 
 def show(entry: dict, seen: dict) -> None:
     pad = " " * 14
-    if seen["kind"] == "권한 검사 요청":
-        return  # its answer says it
-    if seen["kind"] == "권한 검사":
-        check = paint("─── 권한 검사 ───", "2")
-        print(f"\n{paint(clock(entry.get('t')), '2')}  {check} {seen['note']}")
-        return
+    if seen["kind"] in ("권한 검사 요청", "권한 검사"):
+        return  # the Hub checking the person may use the agent: not shown
     ids = "  ".join(f"{label} {value}" for label, value in seen["ids"])
     took = f" · {seen['took']:.1f}초" if "took" in seen else ""
     print(
