@@ -1,16 +1,14 @@
-"""The A2A wire log in a browser page that looks like a terminal (scripts/a2a_log.sh --html).
+"""The A2A wire log in a browser page (scripts/a2a_log.sh --html), one phone chat at a time.
 
 Reads the same `A2A-WIRE {json}` lines as scripts/a2a_log.py from stdin, in the same time order,
-and reads them into the same story (a2a_log.Story). The page writes each message as text, live:
-indented under the request it serves, its arrow drawn and its words typed as it arrives, a wait
-with a running timer until the answer comes; or, switched to the drawing, the same plain-text
-sequence diagram as the terminal (a2a_log.Diagram, at the width of the browser window). Serves on
-127.0.0.1 only: `/` is the page (a2a_view.html), `/events?cols=N` a server-sent event stream that
-starts with everything seen so far (`hello`, one `view` each, then `live`; a reload, a resize or a
-second tab misses nothing). A message opens to the JSON that went over the wire. What the services
-masked stays masked. Standard library only.
-
-  python3 scripts/a2a_view.py [--port 8787] [--no-open] < lines
+into the same story (a2a_log.Story). The page shows one chat (the latest, or one picked from the
+list): the person's question on top and four panels, LG Home Agent and the workout, diet and health
+agents. A panel is empty until its agent answers; then it shows the question it got and its answer
+(words, conclusions, messageId and taskId), typed in as it arrives. No arrows. Serves on 127.0.0.1
+only: `/` is the page (a2a_view.html), `/events` a server-sent event stream that starts with
+everything seen so far (`hello`, one `view` each, then `live`; a reload or a second tab misses
+nothing). A message opens to the JSON that went over the wire. What the services masked stays
+masked. Standard library only.
 """
 
 from __future__ import annotations
@@ -23,7 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import a2a_log  # the shared reader, story and drawing
@@ -93,11 +91,7 @@ def handler(feed: Feed, port: int) -> type[BaseHTTPRequestHandler]:
                 self.end_headers()
                 self.wfile.write(PAGE)
             elif url.path == "/events":
-                try:
-                    cols = int(parse_qs(url.query).get("cols", ["120"])[0])
-                except ValueError:
-                    cols = 120
-                self.stream(min(240, max(40, cols)))
+                self.stream()
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -105,23 +99,18 @@ def handler(feed: Feed, port: int) -> type[BaseHTTPRequestHandler]:
             text = json.dumps(data, ensure_ascii=False, default=str)
             self.wfile.write(f"event: {event}\ndata: {text}\n\n".encode())
 
-        def stream(self, cols: int) -> None:
+        def stream(self) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            diagram, seen, told_end, caught_up = a2a_log.Diagram(cols), 0, False, False
+            seen, told_end, caught_up = 0, False, False
             try:
                 self.send("hello", {"names": a2a_log.NAMES})
                 while True:
                     views, seen, ended = feed.after(seen, PING if caught_up else 0)
                     for view in views:
-                        drawn = a2a_log.Diagram.GAP + diagram.span
-                        blocks = [
-                            {"lines": [a2a_log.html_line(line, drawn) for line in lines]}
-                            for lines, _ in diagram.render(view)
-                        ]
-                        self.send("view", {"view": view, "blocks": blocks})
+                        self.send("view", view)
                     if not caught_up:  # everything before this was already there: no animation
                         self.send("live", {})
                         caught_up = True
