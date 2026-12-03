@@ -126,7 +126,7 @@
   @keyframes flash { 0%, 30% { background: #2f81f726; } 100% { background: transparent; } }
   .time { color: var(--faint); font-variant-numeric: tabular-nums; padding-top: 1px; }
   .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-  .who { color: var(--c); font-weight: 700; }
+  .who { color: var(--text); font-weight: 700; }  /* one ink for every agent */
   .arrow { color: var(--faint); }
   .row.res .arrow { color: var(--dim); letter-spacing: -1px; }
   .kind {
@@ -142,13 +142,13 @@
   .reply { color: var(--dim); }
   .reply a { color: var(--send); text-decoration: none; border-bottom: 1px dotted #58a6ff77; }
   .said {
-    margin: 6px 0 2px; padding: 6px 12px; border-left: 2px solid var(--c);
+    margin: 6px 0 2px; padding: 6px 12px; border-left: 2px solid #4a4a4a;
     background: #202020;
     border-radius: 0 6px 6px 0; white-space: pre-wrap; word-break: break-word; color: #e6edf3;
   }
   .said.masked { color: var(--mask); font-style: italic; background: #bc8cff0d; border-left-color: #bc8cff66; }
-  .said:not(.masked)::before { content: "“"; color: var(--c); margin-right: 2px; }
-  .said:not(.masked)::after { content: "”"; color: var(--c); margin-left: 2px; }
+  .said:not(.masked)::before { content: "“"; color: var(--dim); margin-right: 2px; }
+  .said:not(.masked)::after { content: "”"; color: var(--dim); margin-left: 2px; }
   .data { color: var(--other); margin-top: 3px; word-break: break-word; }
   .data .t { color: #e3b341; font-weight: 700; }
   .files { color: var(--mask); margin-top: 2px; }
