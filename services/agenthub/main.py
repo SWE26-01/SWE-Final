@@ -1418,9 +1418,10 @@ def create_app(
         Agent gets only whether it answered (it holds their records, spec §3). Either way LG Home
         Agent gets the device changes the agent asked it for."""
         turn = turn_of_home(turn_id, who)
-        wire.request(HOME_AGENT, "hub", "POST", f"/turns/{turn_id}/ask", body.model_dump(), turn.id)
+        where, shown = f"/turns/{turn_id}/ask", wire.reveals(turn.user)
+        wire.request(HOME_AGENT, "hub", "POST", where, body.model_dump(), turn.id, shown)
         out = ask(turn, body, db)
-        wire.response("hub", HOME_AGENT, 200, f"/turns/{turn_id}/ask", out.model_dump(), turn.id)
+        wire.response("hub", HOME_AGENT, 200, where, out.model_dump(), turn.id, shown)
         return out
 
     def ask(turn: Turn, body: AskIn, db: Session) -> AskOut:

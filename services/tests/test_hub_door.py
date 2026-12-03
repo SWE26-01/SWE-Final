@@ -297,6 +297,36 @@ def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
             assert "빠르게 오르는 중" not in line, line
 
 
+def test_the_wire_log_writes_the_words_only_of_listed_accounts(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("A2A_WIRE_TEXT", "someone, home_user")
+    caplog.set_level(logging.DEBUG)
+    door = Door(lambda message: [("diet", message)])
+    with door_hub(Agents(), door) as hub:
+        discover(hub, "diet", "workout", "health")
+        chat(hub, HUNGRY, images=[PHOTO])
+    lines = [r.getMessage() for r in caplog.records]
+    wire = [
+        json.loads(line.removeprefix("A2A-WIRE ")) for line in lines if line.startswith("A2A-WIRE ")
+    ]
+    sent = next(w for w in wire if w["dir"] == "request" and w["to"] == "diet")
+    assert sent["body"]["params"]["message"]["parts"][0] == {"text": HUNGRY}
+    assert sent["body"]["params"]["message"]["parts"][1]["raw"].startswith("‹파일 ")  # photos never
+    opened = next(w for w in wire if w["dir"] == "request" and w["url"].endswith("/chat"))
+    assert opened["body"]["message"] == HUNGRY
+    for line in lines:
+        assert PHOTO[30:] not in line, line
+        if not line.startswith("A2A-WIRE "):  # the words only in the wire log
+            assert HUNGRY not in line, line
+    caplog.clear()
+    monkeypatch.setenv("A2A_WIRE_TEXT", "someone")
+    with door_hub(Agents(), Door(lambda message: [("diet", message)])) as hub:
+        discover(hub, "diet", "workout", "health")
+        chat(hub, HUNGRY)
+    assert all(HUNGRY not in r.getMessage() for r in caplog.records)
+
+
 def test_the_routers_hint_follows_the_agent_lg_home_agent_asked():
     door = Door(lambda message: [("diet", message)] if "밥" in message else [])
     with door_hub(Agents(), door) as hub:  # keywords router

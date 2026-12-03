@@ -4,12 +4,16 @@ to LG Home Agent's runner and its answer, the cards and the asks of LG Home Agen
 the A2A JSON-RPC to each agent with the Task that came back.
 
 What no log may hold is masked before the line is written: people's words, answers and requests
-become their length, photos their count, records their number. A DataPart keeps its type, the
-conclusion labels agents may share and the device commands. Never a header (the tokens). The lines
-go to the `agenthub.a2a` logger only (its handler: main._a2a_lines).
+become their length, photos their count, records their number. Only for the accounts listed in
+`A2A_WIRE_TEXT` (login ids, comma separated; e.g. the account a demo is shown with, whose person
+agreed) the words and answers are written as they were; photos and records stay masked for all.
+A DataPart keeps its type, the conclusion labels agents may share and the device commands. Never
+a header (the tokens). The lines go to the `agenthub.a2a` logger only (its handler:
+main._a2a_lines).
 """
 
 import json
+import os
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -82,27 +86,33 @@ def _data(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _parts(parts: list[Any]) -> list[Any]:
+def _parts(parts: list[Any], reveal: bool = False) -> list[Any]:
     return [
-        {**mask({k: v for k, v in p.items() if k != "data"}), "data": _data(p["data"])}
+        {**mask({k: v for k, v in p.items() if k != "data"}, reveal), "data": _data(p["data"])}
         if isinstance(p, dict) and isinstance(p.get("data"), dict)
-        else mask(p)
+        else mask(p, reveal)
         for p in parts
     ]
 
 
-def mask(value: Any) -> Any:
-    """`value` with what may not reach a log replaced by its size."""
+def reveals(user: str | None) -> bool:
+    """Whether this account's words may be written as they were (env A2A_WIRE_TEXT)."""
+    listed = {u.strip() for u in os.environ.get("A2A_WIRE_TEXT", "").split(",") if u.strip()}
+    return user is not None and user in listed
+
+
+def mask(value: Any, reveal: bool = False) -> Any:
+    """`value` with what may not reach a log replaced by its size (with `reveal`, words stay)."""
     if isinstance(value, list):
-        return [mask(v) for v in value]
+        return [mask(v, reveal) for v in value]
     if not isinstance(value, dict):
         return value
     out: dict[str, Any] = {}
     for key, v in value.items():
         if key == "parts" and isinstance(v, list):
-            out[key] = _parts(v)
+            out[key] = _parts(v, reveal)
             continue
-        if isinstance(v, str) and (key in WORDS or (key == "message" and _said(v))):
+        if isinstance(v, str) and (key in WORDS or (key == "message" and _said(v))) and not reveal:
             out[key] = f"‹텍스트 {len(v)}자›"
         elif key == "raw" and isinstance(v, str):
             out[key] = f"‹파일 {len(v) * 3 // 4}B›"
@@ -111,7 +121,7 @@ def mask(value: Any) -> Any:
         elif key in RECORD_KEYS:
             out[key] = f"‹기록 {len(v) if isinstance(v, list) else 1}건›"
         else:
-            out[key] = mask(v)
+            out[key] = mask(v, reveal)
     return out
 
 
@@ -124,19 +134,29 @@ def emit(**fields: Any) -> None:
     a2a_log.info("A2A-WIRE %s", line[:LINE_MAX])
 
 
-def request(sender: str, to: str, method: str, url: str, body: Any, turn: str | None = None):
+def request(
+    sender: str, to: str, method: str, url: str, body: Any, turn: str | None = None, reveal=False
+):
     emit(
-        dir="request", **{"from": sender}, to=to, method=method, url=url, body=mask(body), turn=turn
+        dir="request",
+        **{"from": sender},
+        to=to,
+        method=method,
+        url=url,
+        body=mask(body, reveal),
+        turn=turn,
     )
 
 
-def response(sender: str, to: str, status: int, url: str, body: Any, turn: str | None = None):
+def response(
+    sender: str, to: str, status: int, url: str, body: Any, turn: str | None = None, reveal=False
+):
     emit(
         dir="response",
         **{"from": sender},
         to=to,
         status=status,
         url=url,
-        body=mask(body),
+        body=mask(body, reveal),
         turn=turn,
     )

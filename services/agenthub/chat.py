@@ -295,11 +295,12 @@ class Chats:
         if turn:  # LG Home Agent's door tools ask the Hub within this turn
             body["turn"] = turn
         where = f"{getattr(runner, 'base_url', '')}/chat"
-        wire.request("hub", row.id, "POST", where, body, turn)
+        shown = wire.reveals(user)
+        wire.request("hub", row.id, "POST", where, body, turn, shown)
         for again in (True, False):
             try:
                 reply = runner.chat(body, timeout=timeout)
-                wire.response(row.id, "hub", 200, where, {"reply": reply}, turn)
+                wire.response(row.id, "hub", 200, where, {"reply": reply}, turn, shown)
                 return reply, None, [], []
             except httpx.TimeoutException as e:
                 raise problem(504, "AGENT_TIMEOUT", f"{row.id} did not answer in time") from e
@@ -413,7 +414,14 @@ class Chats:
         if audience:
             message["metadata"] = {"audience": audience}
         result = self._rpc(
-            agent, url, "SendMessage", {"message": message}, headers, params, self.budget
+            agent,
+            url,
+            "SendMessage",
+            {"message": message},
+            headers,
+            params,
+            self.budget,
+            wire.reveals(ctx.user_id),
         )
         if isinstance(result.get("message"), dict):
             answer = result["message"]
@@ -433,7 +441,14 @@ class Chats:
             self.sleep(min(delay, left))
             delay = min(delay * 2, 5.0)
             task = self._rpc(
-                agent, url, "GetTask", {"id": task["id"]}, headers, params, min(15.0, left + 1)
+                agent,
+                url,
+                "GetTask",
+                {"id": task["id"]},
+                headers,
+                params,
+                min(15.0, left + 1),
+                wire.reveals(ctx.user_id),
             )
         state = _state(task) or None
         return (
@@ -454,9 +469,10 @@ class Chats:
         headers: dict[str, str],
         query: dict[str, str],
         timeout: float,
+        reveal: bool = False,
     ) -> dict[str, Any]:
         body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": method, "params": params}
-        wire.request("hub", agent, "POST", url, body)
+        wire.request("hub", agent, "POST", url, body, reveal=reveal)
         try:
             r = self.a2a.post(
                 url,
@@ -479,7 +495,7 @@ class Chats:
             data = r.json() if r.status_code == 200 else None
         except ValueError:
             data = None
-        wire.response(agent, "hub", r.status_code, url, data)
+        wire.response(agent, "hub", r.status_code, url, data, reveal=reveal)
         if not isinstance(data, dict):
             log.warning("A2A %s to %s: HTTP %s, not JSON-RPC", method, agent, r.status_code)
             raise problem(502, "AGENT_UNREACHABLE", f"{agent} did not answer over A2A")
