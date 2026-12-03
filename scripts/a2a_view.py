@@ -1,11 +1,11 @@
 """The A2A wire log in a browser page that looks like a terminal (scripts/a2a_log.sh --html).
 
-Reads the same `A2A-WIRE {json}` lines as scripts/a2a_log.py from stdin, in the same time order and
-with the same summary (who to whom, the message id, the text that was sent, a DataPart's type and
-fields), and serves them on 127.0.0.1 only: `/` is the page (a2a_view.html), `/events` a
-server-sent event stream that starts with everything seen so far (a reload or a second tab misses
-nothing). Each row opens to the JSON that went over the wire. What the services masked stays
-masked; the page shows nothing the log does not hold. Standard library only.
+Reads the same `A2A-WIRE {json}` lines as scripts/a2a_log.py from stdin, in the same time order,
+and draws the same plain-text sequence diagram (a2a_log.Story and a2a_log.Diagram), at the width of
+the browser window. Serves on 127.0.0.1 only: `/` is the page (a2a_view.html), `/events?cols=N` a
+server-sent event stream of drawn blocks that starts with everything seen so far (a reload, a
+resize or a second tab misses nothing). A message's block opens to the JSON that went over the
+wire. What the services masked stays masked. Standard library only.
 
   python3 scripts/a2a_view.py [--port 8787] [--no-open] < lines
 """
@@ -20,62 +20,52 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import a2a_log  # the shared reader and summary
+import a2a_log  # the shared reader, story and drawing
 
 PAGE = (Path(__file__).resolve().parent / "a2a_view.html").read_bytes()
-KEEP = 5000  # events kept for new tabs
+KEEP = 5000  # views kept for new tabs
 PING = 15.0  # seconds between keep-alive comments
 
 
 class Feed:
-    """The events so far, and a way to wait for the next ones."""
+    """The views so far (a2a_log.Story), and a way to wait for the next ones."""
 
     def __init__(self) -> None:
-        self.events: list[dict[str, Any]] = []
-        self.first = 1  # the seq of events[0]
+        self.views: list[dict[str, Any]] = []
+        self.first = 0  # the index of views[0] since the start
+        self.ended = False
         self.changed = threading.Condition()
 
-    def add(self, event: dict[str, Any]) -> None:
+    def add(self, view: dict[str, Any] | None) -> None:
         with self.changed:
-            event["seq"] = self.first + len(self.events)
-            self.events.append(event)
-            if len(self.events) > KEEP:
-                drop = len(self.events) - KEEP
-                del self.events[:drop]
-                self.first += drop
+            if view is None:
+                self.ended = True
+            else:
+                self.views.append(view)
+                if len(self.views) > KEEP:
+                    drop = len(self.views) - KEEP
+                    del self.views[:drop]
+                    self.first += drop
             self.changed.notify_all()
 
-    def after(self, seq: int, wait: float) -> list[dict[str, Any]]:
+    def after(self, seen: int, wait: float) -> tuple[list[dict[str, Any]], int, bool]:
+        """The views after the first `seen`, how many there are now, and whether the input ended."""
         with self.changed:
-            if self.first + len(self.events) - 1 <= seq:
+            if self.first + len(self.views) <= seen and not self.ended:
                 self.changed.wait(wait)
-            start = max(0, seq + 1 - self.first)
-            return self.events[start:]
+            start = max(0, seen - self.first)
+            return self.views[start:], self.first + len(self.views), self.ended
 
 
 def pump(feed: Feed) -> None:
     story = a2a_log.Story()
     for entry in a2a_log.ordered():
-        seen = story.read(entry)
-        feed.add(
-            {
-                "event": "wire",
-                "t": entry.get("t"),
-                "clock": a2a_log.clock(entry.get("t")),
-                "dir": entry.get("dir"),
-                "from": entry.get("from"),
-                "to": entry.get("to"),
-                "src": entry.get("src"),
-                "method": entry.get("method"),
-                "status": entry.get("status"),
-                "url": entry.get("url"),
-                "body": entry.get("body"),
-                **seen,
-            }
-        )
-    feed.add({"event": "end"})
+        for view in story.read(entry):
+            feed.add(view)
+    feed.add(None)
 
 
 def handler(feed: Feed, port: int) -> type[BaseHTTPRequestHandler]:
@@ -91,44 +81,54 @@ def handler(feed: Feed, port: int) -> type[BaseHTTPRequestHandler]:
             if self.headers.get("Host") not in hosts:  # another site through DNS rebinding
                 self.send_error(HTTPStatus.FORBIDDEN)
                 return
-            path = self.path.split("?", 1)[0]
-            if path == "/":
+            url = urlsplit(self.path)
+            if url.path == "/":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(PAGE)))
                 self.end_headers()
                 self.wfile.write(PAGE)
-            elif path == "/events":
-                self.stream()
+            elif url.path == "/events":
+                try:
+                    cols = int(parse_qs(url.query).get("cols", ["120"])[0])
+                except ValueError:
+                    cols = 120
+                self.stream(min(240, max(40, cols)))
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
 
-        def stream(self) -> None:
+        def send(self, event: str, data: Any) -> None:
+            text = json.dumps(data, ensure_ascii=False, default=str)
+            self.wfile.write(f"event: {event}\ndata: {text}\n\n".encode())
+
+        def stream(self, cols: int) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            diagram, seen, told_end = a2a_log.Diagram(cols), 0, False
             try:
-                seq = int(self.headers.get("Last-Event-ID") or 0)
-            except ValueError:
-                seq = 0
-            meta = {"names": a2a_log.NAMES, "hold": a2a_log.HOLD}
-            try:
-                self.wfile.write(
-                    f"event: meta\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n".encode()
-                )
-                self.wfile.flush()
                 while True:
-                    events = feed.after(seq, PING)
-                    if not events:
+                    views, seen, ended = feed.after(seen, PING)
+                    for view in views:
+                        for lines, body in diagram.render(view):
+                            self.send(
+                                "block",
+                                {
+                                    "lines": [
+                                        a2a_log.html_line(line, diagram.span + diagram.GAP)
+                                        for line in lines
+                                    ],
+                                    "body": body,
+                                    "chat": view["type"] in ("open", "close"),
+                                },
+                            )
+                    if ended and not told_end:
+                        self.send("end", {})
+                        told_end = True
+                    if not views:
                         self.wfile.write(b": ping\n\n")
-                    for event in events:
-                        seq = event["seq"]
-                        data = json.dumps(event, ensure_ascii=False, default=str)
-                        self.wfile.write(
-                            f"id: {seq}\nevent: {event['event']}\ndata: {data}\n\n".encode()
-                        )
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 return

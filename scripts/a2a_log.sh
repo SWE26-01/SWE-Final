@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# The real A2A traffic behind the phone chat, live: each message as it went over the wire, with its
-# time, sender → receiver, message id and the text that was sent (a DataPart as its type and fields).
-# The cards LG Home Agent reads and its asks to the Agent Hub, the Hub's A2A SendMessage to an agent
-# and the Task it gets back, the agents' own context.query and device.control to each other and to
-# LG Home Agent. Read from CloudWatch on AWS: the Hub's log (/swe/core) and the cloud agents'
-# (/swe/partners), in one live stream.
+# The real A2A traffic behind the phone chat, live, drawn as a sequence diagram in plain text: the
+# agents in boxes, each message an arrow from sender to receiver (── request, ┄┄ answer) with its
+# time, kind, messageId or taskId and the text that was sent (a DataPart as its type and fields).
+# LG Home Agent asking an agent (the Agent Hub carries it), the agent's answer, the agents'
+# context.query and device.control to each other and to LG Home Agent. Read from CloudWatch on AWS:
+# the Hub's log (/swe/core) and the cloud agents' (/swe/partners), in one live stream.
 #
 #   scripts/a2a_log.sh               in this terminal, from now on (Ctrl-C to stop)
 #   scripts/a2a_log.sh --html        in a browser page that looks like a terminal (127.0.0.1:8787);
-#                                    a row opens to its JSON (--port N picks another port)
+#                                    a message opens to its JSON (--port N picks another port)
 #   scripts/a2a_log.sh --since 30m   the last 30 minutes first (s, m or h), then live
 #   scripts/a2a_log.sh --json        in the terminal, each message's whole JSON body too (--full:
 #                                    long lists and texts unfolded)
@@ -18,7 +18,7 @@
 # $0.01 a minute; a session ends after 3 hours and this starts the next one). The services mask
 # before they log a line (services/agenthub/wire.py, partners/partners/wire.py): photos and records
 # always, people's words and answers unless the account is in the Hub's A2A_WIRE_TEXT (.env); no
-# header (token) is ever logged. NO_COLOR=1 prints without colours.
+# header (token) is ever logged.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 since="" html="" port=8787 flags=()

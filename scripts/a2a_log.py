@@ -1,32 +1,40 @@
-"""Draws the A2A wire log (scripts/a2a_log.sh pipes the services' log lines here).
+"""Draws the A2A wire log as a sequence diagram in plain text (scripts/a2a_log.sh pipes the services'
+log lines here).
 
 `A2A-WIRE {json}` lines are the messages as they went over the wire (services/agenthub/wire.py,
-partners/partners/wire.py). Each is shown as what was sent: its time, sender → receiver, the kind of
-message with its id (the A2A messageId, a Task's id, a chat's turn) and what it said: the text parts
-as they were sent (‹…› where the services masked them: every account not in A2A_WIRE_TEXT, and
-photos and records always) and a DataPart as its type and fields. `--json` adds the whole JSON body
-(long lists and texts fold unless `--full`). Lines come in the order of their own time (the two log
-groups arrive in batches, so a line waits a few seconds for earlier ones). The Hub's request to LG
-Home Agent's runner (/chat) opens a chat message and its answer closes it. scripts/a2a_view.py shows
-the same in a browser page (`summarize` and `ordered` are shared). Standard library only.
+partners/partners/wire.py). The agents stand in boxes along the top, each with its line down the
+page, and every message is an arrow from its sender's line to its receiver's: solid for a request,
+dotted for an answer. Beside the arrow: its time, kind (SendMessage, Task COMPLETED, ...), its A2A
+messageId or taskId and the text that was sent (‹…› where the services masked it: every account not
+in the Hub's A2A_WIRE_TEXT, and photos and records always); a DataPart as its type and fields.
+
+The Agent Hub carries LG Home Agent's asks (its door tools) and the person's chat, so it is drawn
+as what it carries: LG Home Agent asking the agent, the agent answering LG Home Agent (or the person,
+when LG Home Agent asked for them), the person talking to LG Home Agent; reading the A2A cards is a
+note on LG Home Agent's line. The JSON is the wire's own (`--json`; long lists and texts fold unless
+`--full`). Lines come in the order of their own time (the two log groups arrive in batches, so a
+line waits a few seconds for earlier ones). scripts/a2a_view.py draws the same in a browser page.
+Standard library only; no colours.
 """
 
 from __future__ import annotations
 
 import heapq
+import html
 import json
-import os
 import queue
+import re
+import shutil
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
 FULL = "--full" in sys.argv[1:]
 JSON = "--json" in sys.argv[1:]
-ON = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 NAMES = {
     "root": "LG Home Agent",
     "hub": "Agent Hub",
@@ -39,8 +47,16 @@ NAMES = {
     "documentation-agent": "문서 검색 에이전트",
     "mock-agent": "테스트 에이전트",
 }
-COLOURS = {"root": "34", "hub": "37", "workout": "33", "diet": "32", "health": "31"}
-LIST_MAX, TEXT_MAX, ONE_LINE = 3, 160, 96
+BOX = {  # two lines in a participant's box
+    "user": ("나", "(폰)"),
+    "root": ("LG Home", "Agent"),
+    "hub": ("Agent", "Hub"),
+    "workout": ("운동", "에이전트"),
+    "diet": ("식단", "에이전트"),
+    "health": ("건강", "에이전트"),
+}
+ORDER = ["user", "root", "workout", "diet", "health"]  # always drawn, in this order
+LIST_MAX, TEXT_MAX = 3, 160
 HOLD = 5.0  # seconds a line waits for earlier ones from the other log group
 STATES = {
     "TASK_STATE_COMPLETED": "COMPLETED",
@@ -118,11 +134,23 @@ def compact(value: Any) -> str:
 
 
 QUIET = {"type", "action", "target", "requester", "subject", "trace"}  # said in the head or noise
+ANSWER_NOISE = {"request_id", "sequence", "expires_at", "device"}
 
 
 def masked(value: Any) -> bool:
     """A value the services masked (‹…›): it says nothing in a one-line summary."""
     return isinstance(value, str) and value.startswith("‹") and value.endswith("›")
+
+
+def change(item: Any) -> str:
+    """One device change: `living_tv TURN_ON`, `living_tv_content SET stretching` (+ refusal)."""
+    if not isinstance(item, dict):
+        return str(item)
+    device = str(item.get("device") or item.get("entity_id") or "?").split(".", 1)[-1]
+    text = " ".join(str(v) for v in (device, item.get("command"), item.get("value")) if v)
+    if item.get("accepted") is False:
+        text += f" (거절 {item.get('reason_code', '')})".rstrip()
+    return text
 
 
 def describe(data: dict) -> str:
@@ -136,8 +164,14 @@ def describe(data: dict) -> str:
         if action.get("value") is not None:
             head += f" = {action['value']}"
     bits = []
+    answer = "type" not in data  # an answer repeats its request's ids; its values are what count
     for key, value in data.items():
-        if key in QUIET or value in (None, "", [], {}) or masked(value):
+        if key in QUIET or value in (None, "", [], {}, "chat", "context snapshot") or masked(value):
+            continue
+        if answer and (key in ANSWER_NOISE or (key == "granted" and "values" in data)):
+            continue
+        if key == "home" and isinstance(value, list):  # the device changes it asked LG Home Agent
+            bits.append(f"기기 요청 {len(value)}개: " + ", ".join(map(change, value)))
             continue
         if key == "accepted" and "reason_code" in data:
             continue  # reason_code says it
@@ -176,7 +210,7 @@ def summarize(entry: dict) -> dict:
     out: dict[str, Any] = {"kind": "", "ids": [], "texts": [], "data": [], "files": [], "note": ""}
 
     if url.endswith("/chat"):  # the Hub and LG Home Agent's runner: a person's words, its answer
-        out["ids"] = _ids(("turn", entry.get("turn") or body.get("turn")))
+        out["ids"] = _ids(("turn", str(entry.get("turn") or body.get("turn") or "")[:8]))
         if request:
             out["kind"] = "사람의 말"
             out["texts"] = [body["message"]] if isinstance(body.get("message"), str) else []
@@ -189,28 +223,17 @@ def summarize(entry: dict) -> dict:
         return out
 
     if url.startswith("/turns/"):  # LG Home Agent's door tools at the Hub
-        out["ids"] = _ids(("turn", entry.get("turn")))
         if url.endswith("/cards"):
-            out["kind"] = "list_agent_cards" if request else "A2A 카드"
             agents = body.get("agents") if isinstance(body.get("agents"), list) else []
-            if not request:
-                out["data"] = [
-                    f"카드 {len(agents)}개 · "
-                    + ", ".join(str(a.get("id")) for a in agents if isinstance(a, dict))
-                ]
+            out["kind"] = f"A2A 카드 {len(agents)}개 읽음 (Agent Hub)"
+            out["data"] = [", ".join(str(a.get("id")) for a in agents if isinstance(a, dict))]
         elif request:
             out["kind"] = "ask_agent"
             out["texts"] = [body["request"]] if isinstance(body.get("request"), str) else []
-            out["note"] = f"→ {NAMES.get(body.get('agent_id'), body.get('agent_id'))}" + (
-                " · 사람에게 바로 (for_person)" if body.get("for_person") else ""
-            )
         else:
             out["kind"] = "ask_agent 결과"
             out["texts"] = [body["reply"]] if isinstance(body.get("reply"), str) else []
-            home = body.get("home") or []
-            out["note"] = ("답함" if body.get("answered") else f"답 없음: {body.get('reason')}") + (
-                f" · 기기 요청 {len(home)}개" if home else ""
-            )
+            out["note"] = "답함" if body.get("answered") else f"답 없음: {body.get('reason')}"
         return out
 
     method = body.get("method")
@@ -219,17 +242,16 @@ def summarize(entry: dict) -> dict:
         message = params.get("message") if isinstance(params.get("message"), dict) else {}
         out["kind"] = method
         out["ids"] = _ids(
-            ("msg", message.get("messageId")),
+            ("messageId", message.get("messageId")),
             (
-                "task",
+                "taskId",
                 message.get("taskId") or (params.get("id") if method != "SendMessage" else ""),
             ),
-            ("context", message.get("contextId")),
         )
         out["texts"], out["data"], out["files"] = _parts(message.get("parts"))
         meta = message.get("metadata")
         if isinstance(meta, dict) and meta.get("audience") == "home":
-            out["note"] = "audience=home · 답은 LG Home Agent에게"
+            out["note"] = "audience=home (답은 LG Home Agent에게)"
         elif meta:
             out["note"] = f"metadata {compact(meta)}"
         return out
@@ -244,7 +266,7 @@ def summarize(entry: dict) -> dict:
             said = status.get("message") if isinstance(status.get("message"), dict) else {}
             state = status.get("state", "?")
             out["kind"] = f"Task {STATES.get(state, state)}"
-            out["ids"] = _ids(("task", task.get("id")), ("msg", said.get("messageId")))
+            out["ids"] = _ids(("taskId", task.get("id")), ("messageId", said.get("messageId")))
             texts, datas, files = _parts(said.get("parts"))
             for artifact in task.get("artifacts") or []:
                 if isinstance(artifact, dict):
@@ -259,7 +281,7 @@ def summarize(entry: dict) -> dict:
             return out
         message = result.get("message") if isinstance(result.get("message"), dict) else result
         out["kind"] = "Message"
-        out["ids"] = _ids(("msg", message.get("messageId")), ("context", message.get("contextId")))
+        out["ids"] = _ids(("messageId", message.get("messageId")))
         out["texts"], out["data"], out["files"] = _parts(message.get("parts"))
         return out
 
@@ -278,12 +300,14 @@ def summarize(entry: dict) -> dict:
 
 
 class Story:
-    """Ties each answer to its request (JSON-RPC id, or a door call's turn and path) and marks where
-    a chat message opens and closes, so a view can say how long each took."""
+    """Turns wire entries into what the diagram draws (`read` → views): the Hub's hops become the
+    agents it carries them for, answers get their request's time and messageId, and a chat
+    message (the Hub's /chat to LG Home Agent's runner) opens and closes a section."""
 
     def __init__(self) -> None:
         self.sent: dict[tuple, tuple[float, str]] = {}
         self.chats: dict[str | None, float] = {}
+        self.asks: dict[str, list[bool]] = {}  # agent id -> LG Home Agent's open asks (for_person)
 
     @staticmethod
     def _key(entry: dict) -> tuple:
@@ -293,42 +317,297 @@ class Story:
             return (entry.get("src"), "rpc", str(body["id"]))
         return (entry.get("src"), "url", str(entry.get("url")), entry.get("turn"))
 
-    def read(self, entry: dict) -> dict:
-        """summarize(entry) with `took` (seconds since its request), `reply_to` (the request's
-        message id), `opens` and `closes` (a chat message: its turn and, on close, its duration)."""
-        seen = summarize(entry)
-        stamp = when(entry)
-        key = self._key(entry)
-        chat = str(entry.get("url", "")).endswith("/chat")
+    def _pair(self, entry: dict, seen: dict) -> None:
+        stamp, key = when(entry), self._key(entry)
         if entry.get("dir") == "request":
-            mine = next((v for label, v in seen["ids"] if label == "msg"), "")
+            mine = next((v for label, v in seen["ids"] if label == "messageId"), "")
             self.sent[key] = (stamp, mine)
             if len(self.sent) > 500:
                 self.sent.pop(next(iter(self.sent)))
-            if chat:
-                self.chats[entry.get("turn")] = stamp
-                seen["opens"] = entry.get("turn") or ""
         else:
             asked = self.sent.pop(key, None)
             if asked is not None:
                 seen["took"] = round(stamp - asked[0], 2)
                 if asked[1]:
                     seen["reply_to"] = asked[1]
-            if chat:
-                began = self.chats.pop(entry.get("turn"), stamp)
-                seen["closes"] = round(stamp - began, 1)
-        return seen
+
+    def read(self, entry: dict) -> list[dict]:
+        seen = summarize(entry)
+        self._pair(entry, seen)
+        url, body = str(entry.get("url") or ""), entry.get("body")
+        body = body if isinstance(body, dict) else {}
+        request = entry.get("dir") == "request"
+        view = {
+            "type": "message",
+            "t": entry.get("t"),
+            "clock": clock(entry.get("t")),
+            "dir": entry.get("dir"),
+            "from": entry.get("from") or "?",
+            "to": entry.get("to") or "?",
+            "body": entry.get("body"),
+            **seen,
+        }
+        if url.endswith("/chat"):  # the person ↔ LG Home Agent (the Hub only carries it)
+            turn = entry.get("turn")
+            if request:
+                self.chats[turn] = when(entry)
+                view.update({"from": "user", "to": "root"})
+                return [{"type": "open", "clock": view["clock"], "turn": str(turn or "")}, view]
+            began = self.chats.pop(turn, when(entry))
+            view.update({"from": "root", "to": "user"})
+            return [view, {"type": "close", "took": round(when(entry) - began, 1)}]
+        if url.startswith("/turns/"):  # LG Home Agent's door tools
+            if url.endswith("/cards"):
+                return [] if request else [{**view, "type": "note", "at": "root"}]
+            agent = str(body.get("agent_id") or "")
+            if request:
+                self.asks.setdefault(agent, []).append(bool(body.get("for_person")))
+                return []
+            if self.asks.get(agent):
+                self.asks[agent].pop(0)
+            if body.get("answered") is False:  # said nowhere else
+                name = NAMES.get(agent, agent)
+                return [{**view, "type": "note", "at": "root", "kind": f"{name} 답 없음"}]
+            return []
+        if entry.get("src") == "hub" and view["from"] == "hub":  # the Hub sends A2A for someone
+            asking = self.asks.get(view["to"])
+            view["from"] = "root" if asking else "user"
+            view["via"] = "Agent Hub 경유"
+        elif entry.get("src") == "hub" and view["to"] == "hub":
+            asking = self.asks.get(view["from"])
+            view["to"] = "root" if asking and not asking[0] else "user"
+            view["via"] = "Agent Hub 경유" + (" · 사람에게 바로" if asking and asking[0] else "")
+        return [view]
 
 
-# --- the terminal ----------------------------------------------------------------------------
+# --- the drawing ------------------------------------------------------------------------------
 
 
-def paint(text: str, code: str) -> str:
-    return f"\033[{code}m{text}\033[0m" if ON else text
+def cells(ch: str) -> int:
+    """Terminal cells a character takes: two for Hangul and other wide ones."""
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
-def name(agent: str) -> str:
-    return paint(NAMES.get(agent, agent), f"1;{COLOURS.get(agent, '36')}")
+def width(text: str) -> int:
+    return sum(cells(ch) for ch in text)
+
+
+def take(text: str, room: int) -> str:
+    """The longest start of `text` that fits in `room` cells."""
+    used, out = 0, []
+    for ch in text:
+        if used + cells(ch) > room:
+            break
+        used += cells(ch)
+        out.append(ch)
+    return "".join(out)
+
+
+def cut(text: str, room: int) -> str:
+    return text if width(text) <= room else take(text, room - 1) + "…"
+
+
+def wrap(text: str, room: int) -> list[str]:
+    """`text` in lines of at most `room` cells, broken at spaces where it can."""
+    out: list[str] = []
+    for para in str(text).split("\n"):
+        line = ""
+        for word in re.split(r"(\s+)", para):
+            if not word:
+                continue
+            if width(line + word) <= room:
+                line += word
+                continue
+            if line.strip():
+                out.append(line.rstrip())
+            line = word.lstrip()
+            while width(line) > room:
+                head = take(line, room)
+                out.append(head)
+                line = line[len(head) :]
+        out.append(line.rstrip())
+    return out
+
+
+class Canvas:
+    """One row of the drawing, a cell at a time (a wide character takes two)."""
+
+    def __init__(self, size: int) -> None:
+        self.cells = [" "] * size
+
+    def put(self, x: int, text: str) -> None:
+        for ch in text:
+            w = cells(ch)
+            if x < 0 or x + w > len(self.cells):
+                return
+            self.cells[x] = ch
+            if w == 2:
+                self.cells[x + 1] = ""
+            x += w
+
+    def text(self) -> str:
+        return "".join(self.cells)
+
+
+class Diagram:
+    """The sequence diagram, drawn line by line: `render(view)` gives blocks of lines, each with
+    the JSON body it shows (None for the boxes and rules)."""
+
+    WIDE = 15  # cells per participant: a box of 13 and a gap (odd: the lifeline sits mid-box)
+    GAP = 3  # cells between the drawing and the words beside it
+    BESIDE = 34  # the fewest cells the words get beside the drawing; else they go under it
+
+    def __init__(self, columns: int | None = None) -> None:
+        self.columns = columns or shutil.get_terminal_size((120, 40)).columns
+        self.who: list[str] = list(ORDER)
+        self.boxed = False  # the boxes are drawn above the lines now running
+
+    @property
+    def COL(self) -> int:  # a width, like WIDE
+        """Cells per participant: WIDE, or narrower (odd, at least 9) so a narrow screen fits."""
+        if self.columns >= len(self.who) * self.WIDE + self.GAP + self.BESIDE:
+            return self.WIDE
+        fit = (self.columns - 1) // len(self.who)
+        return max(9, min(self.WIDE, fit if fit % 2 else fit - 1))
+
+    @property
+    def span(self) -> int:
+        return len(self.who) * self.COL
+
+    @property
+    def room(self) -> int:
+        """Cells for the words beside the drawing (below it on a narrow screen)."""
+        beside = self.columns - self.span - self.GAP
+        return beside if beside >= self.BESIDE else max(20, self.columns - 2)
+
+    @property
+    def beside(self) -> bool:
+        return self.columns - self.span - self.GAP >= self.BESIDE
+
+    def x(self, who: str) -> int:
+        return self.who.index(who) * self.COL + self.COL // 2
+
+    def lifelines(self) -> Canvas:
+        row = Canvas(self.span)
+        for who in self.who:
+            row.put(self.x(who), "│")
+        return row
+
+    def line(self, row: Canvas, words: str = "") -> str:
+        if not words:
+            return row.text().rstrip()
+        return (row.text() + " " * self.GAP + words).rstrip()
+
+    def boxes(self) -> list[str]:
+        inner = self.COL - 4  # odd, so the lifeline is in the middle
+        top, one, two, bottom = (Canvas(self.span) for _ in range(4))
+        for i, who in enumerate(self.who):
+            start = i * self.COL
+            first, second = BOX.get(who) or self._split(NAMES.get(who, who), inner)
+            if who in BOX and width(second) > inner:
+                second = ""  # "운동" says it in a narrow box
+            top.put(start + 1, "┌" + "─" * inner + "┐")
+            for row, name in ((one, first), (two, second)):
+                name = cut(name, inner)
+                left = (inner - width(name)) // 2
+                row.put(start + 1, "│" + " " * inner + "│")
+                row.put(start + 2 + left, name)
+            bottom.put(start + 1, "└" + "─" * inner + "┘")
+            bottom.put(self.x(who), "┬")
+        return [r.text().rstrip() for r in (top, one, two, bottom)] + [self.line(self.lifelines())]
+
+    @staticmethod
+    def _split(name: str, inner: int) -> tuple[str, str]:
+        if width(name) <= inner:
+            return name, ""
+        for sep in (" ", "-"):
+            if sep in name:
+                head, tail = name.split(sep, 1)
+                return head, (sep if sep == "-" else "") + tail
+        return take(name, inner), name[len(take(name, inner)) :]
+
+    def rule(self, words: str, heavy: bool = True) -> str:
+        bar = "━" if heavy else "─"
+        head = f"{bar * 2} {words} "
+        return head + bar * max(4, self.columns - width(head) - 1)
+
+    def words(self, view: dict) -> list[str]:
+        """What is written beside a message's arrow."""
+        room = self.room
+        head = f"{view['clock']}  {view['kind']}"
+        if "took" in view and view["type"] != "note":
+            head += f"  ({view['took']:.1f}초)"
+        lines = wrap(head, room)
+        for label, value in view.get("ids") or []:
+            lines += wrap(f"{label} {value}", room)
+        if view.get("reply_to"):
+            lines += wrap(f"↩ {view['reply_to'][:8]}…의 답", room)
+        for text in view.get("texts") or []:
+            lines += wrap(text if masked(text) else f"“{text}”", room)
+        for line in (view.get("data") or []) + (view.get("files") or []):
+            lines += wrap(line, room)
+        notes = [n for n in (view.get("via"), view.get("note")) if n]
+        if notes:
+            lines += wrap(" · ".join(notes), room)
+        if JSON and view.get("body") is not None:
+            for raw in json.dumps(fold(view["body"]), ensure_ascii=False, indent=2).splitlines():
+                lines += wrap(raw, room)
+        return lines
+
+    def arrow(self, sender: str, receiver: str, answer: bool) -> Canvas:
+        row = self.lifelines()
+        a, b = self.x(sender), self.x(receiver)
+        dash = "┄" if answer else "─"
+        if a < b:
+            row.put(a, "├" + dash * (b - a - 2) + "▶")
+        else:
+            row.put(b + 1, "◀" + dash * (a - b - 2) + "┤")
+        return row
+
+    def loop(self, at: str) -> tuple[Canvas, Canvas]:
+        first, second = self.lifelines(), self.lifelines()
+        x = self.x(at)
+        first.put(x, "├──┐")
+        second.put(x, "│◀─┘")
+        return first, second
+
+    def render(self, view: dict) -> list[tuple[list[str], Any]]:
+        if view["type"] == "open":
+            self.boxed = True
+            turn = f" · turn {view['turn'][:8]}" if view.get("turn") else ""
+            return [([self.rule(f"새 메시지 · {view['clock']}{turn}"), "", *self.boxes()], None)]
+        if view["type"] == "close":
+            self.boxed = False
+            return [([self.rule(f"LG Home Agent가 답함 · {view['took']:.1f}초"), ""], None)]
+        out: list[tuple[list[str], Any]] = []
+        drawn = [view["at"]] if view["type"] == "note" else [view.get("from"), view.get("to")]
+        new = [w for w in drawn if w and w not in self.who]
+        if new or not self.boxed:
+            self.who += [w for w in dict.fromkeys(new)]
+            title = (
+                "에이전트끼리 (채팅 밖)"
+                if not self.boxed
+                else "새 참여자: " + ", ".join(NAMES.get(w, w) for w in dict.fromkeys(new))
+            )
+            self.boxed = True
+            out.append(([self.rule(title, heavy=False), "", *self.boxes()], None))
+        words = self.words(view)
+        if view["type"] == "note":
+            rows = list(self.loop(view["at"]))
+        else:
+            rows = [self.arrow(view["from"], view["to"], view.get("dir") != "request")]
+        lines: list[str] = []
+        if self.beside:
+            rows += [self.lifelines() for _ in range(max(0, len(words) - len(rows)))]
+            words += [""] * (len(rows) - len(words))
+            lines = [self.line(row, w) for row, w in zip(rows, words, strict=True)]
+        else:  # a narrow screen: the words under the arrow, across the width
+            lines = [self.line(row) for row in rows] + ["  " + w for w in words]
+        lines.append(self.line(self.lifelines()))
+        out.append((lines, view.get("body")))
+        return out
 
 
 def fold(value):
@@ -345,91 +624,37 @@ def fold(value):
     return value
 
 
-def scalar(value) -> str:
-    text = json.dumps(value, ensure_ascii=False)
-    if isinstance(value, str):
-        return paint(text, "35" if value.startswith(("‹", "… 외")) else "32")
-    return paint(text, "33")
+DRAWN = set("│┌┐└┘├┤┬◀▶")  # a line with these is a row of the drawing
 
 
-def render(value, indent: int = 0) -> list[str]:
-    """Pretty JSON: small objects on one line, the rest indented, keys in cyan."""
-    pad = "  " * indent
-    if isinstance(value, (dict, list)):
-        flat = json.dumps(value, ensure_ascii=False)
-        if len(flat) + len(pad) <= ONE_LINE:
-            if isinstance(value, dict):
-                inner = ", ".join(
-                    f"{paint(json.dumps(k, ensure_ascii=False), '36')}: {render(v)[0].strip()}"
-                    for k, v in value.items()
-                )
-                return [f"{pad}{{{inner}}}"]
-            return [f"{pad}[{', '.join(render(v)[0].strip() for v in value)}]"]
-        lines = [pad + ("{" if isinstance(value, dict) else "[")]
-        items = list(value.items()) if isinstance(value, dict) else [(None, v) for v in value]
-        for i, (key, v) in enumerate(items):
-            sub = render(v, indent + 1)
-            if key is not None:
-                label = paint(json.dumps(key, ensure_ascii=False), "36")
-                sub[0] = f"{'  ' * (indent + 1)}{label}: {sub[0].strip()}"
-            if i < len(items) - 1:
-                sub[-1] += ","
-            lines += sub
-        return lines + [pad + ("}" if isinstance(value, dict) else "]")]
-    return [pad + scalar(value)]
-
-
-def said(text: str) -> str:
-    return paint(text, "35") if masked(text) else paint(f"“{text}”", "1;32")
-
-
-def show(entry: dict, seen: dict) -> None:
-    pad = " " * 14
-    ids = "  ".join(f"{label} {value}" for label, value in seen["ids"])
-    took = f" · {seen['took']:.1f}초" if "took" in seen else ""
-    print(
-        f"\n{paint(clock(entry.get('t')), '2')}  {name(entry.get('from', '?'))} "
-        f"{paint('─▶', '1')} {name(entry.get('to', '?'))}  {paint(seen['kind'], '1;35')}"
-        f"{paint(took, '2')}"
-    )
-    if ids:
-        print(pad + paint(ids, "2"))
-    if seen.get("reply_to"):
-        print(pad + paint(f"↩ msg {seen['reply_to']}에 대한 답", "2"))
-    for text in seen["texts"]:
-        for line in said(text).splitlines() or [""]:
-            print(pad + line)
-    for line in seen["data"]:
-        print(pad + paint(line, "36"))
-    for line in seen["files"]:
-        print(pad + paint(line, "35"))
-    if seen["note"]:
-        print(pad + paint(seen["note"], "2"))
-    if JSON and entry.get("body") is not None:
-        for row in render(fold(entry["body"]), 7):
-            print(row)
+def html_line(line: str, drawing: int = 0) -> str:
+    """A drawn line for the browser page. Non-ASCII characters of the drawing (its first `drawing`
+    cells) sit in boxes of their cells, two for Hangul, so it lines up whatever font draws it (web
+    fonts often lack box lines); the words beside it keep their own width (box lines still get one
+    cell)."""
+    limit = drawing if any(ch in DRAWN for ch in line) else 0
+    out, used = [], 0
+    for ch in line:
+        w = cells(ch)
+        if ord(ch) < 128 or (w == 2 and used >= limit):
+            out.append(html.escape(ch))
+        else:
+            out.append(f'<i class="{"w" if w == 2 else "n"}">{html.escape(ch)}</i>')
+        used += w
+    return "".join(out)
 
 
 def main() -> None:
+    print("A2A 실제 통신 · 폰 채팅에 메시지를 보내면 오간 메시지가 그림으로 나와요 (Ctrl-C로 끝)")
     print(
-        paint("A2A 실제 통신 · 폰 채팅에 메시지를 보내면 오간 메시지가 나와요 (Ctrl-C로 끝)", "2")
+        f"  ── 요청 · ┄┄ 답 · ‹…›는 로그에 남기지 않은 말·사진·기록 · 시간순으로 {HOLD:.0f}초 늦게"
+        + ("" if JSON else " · --json이면 JSON 본문까지")
     )
-    print(
-        paint(
-            f"  ‹…›는 로그에 남기지 않은 말·사진·기록이에요 · 시간순으로 {HOLD:.0f}초 늦게 보여요"
-            + ("" if JSON else " · --json이면 JSON 본문까지"),
-            "2",
-        )
-    )
-    story = Story()
+    story, diagram = Story(), Diagram()
     for entry in ordered():
-        seen = story.read(entry)
-        if "opens" in seen:
-            print("\n" + paint(f"━━━ 새 메시지 · {clock(entry.get('t'))} " + "━" * 48, "1"))
-        show(entry, seen)
-        if "closes" in seen:
-            closing = f"━━━ LG Home Agent가 사람에게 답함 · {seen['closes']:.1f}초 "
-            print("\n" + paint(closing + "━" * 36, "1"))
+        for view in story.read(entry):
+            for lines, _ in diagram.render(view):
+                print("\n".join(lines), flush=True)
 
 
 if __name__ == "__main__":
