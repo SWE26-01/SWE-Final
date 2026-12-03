@@ -325,6 +325,12 @@ def test_the_wire_log_writes_the_words_only_of_listed_accounts(
         discover(hub, "diet", "workout", "health")
         chat(hub, HUNGRY)
     assert all(HUNGRY not in r.getMessage() for r in caplog.records)
+    caplog.clear()
+    monkeypatch.setenv("A2A_WIRE_TEXT", "*")  # every account
+    with door_hub(Agents(), Door(lambda message: [("diet", message)])) as hub:
+        discover(hub, "diet", "workout", "health")
+        chat(hub, HUNGRY)
+    assert any(HUNGRY in r.getMessage() for r in caplog.records if "A2A-WIRE" in r.getMessage())
 
 
 def test_the_routers_hint_follows_the_agent_lg_home_agent_asked():

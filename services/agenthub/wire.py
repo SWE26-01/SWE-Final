@@ -5,8 +5,8 @@ the A2A JSON-RPC to each agent with the Task that came back.
 
 What no log may hold is masked before the line is written: people's words, answers and requests
 become their length, photos their count, records their number. Only for the accounts listed in
-`A2A_WIRE_TEXT` (login ids, comma separated; e.g. the account a demo is shown with, whose person
-agreed) the words and answers are written as they were; photos and records stay masked for all.
+`A2A_WIRE_TEXT` (login ids, comma separated, or `*` for every account: the demo shows them) the
+words and answers are written as they were; photos and records stay masked for all.
 A DataPart keeps its type, the conclusion labels agents may share and the device commands. Never
 a header (the tokens). The lines go to the `agenthub.a2a` logger only (its handler:
 main._a2a_lines).
@@ -96,9 +96,10 @@ def _parts(parts: list[Any], reveal: bool = False) -> list[Any]:
 
 
 def reveals(user: str | None) -> bool:
-    """Whether this account's words may be written as they were (env A2A_WIRE_TEXT)."""
+    """Whether this account's words may be written as they were (env A2A_WIRE_TEXT: login ids,
+    or `*` for every account)."""
     listed = {u.strip() for u in os.environ.get("A2A_WIRE_TEXT", "").split(",") if u.strip()}
-    return user is not None and user in listed
+    return "*" in listed or (user is not None and user in listed)
 
 
 def mask(value: Any, reveal: bool = False) -> Any:
