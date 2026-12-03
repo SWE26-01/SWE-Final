@@ -26,7 +26,10 @@ export default function Home() {
   const router = useRouter()
   const [q, setQ] = useState("")
   const running = (agents ?? []).filter((a) => a.connected)
-  const search = (term: string) => router.push(term ? `/explore?q=${encodeURIComponent(term)}` : "/explore")
+  // What this account made, newest first: a Studio agent shows here as soon as it is approved,
+  // before anyone installs or shares it.
+  const made = (agents ?? []).filter((a) => a.mine).sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const search =(term: string) => router.push(term ? `/explore?q=${encodeURIComponent(term)}` : "/explore")
 
   return (
     <div className="grid gap-10">
@@ -64,6 +67,18 @@ export default function Home() {
       </Card>
 
       <MakeAgentCard className="py-8" onOpen={() => router.push("/studio")} />
+
+      {made.length > 0 && (
+        <section className="grid gap-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-medium">내가 만든 에이전트 <span className="ml-1 text-sm font-medium text-muted-foreground">{made.length}</span></h2>
+            <Button variant="ghost" size="sm" asChild><Link href="/my">전체 보기 <ArrowRight /></Link></Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {made.slice(0, 6).map((a) => <AgentCard key={a.id} agent={a} onOpen={(x) => openAgent(x.id)} onChanged={reload} />)}
+          </div>
+        </section>
+      )}
 
       <section className="grid gap-4">
         <div className="flex items-center justify-between">
