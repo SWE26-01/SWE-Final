@@ -107,7 +107,7 @@ CF_PL=$(q ec2 describe-managed-prefix-lists \
 allow "$ALB_SG" "swe-alb: 80 from CloudFront ($CF_PL)" \
   "[{\"IpProtocol\": \"tcp\", \"FromPort\": 80, \"ToPort\": 80, \"PrefixListIds\": [{\"PrefixListId\": \"$CF_PL\", \"Description\": \"CloudFront origin-facing\"}]}]"
 
-for pair in 8400:Hub 8500:Studio 8200:Collector 8100:Gateway; do
+for pair in 8400:Hub 8500:Studio 8200:Collector 8100:Gateway 3000:Agent-Cloud 3001:Smart-home-app; do
   port=${pair%%:*}
   allow "$SVC_SG" "swe-svc: $port (${pair#*:}) from swe-alb" "$(from_group "$port" "$port" "$ALB_SG" "ALB to ${pair#*:}")"
 done
