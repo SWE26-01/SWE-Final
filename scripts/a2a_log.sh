@@ -8,8 +8,8 @@
 # one live stream.
 #
 #   scripts/a2a_log.sh               in this terminal, from now on (Ctrl-C to stop)
-#   scripts/a2a_log.sh --html        in a browser page (127.0.0.1:8787), one phone chat at a time: a
-#                                    panel per agent, filled as it answers (--port N picks another)
+#   scripts/a2a_log.sh --html        in a browser page (127.0.0.1:8787), as text: who sent whom which
+#                                    message (--port N picks another port)
 #   scripts/a2a_log.sh --since 30m   the last 30 minutes first (s, m or h), then live
 #   scripts/a2a_log.sh --json        in the terminal, each message's whole JSON body too (--full:
 #                                    long lists and texts unfolded)

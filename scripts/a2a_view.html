@@ -8,13 +8,12 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&display=swap" rel="stylesheet">
 <style>
-  /* GitHub Dark (Primer dark default): canvas, borders and text, one colour of ink */
+  /* GitHub Dark (Primer dark default) */
   :root {
     --page: #010409;
     --bg: #0d1117;
     --chrome: #161b22;
     --rule: #30363d;
-    --button: #21262d;
     --text: #e6edf3;
     --soft: #c9d1d9;
     --dim: #7d8590;
@@ -26,9 +25,9 @@
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
-  body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.55 var(--mono); padding: 24px; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.6 var(--mono); padding: 24px; }
   .window {
-    max-width: 1500px; height: calc(100vh - 48px); margin: 0 auto; display: flex; flex-direction: column;
+    max-width: 1100px; height: calc(100vh - 48px); margin: 0 auto; display: flex; flex-direction: column;
     background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden;
     box-shadow: 0 8px 24px #010409;
   }
@@ -42,334 +41,91 @@
   .title b { color: var(--text); font-weight: 600; }
   .live { color: var(--dim); font-size: 12px; }
   .live.on { color: var(--live); }
-  .bar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 16px;
-    border-bottom: 1px solid var(--rule); color: var(--dim); font-size: 12px; background: var(--chrome);
-    font-family: var(--sans);
-  }
-  .bar select {
-    font: 12px var(--mono); color: var(--soft); background: var(--button); border: 1px solid var(--rule);
-    border-radius: 6px; padding: 3px 8px; max-width: min(60ch, 70vw);
-  }
-  .bar .spacer { flex: 1; }
-
-  .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 18px 18px; gap: 14px; overflow: auto; }
-  .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: baseline; }
-  .ask .who { color: var(--dim); }
-  .ask .said { font-size: 16px; color: var(--text); white-space: pre-wrap; word-break: break-word; }
-  .ask .said.idle { color: var(--dim); font-size: 13px; }
-  .ask .state { color: var(--dim); white-space: nowrap; }
-  .ask .state.busy { color: var(--text); }
-
-  /* one square, cut in four by a cross; each agent in its quadrant, its name in the outer corner */
-  .plane { flex: 1; min-height: 260px; container-type: size; display: flex; align-items: center; justify-content: center; }
-  .grid {
-    width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); display: grid;
-    grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; border: 1px solid var(--rule);
-  }
-  .quad { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px; transition: background .4s; }
-  .quad.tl { border-right: 1px solid #6e7681; border-bottom: 1px solid #6e7681; }
-  .quad.tr { border-bottom: 1px solid #6e7681; }
-  .quad.bl { border-right: 1px solid #6e7681; }
-  .quad.bl, .quad.br { flex-direction: column-reverse; }
-  .quad.busy { background: #161b22; }
-  .quad header { display: flex; flex-direction: column; gap: 1px; }
-  .quad.tr header, .quad.br header { align-items: flex-end; text-align: right; }
-  .quad header b { font-weight: 700; color: var(--text); font-size: 14px; }
-  .quad header .where { color: var(--faint); font-size: 12px; }
-  .quad header .state { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; min-height: 1.55em; }
-  .quad.busy header .state { color: var(--text); }
-  .quad .body { flex: 1; min-height: 0; overflow: auto; margin: 6px 0; }
-  .quad .body::-webkit-scrollbar { width: 8px; }
-  .quad .body::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 8px; }
-
-  .entry { padding: 10px 0; border-bottom: 1px dashed var(--rule); cursor: pointer; }
-  .entry:last-child { border-bottom: 0; }
-  .entry .line { display: flex; gap: 10px; align-items: baseline; }
-  .entry .label { color: var(--dim); }
-  .entry .time { color: var(--faint); margin-left: auto; white-space: nowrap; }
-  .entry .text { margin: 2px 0 6px; white-space: pre-wrap; word-break: break-word; color: var(--soft); }
-  .entry .answer { color: var(--text); }
-  .entry .masked { color: var(--dim); font-style: italic; }
-  .entry .meta { color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .entry .ids { color: var(--faint); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-  .entry.enter { animation: enter .3s ease-out both; }
-  @keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  .typing::after { content: "▍"; color: var(--soft); animation: blink .9s steps(1) infinite; }
+  .screen { flex: 1; overflow: auto; padding: 18px 22px 40px; }
+  .screen::-webkit-scrollbar { width: 10px; }
+  .screen::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; border: 3px solid var(--bg); }
+  .hint { color: var(--dim); margin-bottom: 10px; }
+  .chat { margin: 18px 0 6px; border-top: 1px solid var(--rule); }
+  .msg { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 2ch; padding: 6px 0; }
+  .msg .time { color: var(--faint); }
+  .msg .who b { color: var(--text); font-weight: 700; }
+  .msg .who span { color: var(--dim); }
+  .msg .what { grid-column: 2; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg .what.masked { color: var(--dim); font-style: italic; }
+  .msg.enter { animation: enter .25s ease-out both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .cursor { margin-top: 10px; }
+  .cursor i { display: inline-block; width: .6em; height: 1.1em; vertical-align: -2px; background: var(--text); animation: blink 1.1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
-  pre.json {
-    margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--chrome);
-    color: var(--soft); white-space: pre-wrap; word-break: break-all; cursor: text; font: 12px/1.5 var(--mono);
-  }
-  @media (max-width: 760px) {
-    body { padding: 0; }
+  @media (max-width: 640px) {
+    body { padding: 0; font-size: 13px; }
     .window { height: 100vh; border-radius: 0; border: 0; }
     .title { display: none; }
-    .stage { padding: 12px; }
-    .ask { grid-template-columns: auto minmax(0, 1fr); }
-    .ask .state { grid-column: 1 / -1; }
-    .plane { min-height: calc(100vw - 24px); align-items: flex-start; }
-    .grid { font-size: 12px; }
-    .quad { padding: 8px 9px; }
-    .quad header .where { display: none; }
+    .screen { padding: 12px; }
+    .msg { grid-template-columns: minmax(0, 1fr); }
+    .msg .what { grid-column: 1; }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .entry.enter, .typing::after { animation: none; }
-  }
+  @media (prefers-reduced-motion: reduce) { .msg.enter, .cursor i { animation: none; } }
 </style>
 </head>
 <body>
 <div class="window">
   <div class="chrome">
     <div class="lights"><i></i><i></i><i></i></div>
-    <div class="title"><b>a2a-wire</b> — AWS CloudWatch /swe/core + /swe/partners</div>
+    <div class="title"><b>a2a-wire</b> — 누가 누구에게 어떤 메시지를 보냈는지</div>
     <span class="live" id="live">○ 연결 중</span>
   </div>
-  <div class="bar">
-    <select id="turn" aria-label="보여 줄 대화"><option value="follow">가장 최근 대화</option></select>
-    <span class="spacer"></span>
-    <span>답한 에이전트의 칸이 채워져요 · 누르면 JSON · ‹…›는 로그에 남기지 않은 말·사진·기록</span>
-  </div>
-  <div class="stage">
-    <div class="ask">
-      <span class="who" id="ask-who">나</span>
-      <span class="said idle" id="ask-said">폰에서 LG Home Agent에게 말을 걸면 여기서 시작해요</span>
-      <span class="state" id="ask-state"></span>
-    </div>
-    <div class="plane"><div class="grid" id="grid"></div></div>
+  <div class="screen" id="screen">
+    <div class="hint">폰에서 LG Home Agent에게 말을 걸면 오간 A2A 메시지가 여기에 나와요. ‹…›는 로그에 남기지 않은 말·사진·기록이에요.</div>
+    <div id="log"></div>
+    <div class="cursor"><i></i></div>
   </div>
 </div>
 <script>
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const SPIN = "◐◓◑◒";
-  const PANELS = [
-    ["root", "우리 집 · TypeScript runner"],
-    ["workout", "클라우드 · Python a2a-sdk"],
-    ["diet", "클라우드 · Python a2a-sdk"],
-    ["health", "클라우드 · Python a2a-sdk"],
-  ];
+  const screen = $("screen"), log = $("log"), live = $("live");
   const DEFAULT_NAMES = { root: "LG Home Agent", workout: "운동 에이전트", diet: "식단 에이전트", health: "건강 에이전트", user: "나", hub: "Agent Hub" };
-  let names = { ...DEFAULT_NAMES };
-  let source = null, caughtUp = false;
-  let turns = [], current = null, shown = null;
-  let pending = new Map(); // pair -> request view, in the shown chat
-  const panels = {};
+  let names = { ...DEFAULT_NAMES }, source = null, caughtUp = false;
 
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const name = (id) => names[id] || id || "?";
   const masked = (s) => typeof s === "string" && s.startsWith("‹") && s.endsWith("›");
-  const hms = (clock) => String(clock || "").split(".")[0];
-  const secs = (v) => (Date.now() - (Date.parse(v.t) || Date.now())) / 1000;
+  const near = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 140;
 
-  for (const [i, [id, where]] of PANELS.entries()) {
-    const quad = el("section", `quad ${["tl", "tr", "bl", "br"][i]}`);
-    const head = el("header");
-    const title = el("b", "", name(id));
-    const state = el("span", "state", "");
-    head.append(title, el("span", "where", where), state);
-    const body = el("div", "body");
-    quad.append(head, body);
-    $("grid").appendChild(quad);
-    const panel = { quad, title, state, body, answers: 0, stick: true };
-    // follows the newest words while they are typed, unless the reader scrolled up
-    body.addEventListener("scroll", () => { panel.stick = body.scrollHeight - body.scrollTop - body.clientHeight < 24; });
-    panels[id] = panel;
+  // What was sent: the words when there are any, else the DataPart in short, else what kind of answer it was.
+  function what(v) {
+    if ((v.texts || []).length) return v.texts;
+    const data = [...(v.data || []), ...(v.files || [])];
+    return data.length ? data : [v.kind || ""];
   }
 
-  function type(node, full, delay) {
-    if (calm) { node.textContent = full; return 0; }
-    const ms = Math.min(1400, 24 * full.length);
-    node.textContent = "";
-    node.classList.add("typing");
-    setTimeout(() => {
-      const start = performance.now();
-      const step = (t) => {
-        const k = Math.min(1, (t - start) / ms);
-        node.textContent = full.slice(0, Math.ceil(full.length * k));
-        if (k < 1) requestAnimationFrame(step); else node.classList.remove("typing");
-      };
-      requestAnimationFrame(step);
-    }, delay);
-    return ms;
+  function add(v, animate) {
+    if (v.type === "open") { log.appendChild(el("div", "chat")); return; }
+    if (v.type !== "message") return; // the Hub's notes (cards, passes) and the chat's end
+    const stick = near();
+    const row = el("div", "msg" + (animate ? " enter" : ""));
+    const who = el("div", "who");
+    who.append(el("b", "", name(v.from)), el("span", "", " → "), el("b", "", name(v.to)));
+    row.append(el("div", "time", String(v.clock || "").split(".")[0]), who);
+    for (const text of what(v)) row.appendChild(el("div", "what" + (masked(text) ? " masked" : ""), text));
+    log.appendChild(row);
+    if (stick) screen.scrollTop = screen.scrollHeight;
   }
-
-  function said(v) {
-    // what a message says, in lines: [text, kind] with kind "words", "masked" or "meta"
-    const out = [];
-    for (const t of v.texts || []) out.push([t, masked(t) ? "masked" : "words"]);
-    for (const line of [...(v.data || []), ...(v.files || [])]) out.push([line, "meta"]);
-    if (!out.length && v.note) out.push([v.note, "meta"]);
-    return out;
-  }
-
-  function lines(parent, items, cls, animate, delay) {
-    for (const [text, kind] of items) {
-      const node = el("div", kind === "meta" ? "meta" : `text ${cls}${kind === "masked" ? " masked" : ""}`);
-      parent.appendChild(node);
-      if (animate && kind === "words") delay += type(node, text, delay); else node.textContent = text;
-    }
-    return delay;
-  }
-
-  // One answer in its agent's panel: the question it got and what it answered.
-  function entry(agent, asked, v, animate) {
-    const p = panels[agent];
-    const box = el("div", "entry" + (animate ? " enter" : ""));
-    const asker = asked ? asked.from : v.to;
-    const what = asked && !(asked.texts || []).length ? `의 요청 · ${asked.kind}` : "의 질문";
-    const q = el("div", "line");
-    q.append(el("span", "label", `${name(asker)}${what}`), el("span", "time", asked ? hms(asked.clock) : ""));
-    box.appendChild(q);
-    let delay = lines(box, asked ? said(asked) : [], "", animate, 120);
-    const a = el("div", "line");
-    const took = typeof v.took === "number" ? ` · ${v.took.toFixed(1)}초` : "";
-    const kind = v.kind && !String(v.kind).endsWith("의 답") ? ` · ${v.kind}` : "";
-    a.append(el("span", "label", `${name(asker)}에게 한 답${kind}`), el("span", "time", `${hms(v.clock)}${took}`));
-    box.appendChild(a);
-    lines(box, said(v), "answer", animate, delay + 120);
-    const ids = [...(asked?.ids || []), ...(v.ids || [])].filter(([label]) => label !== "turn").map(([label, id]) => `${label} ${id}`);
-    if (ids.length) box.appendChild(el("div", "ids", [...new Set(ids)].join("\n")));
-    box._json = { question: asked?.body ?? null, answer: v.body ?? null };
-    p.body.appendChild(box);
-    if (p.stick) p.body.scrollTop = p.body.scrollHeight;
-    p.answers += 1;
-  }
-
-  function reset() {
-    pending = new Map();
-    for (const p of Object.values(panels)) { p.body.innerHTML = ""; p.answers = 0; p.stick = true; }
-    $("ask-said").textContent = "폰에서 LG Home Agent에게 말을 걸면 여기서 시작해요";
-    $("ask-said").className = "said idle";
-    $("ask-state").textContent = "";
-  }
-
-  function apply(turn, v, animate) {
-    if (v.type !== "message") return;
-    if (v.dir === "request") {
-      pending.set(v.pair, v);
-      if (v.from === "user" && v.to === "root" && (v.texts || []).length) {
-        const node = $("ask-said");
-        node.className = "said";
-        if (animate) type(node, v.texts[0], 0); else node.textContent = v.texts[0];
-      }
-      return;
-    }
-    const asked = pending.get(v.pair);
-    pending.delete(v.pair);
-    if (panels[v.from]) entry(v.from, asked, v, animate);
-  }
-
-  function show(turn, animate = false) {
-    shown = turn;
-    reset();
-    if (!turn) return;
-    $("ask-who").textContent = `나 · ${hms(turn.clock)}`;
-    for (const v of turn.views) apply(turn, v, animate);
-    tick();
-  }
-
-  function label(turn) {
-    const q = turn.question ? turn.question.replace(/\s+/g, " ") : "…";
-    return `${hms(turn.clock)} · ${q.length > 30 ? q.slice(0, 30) + "…" : q}`;
-  }
-
-  function listTurns() {
-    const select = $("turn");
-    const keep = select.value;
-    select.length = 1;
-    for (let i = turns.length - 1; i >= 0; i--) select.add(new Option(label(turns[i]), String(i)));
-    select.value = [...select.options].some((o) => o.value === keep) ? keep : "follow";
-  }
-
-  function following() { return $("turn").value === "follow"; }
-
-  function take(v) {
-    if (v.type === "open") {
-      current = { turn: v.turn, clock: v.clock, t: v.t, question: null, views: [], closed: false, took: null };
-      turns.push(current);
-      if (turns.length > 200) turns.shift();
-      if (caughtUp) { listTurns(); if (following()) show(current); }
-      return;
-    }
-    if (!current) return; // between chats: not part of a scenario
-    if (v.type === "close") {
-      current.closed = true;
-      current.took = v.took;
-      if (caughtUp && shown === current) tick();
-      current = null;
-      return;
-    }
-    current.views.push(v);
-    if (!current.t && v.t) current.t = v.t; // a chat's time is its first message's
-    if (!current.question && v.type === "message" && v.from === "user" && v.dir === "request" && (v.texts || []).length) {
-      current.question = v.texts[0];
-      if (caughtUp) listTurns();
-    }
-    if (caughtUp && shown === current) apply(current, v, true);
-  }
-
-  // The states: who got a question and is still answering, with its time.
-  function tick() {
-    const frame = SPIN[Math.floor(Date.now() / 140) % SPIN.length];
-    const open = shown && !shown.closed;
-    for (const [id, p] of Object.entries(panels)) {
-      if (p.stick) p.body.scrollTop = p.body.scrollHeight;
-      const waits = [...pending.values()].filter((r) => r.to === id);
-      const busy = open && waits.length > 0;
-      p.quad.classList.toggle("busy", busy);
-      if (busy) {
-        const r = waits[waits.length - 1];
-        p.state.textContent = `${frame} ${name(r.from)}의 질문에 답하는 중 · ${secs(r).toFixed(1)}초`;
-      } else {
-        p.state.textContent = p.answers ? `답 ${p.answers}개` : "";
-      }
-    }
-    const state = $("ask-state");
-    if (!shown) { state.textContent = ""; return; }
-    if (open) {
-      state.textContent = `${frame} 진행 중 · ${(secs(shown)).toFixed(1)}초`;
-      state.className = "state busy";
-    } else {
-      state.textContent = typeof shown.took === "number" ? `LG Home Agent가 답함 · ${shown.took.toFixed(1)}초` : "끝";
-      state.className = "state";
-    }
-  }
-  setInterval(tick, 140);
 
   function connect() {
     if (source) source.close();
-    turns = []; current = null; caughtUp = false;
+    log.innerHTML = "";
+    caughtUp = false;
     source = new EventSource("/events");
-    source.addEventListener("open", () => { $("live").textContent = "● LIVE"; $("live").classList.add("on"); });
-    source.addEventListener("error", () => { $("live").textContent = "○ 다시 연결 중"; $("live").classList.remove("on"); });
-    source.addEventListener("hello", (ev) => {
-      try { names = { ...DEFAULT_NAMES, ...(JSON.parse(ev.data).names || {}) }; } catch {}
-      for (const [id] of PANELS) panels[id].title.textContent = name(id);
-    });
-    source.addEventListener("view", (ev) => { try { take(JSON.parse(ev.data)); } catch (err) { console.error(err); } });
-    source.addEventListener("live", () => {
-      caughtUp = true;
-      listTurns();
-      show(following() ? turns[turns.length - 1] || null : turns[Number($("turn").value)] || null);
-    });
-    source.addEventListener("end", () => { $("live").textContent = "○ 스트림 끝"; $("live").classList.remove("on"); source.close(); });
+    source.addEventListener("open", () => { live.textContent = "● LIVE"; live.classList.add("on"); });
+    source.addEventListener("error", () => { live.textContent = "○ 다시 연결 중"; live.classList.remove("on"); });
+    source.addEventListener("hello", (ev) => { try { names = { ...DEFAULT_NAMES, ...(JSON.parse(ev.data).names || {}) }; } catch {} });
+    source.addEventListener("view", (ev) => { try { add(JSON.parse(ev.data), caughtUp); } catch (err) { console.error(err); } });
+    source.addEventListener("live", () => { caughtUp = true; screen.scrollTop = screen.scrollHeight; });
+    source.addEventListener("end", () => { live.textContent = "○ 스트림 끝"; live.classList.remove("on"); source.close(); });
   }
-
-  $("turn").addEventListener("change", (ev) => {
-    const v = ev.target.value;
-    show(v === "follow" ? turns[turns.length - 1] || null : turns[Number(v)] || null);
-  });
-  $("grid").addEventListener("click", (ev) => {
-    if (window.getSelection().toString()) return;
-    const box = ev.target.closest(".entry");
-    if (!box) return;
-    const open = box.querySelector("pre.json");
-    if (open) { open.remove(); return; }
-    box.appendChild(el("pre", "json", JSON.stringify(box._json, null, 2)));
-  });
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(connect);
 })();
 </script>

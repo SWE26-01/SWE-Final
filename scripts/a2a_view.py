@@ -1,14 +1,12 @@
-"""The A2A wire log in a browser page (scripts/a2a_log.sh --html), one phone chat at a time.
+"""The A2A wire log in a browser page (scripts/a2a_log.sh --html): who sent whom which message.
 
 Reads the same `A2A-WIRE {json}` lines as scripts/a2a_log.py from stdin, in the same time order,
-into the same story (a2a_log.Story). The page shows one chat (the latest, or one picked from the
-list): the person's question on top and four panels, LG Home Agent and the workout, diet and health
-agents. A panel is empty until its agent answers; then it shows the question it got and its answer
-(words, conclusions, messageId and taskId), typed in as it arrives. No arrows. Serves on 127.0.0.1
-only: `/` is the page (a2a_view.html), `/events` a server-sent event stream that starts with
-everything seen so far (`hello`, one `view` each, then `live`; a reload or a second tab misses
-nothing). A message opens to the JSON that went over the wire. What the services masked stays
-masked. Standard library only.
+into the same story (a2a_log.Story, so the Hub's hops are drawn as the agents it carries them
+for). The page lists each message as text: its time, sender → receiver and what was sent (the
+words, else the DataPart in short). Serves on 127.0.0.1 only: `/` is the page (a2a_view.html),
+`/events` a server-sent event stream that starts with everything seen so far (`hello`, one
+`view` each, then `live`; a reload or a second tab misses nothing). What the services masked
+stays masked. Standard library only.
 """
 
 from __future__ import annotations
