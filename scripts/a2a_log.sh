@@ -32,7 +32,7 @@ account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
   echo "AWS profile $AWS_PROFILE does not sign in (aws configure --profile $AWS_PROFILE)" >&2
   exit 1
 }
-pattern='?"A2A-WIRE" ?"A2A turn="'
+pattern='"A2A-WIRE"'
 {
   if [ -n "$since" ]; then
     case "$since" in

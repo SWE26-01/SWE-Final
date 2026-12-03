@@ -2,14 +2,19 @@
 
 `A2A-WIRE {json}` lines are the messages as they went over the wire (services/agenthub/wire.py,
 partners/partners/wire.py): each is shown with its time, sender → receiver, method and URL, then the
-JSON body, coloured. `A2A turn=... ` lines (services/agenthub/turns.py) only open and close a chat
-message. Long lists and texts fold unless `--full`. Standard library only.
+JSON body, coloured, in the order of their own time (the two log groups arrive in batches, so a line
+waits a few seconds for earlier ones). The Hub's request to LG Home Agent's runner (/chat) opens a
+chat message and its answer closes it. Long lists and texts fold unless `--full`. Standard library
+only.
 """
 
+import heapq
 import json
 import os
-import re
+import queue
 import sys
+import threading
+import time
 from datetime import UTC, datetime
 
 FULL = "--full" in sys.argv[1:]
@@ -27,8 +32,8 @@ NAMES = {
     "mock-agent": "테스트 에이전트",
 }
 COLOURS = {"root": "34", "hub": "37", "workout": "33", "diet": "32", "health": "31"}
-STEP = re.compile(r"A2A turn=(\S+) from=(\S+) to=(\S+) kind=(\S+) \| (.*)$")
 LIST_MAX, TEXT_MAX, ONE_LINE = 3, 160, 96
+HOLD = 5.0  # seconds a line waits for earlier ones from the other log group
 
 
 def paint(text: str, code: str) -> str:
@@ -130,28 +135,54 @@ def show(entry: dict) -> None:
             print(row)
 
 
+def when(entry: dict) -> float:
+    try:
+        stamp = datetime.fromisoformat(entry.get("t"))
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)).timestamp()
+    except (TypeError, ValueError):
+        return time.time()
+
+
+def reader(lines: "queue.Queue[str | None]") -> None:
+    for raw in sys.stdin:
+        lines.put(raw)
+    lines.put(None)
+
+
 def main() -> None:
     print(paint("A2A 실제 통신 · 폰 채팅에 메시지를 보내면 오간 메시지가 그대로 나와요 (Ctrl-C로 끝)", "2"))
-    print(paint("  ‹…›는 로그에 남기지 않는 사람의 말·답·사진·기록이에요", "2"))
-    opened: dict[str, str] = {}
-    for raw in sys.stdin:
-        raw = raw.rstrip("\n")
-        if "A2A-WIRE " in raw:
-            try:
-                show(json.loads(raw.split("A2A-WIRE ", 1)[1]))
-            except ValueError:
-                continue
-            continue
-        step = STEP.search(raw)
-        if not step:
-            continue
-        turn, sender, to, kind, label = step.groups()
-        now = datetime.now().strftime("%H:%M:%S")
-        if kind == "route" and turn not in opened:
-            opened[turn] = now
-            print("\n" + paint(f"━━━ 새 메시지 · {now} · turn {turn} " + "━" * 30, "1"))
-        elif sender == "root" and to == "user":
-            print("\n" + paint(f"━━━ LG Home Agent가 사람에게 답함 · {now} " + "━" * 30, "1"))
+    print(paint(f"  ‹…›는 로그에 남기지 않는 사람의 말·답·사진·기록이에요 · 시간순으로 {HOLD:.0f}초 늦게 보여요", "2"))
+    lines: queue.Queue[str | None] = queue.Queue()
+    threading.Thread(target=reader, args=(lines,), daemon=True).start()
+    held: list[tuple[float, int, dict]] = []  # the two log groups arrive in batches: order by time
+    count, opened, ended = 0, {}, False
+    while True:
+        try:
+            raw = lines.get(timeout=0.5)
+            if raw is None:
+                ended = True
+            elif "A2A-WIRE " in raw:
+                try:
+                    entry = json.loads(raw.split("A2A-WIRE ", 1)[1])
+                    count += 1
+                    heapq.heappush(held, (when(entry), count, entry))
+                except ValueError:
+                    pass
+        except queue.Empty:
+            pass
+        limit = float("inf") if ended else time.time() - HOLD
+        while held and held[0][0] <= limit:
+            stamp, _, entry = heapq.heappop(held)
+            chat = str(entry.get("url", "")).endswith("/chat")
+            if chat and entry.get("dir") == "request":
+                opened[entry.get("turn")] = stamp
+                print("\n" + paint(f"━━━ 새 메시지 · {clock(entry.get('t'))} " + "━" * 40, "1"))
+            show(entry)
+            if chat and entry.get("dir") == "response":
+                took = stamp - opened.pop(entry.get("turn"), stamp)
+                print("\n" + paint(f"━━━ LG Home Agent가 사람에게 답함 · {took:.1f}초 " + "━" * 36, "1"))
+        if ended and not held:
+            return
 
 
 if __name__ == "__main__":
