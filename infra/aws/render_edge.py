@@ -90,7 +90,9 @@ WEB_ROUTES = (
 WEB_NAMES = (WEB_DOMAIN, f"www.{WEB_DOMAIN}", f"cloud.{WEB_DOMAIN}")
 
 ALL_METHODS = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
-ORIGIN_READ_TIMEOUT = 120  # seconds: this account's quota (L-AECE9FA7 Response timeout per origin); a chat can take over 60
+NO_LOGGING = {"Enabled": False, "IncludeCookies": False, "Bucket": "", "Prefix": ""}
+# seconds: this account's quota (L-AECE9FA7, Response timeout per origin); a chat can take over 60
+ORIGIN_READ_TIMEOUT = 120
 
 
 def _pairs(items: list[str] | None, what: str) -> dict[str, str]:
@@ -254,6 +256,7 @@ def distribution(
         "DefaultCacheBehavior": _behavior(None, fns, policies),
         "CacheBehaviors": {"Quantity": len(behaviors), "Items": behaviors},
         "CustomErrorResponses": {"Quantity": 0},
+        "Logging": NO_LOGGING,  # an update must state it
         "PriceClass": "PriceClass_200",  # includes the Seoul edge
         "ViewerCertificate": {
             "CloudFrontDefaultCertificate": True,
@@ -332,6 +335,7 @@ def web_distribution(
         "DefaultCacheBehavior": behavior,
         "CacheBehaviors": {"Quantity": 0},
         "CustomErrorResponses": {"Quantity": 0},
+        "Logging": NO_LOGGING,  # an update must state it
         "PriceClass": "PriceClass_200",
         "ViewerCertificate": {
             "ACMCertificateArn": cert,
