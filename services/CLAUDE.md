@@ -49,14 +49,21 @@ The repo-wide rules are in `../CLAUDE.md`. These apply when changing `services/`
   they go only to the agent that answers (the runner's `/chat` body, or A2A file parts with
   `raw` and `mediaType`), never stored or logged; the router learns only how many there are. `POST /agents/root/chat` goes to LG Home Agent first (main.py `door_chat`, a turn in
   `agenthub/turns.py`): LG Home Agent reads the A2A cards of the agents this person may use
-  (`GET /turns/{id}/cards`) and asks the one that fits (`POST /turns/{id}/ask`, LG Home Agent's
-  token only): the Hub connects it for the person with its `context:` grants only, never
-  `request:`/`device:`, sends the person's words and photos as them. A cloud agent (partner) is
-  asked with A2A `metadata.audience` "home" and answers LG Home Agent (`reply`) with conclusions
-  and no record value; LG Home Agent combines the answers into its one answer. When LG Home
-  Agent asks `for_person` (the person wants to see their own records), and for every other
-  agent, the answer goes to the person as it is (`consulted`) and LG Home Agent gets only whether
-  it answered. Either way it gets the device changes the agent asked for (`home`). Every step of
+  (`GET /turns/{id}/cards`) and asks the one that fits (LG Home Agent's token only); the Hub
+  connects that agent for the person with its `context:` grants only, never `request:`/`device:`.
+  A cloud agent (partner) gets the A2A SendMessage from LG Home Agent itself: `POST
+  /turns/{id}/pass` gives LG Home Agent the agent's A2A address and a pass for that agent and turn
+  (`turns.grant`: only its sha256 in memory, never logged, never a Hub-issued token, so
+  `/tokens/verify` and the Gateway refuse it); the agent checks it with `POST /turns/verify`
+  (its own Hub token; a pass names LG Home Agent only to the agent it was given for, while the
+  turn is open), answers LG Home Agent with A2A `metadata.audience` "home" (conclusions, no
+  record value), and LG Home Agent reports what came of it (`POST /turns/{id}/answered`: answered,
+  the agent's steps, the device changes; never the answer). LG Home Agent combines the answers
+  into its one answer. When LG Home Agent asks `for_person` (the person wants to see their own
+  records), and for every other agent, the Hub carries the ask as the person (`POST
+  /turns/{id}/ask`, words and photos): the answer goes to the person as it is (`consulted`) and LG
+  Home Agent gets only whether it answered. Either way it gets the device changes the agent asked
+  for (`home`). Every step of
   a turn is logged as one `A2A turn=...` line (`turns.log_step`: ids, kind, label, an answer's
   label without its value; never a message) for `../scripts/a2a_log.sh`; only that logger has a
   handler (`main._a2a_lines`). The same logger writes the A2A wire log (`agenthub/wire.py`): the JSON that went over the wire in a phone chat (the person's message to LG Home Agent's runner, the door's cards and asks, the A2A JSON-RPC to each agent and its Task), with people's words, answers, photos and records masked and a DataPart reduced to the protocol's keys; it may show shared conclusion labels and device commands, never a header. Only for the accounts in `A2A_WIRE_TEXT` (login ids, or `*` for every account: the demo shows the conversation) the words and answers are written as they were (`wire.reveals`); photos and records stay masked for everyone. The screen asks `GET /turns/{id}` who is talking. `POST /agents/root/route` (`agenthub/router.py`) only says which agent fits and

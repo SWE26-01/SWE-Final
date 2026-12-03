@@ -8,7 +8,7 @@ import { seoulNow } from "./net.ts";
 import { type HistoryMessage, Sessions } from "./sessions.ts";
 
 /** What a tool may know of the turn it runs in: the Hub's turn of a person's chat message (orchestrate.ts). */
-export type ToolContext = { turn?: string };
+export type ToolContext = { turn?: string; images?: string[] }; // images: the person's photos of this turn
 
 export type ChatTool = {
   name: string;
@@ -148,7 +148,7 @@ export function createChat(o: {
         messages.push({ role: "assistant", content: answer.content, tool_calls: answer.tool_calls });
         for (const call of answer.tool_calls) {
           if (signal.aborted) throw new LlmError("the turn took too long", 504);
-          const output = await runTool(agent, call, { turn: input.turn });
+          const output = await runTool(agent, call, { turn: input.turn, images });
           messages.push({ role: "tool", tool_call_id: call.id, content: output });
           // Which tool and how it ended, never the person's words or a value.
           console.log(`[chat] ${agent.id} round ${round + 1}: ${call.function?.name ?? "?"}(${shape(call.function?.arguments)}) -> ${outcome(output)}`);

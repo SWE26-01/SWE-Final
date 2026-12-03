@@ -19,6 +19,7 @@ from a2a.types import a2a_pb2
 from a2a.types.a2a_pb2 import Task, TaskState
 
 HUB_CALLER = "@hub"  # not a valid agent id, so no agent token can map to it
+HOME_TURN = "@root-turn"  # LG Home Agent with the Hub's pass for one chat turn (spec §6)
 FINISHED = {
     TaskState.TASK_STATE_COMPLETED,
     TaskState.TASK_STATE_CANCELED,

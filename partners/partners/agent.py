@@ -49,7 +49,7 @@ from .feed import (
 from .hub import EventLog, HubError, HubLink
 from .llm import Composer
 from .records import STAMP, RecordBook, RecordError
-from .tasks import HUB_CALLER, PrunedTaskStore, as_caller
+from .tasks import HOME_TURN, HUB_CALLER, PrunedTaskStore, as_caller
 
 log = logging.getLogger(__name__)
 
@@ -279,14 +279,18 @@ class Partner:
         audience: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         """A new message from an authenticated caller: (result DataPart, reply text or None).
-        A message with text and no DataPart is the person's chat, if the Hub sent it; photos may
-        come with it (never stored, logged or passed on). `audience` "home": the answer goes to
-        LG Home Agent, which tells the person, so it carries conclusions and no record."""
+        A message with text and no DataPart is the person's chat, if the Hub sent it or LG Home
+        Agent with its pass for that chat turn (`HOME_TURN`); photos may come with it (never
+        stored, logged or passed on). `audience` "home" (always for LG Home Agent): the answer
+        goes to LG Home Agent, which tells the person, so it carries conclusions and no record."""
         kind = data.get("type") if isinstance(data, dict) else None
         reply = None
-        if data is None and text and caller == HUB_CALLER:
+        if data is None and text and caller in (HUB_CALLER, HOME_TURN):
             kind = "user.message"
-            answer, reply = await self.chat(text, photos or [], audience)
+            heard = "home" if caller == HOME_TURN else audience
+            answer, reply = await self.chat(text, photos or [], heard)
+        elif caller == HOME_TURN:  # the pass carries the person's question and nothing else
+            answer = result(False, "UNAUTHORIZED", "a chat turn's pass carries only a TextPart")
         elif not isinstance(kind, str):
             answer = result(False, "BAD_REQUEST", "expected one DataPart with a `type`")
         else:
@@ -296,7 +300,7 @@ class Partner:
             fields = [answer["kind"]]  # the record kind's name, never a value
         self.events.emit(
             dir="in",
-            **{"from": USER if caller == HUB_CALLER else caller},
+            **{"from": {HUB_CALLER: USER, HOME_TURN: "root"}.get(caller, caller)},
             type=kind if isinstance(kind, str) else None,
             request_id=data.get("request_id") if isinstance(data, dict) else None,
             fields=fields,

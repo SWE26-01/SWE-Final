@@ -138,5 +138,10 @@ AWS는 `infra/aws/README.md`, 화면과 Vercel은 `web/README.md`, 클라우드 
   `DEMO_PASSWORD`이고 문서에는 쓰지 않는다. 집은 하나라 모두 같은 집을 보고, 제안은 먼저 결정한 사람의 것이다.
 - **로컬은 개발용:** 루트 `docker-compose.yml`은 계속 전부를 띄우지만(서비스, 클라우드 에이전트, 기존 A2A 에이전트, 화면), 시연은
   AWS + Vercel에서 하고 노트북에서는 아무것도 돌리지 않는다.
+- **LG Home Agent가 클라우드 에이전트에게 직접 묻는다 (2026-12-03):** 폰 대화에서 운동·식단·건강 에이전트에게 묻는 A2A
+  `SendMessage`는 Hub가 아니라 LG Home Agent가 보낸다. Hub는 그 사람이 쓸 수 있는 에이전트인지 확인하고 그 에이전트와 그
+  대화 턴에만 쓰는 출입증을 준다(`POST /turns/{id}/pass`, 에이전트는 `POST /turns/verify`로 확인). LG Home Agent의 토큰은
+  기기를 모두 움직일 수 있어 밖으로 보내지 않는다. 자기 기록 보기(`for_person`)와 Studio·오픈소스 에이전트는 답이 사람에게
+  그대로 가야 해서 지금처럼 Hub가 나른다(spec 6절). A2A 로그는 클라우드 에이전트가 받은 메시지를 쓴다(`partners/partners/wire.py`).
 - **아직 남은 것:** 집(가구)별 분리(계정은 여럿, 집은 하나), CloudFront 오리진 타임아웃 60초(긴 대화는 504; 180초로 늘리는 할당량 요청은
   `infra/aws/README.md` 1-1), CloudFront → ALB 구간 HTTP(자체 도메인·인증서 없음), Studio로 고치기.

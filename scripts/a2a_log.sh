@@ -2,9 +2,10 @@
 # The real A2A traffic behind the phone chat, live, drawn as a sequence diagram in plain text: the
 # agents in boxes, each message an arrow from sender to receiver (── request, ┄┄ answer) with its
 # time, kind, messageId or taskId and the text that was sent (a DataPart as its type and fields).
-# LG Home Agent asking an agent (the Agent Hub carries it), the agent's answer, the agents'
-# context.query and device.control to each other and to LG Home Agent. Read from CloudWatch on AWS:
-# the Hub's log (/swe/core) and the cloud agents' (/swe/partners), in one live stream.
+# LG Home Agent asking a cloud agent itself (with the Agent Hub's pass for that chat turn), the
+# agent's answer, the agents' context.query and device.control to each other and to LG Home Agent.
+# Read from CloudWatch on AWS: the Hub's log (/swe/core) and the cloud agents' (/swe/partners), in
+# one live stream.
 #
 #   scripts/a2a_log.sh               in this terminal, from now on (Ctrl-C to stop)
 #   scripts/a2a_log.sh --html        in a browser page that looks like a terminal (127.0.0.1:8787);
@@ -18,7 +19,7 @@
 # $0.01 a minute; a session ends after 3 hours and this starts the next one). The services mask
 # before they log a line (services/agenthub/wire.py, partners/partners/wire.py): photos and records
 # always, people's words and answers unless the account is in the Hub's A2A_WIRE_TEXT (.env); no
-# header (token) is ever logged.
+# header, token or pass is ever logged.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 since="" html="" port=8787 flags=()
@@ -28,7 +29,7 @@ while [ $# -gt 0 ]; do
     --html) html=1; shift ;;
     --port) port=${2:?--port needs a number}; shift 2 ;;
     --json | --full) flags+=("$1"); shift ;;
-    -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done

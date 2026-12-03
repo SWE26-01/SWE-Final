@@ -1,9 +1,10 @@
 """The Agent Hub and the Event Collector, as a partner agent uses them.
 
 Hub (spec/home-a2a.md §6, docs/evening-scenario.md §5): the Hub hands this agent its token with
-`POST /hub/connection`; with that token the agent verifies callers (`POST /tokens/verify`), reads
-which agents may see which of its fields (`GET /runtime/acl/<self>`), finds peers
-(`GET /runtime/peers`) and posts chat messages and proposals (`POST /inbox`).
+`POST /hub/connection`; with that token the agent verifies callers (`POST /tokens/verify`) and
+LG Home Agent's pass for one chat turn (`POST /turns/verify`: LG Home Agent sends the person's
+question itself), reads which agents may see which of its fields (`GET /runtime/acl/<self>`),
+finds peers (`GET /runtime/peers`) and posts chat messages and proposals (`POST /inbox`).
 
 Collector: one event per message, with the fields of services/collector/events.py only: never a
 text, never a context value. Events are posted in the background; the Collector being down never
@@ -57,6 +58,7 @@ class HubLink:
         self.hub_key: str | None = None
         self.connection_id: str | None = None
         self._verified: dict[str, tuple[str | None, float]] = {}
+        self._passes: dict[str, tuple[dict[str, Any] | None, float]] = {}
         self._acl: dict[str, list[str]] = {}
         self._acl_at = 0.0
 
@@ -103,11 +105,13 @@ class HubLink:
         self.token, self.hub_key = token, hub_key
         self.connection_id = found.get("connection_id")
         self._verified.clear()
+        self._passes.clear()
         self._acl, self._acl_at = {}, 0.0
 
     def drop(self) -> None:
         self.token = self.hub_key = self.connection_id = None
         self._verified.clear()
+        self._passes.clear()
         self._acl, self._acl_at = {}, 0.0
 
     # --- runtime -----------------------------------------------------------------------------
@@ -125,6 +129,23 @@ class HubLink:
         if len(self._verified) > 256:
             self._verified.pop(next(iter(self._verified)))
         return agent
+
+    async def verify_pass(self, bearer: str) -> dict[str, Any] | None:
+        """LG Home Agent's pass for one chat turn, made out to this agent ({turn_id, wire_text}),
+        else None. Raises HubError if it cannot ask."""
+        hit = self._passes.get(bearer)
+        if hit and hit[1] > time.monotonic():
+            return hit[0]
+        if self.token is None:
+            raise HubError("not connected to the Hub")
+        found = await self._call("POST", "/turns/verify", self.token, {"token": bearer})
+        turn = None
+        if isinstance(found, dict) and found.get("active") and found.get("agent_id") == "root":
+            turn = {"turn_id": found.get("turn_id"), "wire_text": found.get("wire_text") is True}
+        self._passes[bearer] = (turn, time.monotonic() + (VERIFY_TTL if turn else 2.0))
+        if len(self._passes) > 64:
+            self._passes.pop(next(iter(self._passes)))
+        return turn
 
     async def acl(self) -> dict[str, list[str]]:
         """Who may read which of this agent's fields; the last answer if the Hub is down."""

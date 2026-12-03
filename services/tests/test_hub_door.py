@@ -6,6 +6,7 @@ it answered and the device changes it asked for."""
 
 import json
 import logging
+import re
 from collections.abc import Callable
 
 import httpx
@@ -16,6 +17,7 @@ from test_hub_router import (
     ANSWER,
     HUNGRY,
     QUERY,
+    STEPS,
     Agents,
     Llm,
     answer,
@@ -114,6 +116,101 @@ def test_lg_home_agent_reads_the_cards_and_asks_the_diet_agent_over_a2a():
     assert door.calls[0]["turn"] == "turn-0001" and door.calls[0]["message"] == HUNGRY
     assert agents.chats == [("diet", f"Bearer {key(conn['id'])}", HUNGRY)]
     assert llm.requests == []
+
+
+class DirectDoor(Door):
+    """LG Home Agent sending a cloud agent the person's question itself (orchestrate.ts askDirect):
+    a pass from the Hub, the agent checking it with the Hub, then what came of it to the Hub."""
+
+    def __init__(self, agents: Agents, agent: str = "diet") -> None:
+        super().__init__()
+        self.agents, self.agent = agents, agent
+        self.passes: list[dict] = []
+        self.checks: list[dict] = []
+        self.told: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.calls.append(body)
+        turn, hub = body.get("turn"), self.hub
+        assert hub is not None
+        given = hub.post(f"/turns/{turn}/pass", json={"agent_id": self.agent}, headers=HOME).json()
+        self.passes.append(given)
+        own = bearer(self.agents.tokens[self.agent])  # the agent asks the Hub with its own token
+        for token in (given["token"], "turn.forged", self.agents.tokens["workout"]):
+            self.checks.append(hub.post("/turns/verify", json={"token": token}, headers=own).json())
+        other = bearer(self.agents.tokens["workout"])
+        self.checks.append(
+            hub.post("/turns/verify", json={"token": given["token"]}, headers=other).json()
+        )
+        home = [
+            {
+                "device": "input_select.living_announcement",
+                "command": "SET",
+                "value": "meal_warning",
+                "accepted": True,
+                "reason_code": "OK",
+            }
+        ]
+        done = {"agent_id": self.agent, "answered": True, "trace": STEPS, "home": home}
+        self.told.append(hub.post(f"/turns/{turn}/answered", json=done, headers=HOME).json())
+        self.stages.append(hub.get(f"/turns/{turn}", headers=USER).json())
+        return httpx.Response(200, json={"reply": DOOR_REPLY})
+
+
+def test_lg_home_agent_sends_a_cloud_agent_its_message_itself_with_a_turn_pass(
+    caplog: pytest.LogCaptureFixture,
+):
+    caplog.set_level(logging.INFO)
+    agents = Agents()
+    door = DirectDoor(agents)
+    with door_hub(agents, door) as hub:
+        discover(hub, "diet", "workout", "health")
+        hub.post("/connections", json={"agent_id": "workout"}, headers=USER)
+        r = chat(hub, HUNGRY, turn="turn-0002")
+        assert r.status_code == 200, r.text
+        token = door.passes[0]["token"]
+        diet = bearer(agents.tokens["diet"])
+        after = hub.post("/turns/verify", json={"token": token}, headers=diet).json()
+        gateway = hub.post("/tokens/verify", json={"token": token}, headers=diet).json()
+        late = hub.post(
+            "/turns/turn-0002/answered", json={"agent_id": "diet", "answered": True}, headers=HOME
+        )
+        foreign = hub.post("/turns/verify", json={"token": token}, headers=USER)
+    given = door.passes[0]
+    assert given["direct"] is True and given["url"] == "http://diet:9102/a2a/v1"
+    assert token.startswith("turn.") and given["agent_name"] == "diet"
+    assert door.checks[0] == {
+        "active": True,
+        "agent_id": "root",
+        "turn_id": "turn-0002",
+        "wire_text": False,
+    }
+    assert [c["active"] for c in door.checks[1:]] == [False, False, False]  # forged, token, other
+    assert after["active"] is False and gateway["active"] is False  # the turn is over; no token
+    assert late.status_code == 404 and foreign.status_code == 403
+    assert door.told[0]["home"] == [
+        {"change": "거실 안내 방송 meal_warning", "done": True, "reason_code": "OK"}
+    ]
+    assert agents.chats == []  # the Hub sent the agent nothing: LG Home Agent did
+    body = r.json()
+    steps = [(s["from"], s["to"], s["kind"], s["label"]) for s in body["trace"]]
+    assert ("root", "diet", "a2a", "A2A SendMessage로 직접 요청") in steps
+    assert (
+        body["trace"][steps.index(("root", "diet", "a2a", "A2A SendMessage로 직접 요청")) + 1]
+        == QUERY
+    )
+    assert ("diet", "root", "a2a", "LG Home Agent에게 결론") in steps and body["consulted"] == []
+    assert door.stages == [{"stage": "closing"}]
+    assert not any(token in rec.getMessage() for rec in caplog.records)  # never logged
+
+
+def test_only_lg_home_agent_gets_a_pass_and_only_in_an_open_turn():
+    with door_hub(Agents(), Door()) as hub:
+        discover(hub, "diet")
+        outside = hub.post("/turns/turn-9999/pass", json={"agent_id": "diet"}, headers=HOME)
+        person = hub.post("/turns/turn-9999/pass", json={"agent_id": "diet"}, headers=USER)
+    assert outside.status_code == 404 and person.status_code == 403
 
 
 def test_the_agent_gets_the_photos_and_lg_home_agent_only_the_device_results():
@@ -291,8 +388,9 @@ def test_no_chat_text_reaches_a_log(caplog: pytest.LogCaptureFixture):
     }
     assert any(w["url"].endswith("/cards") and w["dir"] == "response" for w in wire)
     for line in lines:
-        for secret in (HUNGRY, "밥먹으려고", "diet의 답", PHOTO[30:], "211"):
+        for secret in (HUNGRY, "밥먹으려고", "diet의 답", PHOTO[30:]):
             assert secret not in line, line
+        assert re.search(r"[:=]\s*211\b", line) is None, line  # the dropped value, not an id
         if not line.startswith("A2A-WIRE "):  # a conclusion's label only in the wire log
             assert "빠르게 오르는 중" not in line, line
 

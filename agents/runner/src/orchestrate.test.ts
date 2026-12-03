@@ -42,8 +42,9 @@ describe("LG Home Agent's door tools", () => {
     );
     assert.equal(status, 200);
     assert.deepEqual(out, { reply: "침실을 맞췄어요" });
-    assert.deepEqual(hub.calls.map((c) => `${c.method} ${c.path}`), ["GET /turns/turn-1234/cards", "POST /turns/turn-1234/ask"]);
-    assert.deepEqual(hub.calls[1].body, { agent_id: "health", request: "수면 환경 맞춰 줘", for_person: false });
+    // no pass from this Hub (404): the Hub carries the ask
+    assert.deepEqual(hub.calls.map((c) => `${c.method} ${c.path}`), ["GET /turns/turn-1234/cards", "POST /turns/turn-1234/pass", "POST /turns/turn-1234/ask"]);
+    assert.deepEqual(hub.calls[2].body, { agent_id: "health", request: "수면 환경 맞춰 줘", for_person: false });
   });
 
   test("do nothing outside a turn, and check the agent id", async () => {
@@ -52,6 +53,97 @@ describe("LG Home Agent's door tools", () => {
     assert.match(String(((await ask.run({ agent: "health", request: "x" })) as any).error), /only while answering/);
     assert.equal(checkAskArgs({ agent: "../etc", request: "x" }).length, 1);
     assert.equal(checkAskArgs({ agent: "health", request: "" }).length, 1);
+  });
+});
+
+describe("a cloud agent LG Home Agent asks itself", () => {
+  const PASS = "turn.pass-for-diet";
+  const task = (state: string, id = "task-1") => ({
+    id,
+    contextId: "ctx-1",
+    status: { state, ...(state === "TASK_STATE_COMPLETED" ? { message: { role: "ROLE_AGENT", parts: [{ text: "단백질 위주로 드세요" }] } } : {}) },
+    ...(state === "TASK_STATE_COMPLETED"
+      ? {
+          artifacts: [
+            {
+              artifactId: "a2a-result",
+              parts: [
+                { text: "단백질 위주로 드세요" },
+                { data: { accepted: true, trace: [{ from: "diet", to: "health", kind: "a2a", label: "context.query glucose_trend" }], home: [{ device: "input_select.living_announcement", command: "SET", value: "meal_warning", accepted: true, reason_code: "OK" }] } },
+              ],
+            },
+          ],
+        }
+      : {}),
+  });
+
+  async function setup(agent: (call: any) => any) {
+    const diet = await fakeService(agent);
+    const hub = await fakeService(({ method, path, auth, body }) => {
+      if (auth !== `Bearer ${TOKEN}`) return { status: 401 };
+      if (method === "POST" && path === "/turns/turn-5678/pass")
+        return { body: { agent_id: body.agent_id, agent_name: "식단 에이전트", direct: true, url: `${diet.url}/a2a/v1`, token: PASS } };
+      if (method === "POST" && path === "/turns/turn-5678/answered")
+        return { body: { agent_id: body.agent_id, answered: body.answered, home: body.answered ? [{ change: "거실 안내 방송 meal_warning", done: true }] : [] } };
+      return { status: 404, body: { detail: { message: "없는 턴이에요" } } };
+    });
+    return { diet, hub, close: async () => { await diet.close(); await hub.close(); } };
+  }
+
+  test("sends the A2A message itself with the Hub's pass, and tells the Hub what came of it", async () => {
+    let polls = 0;
+    const s = await setup(({ path, auth, body }) => {
+      if (path !== "/a2a/v1" || auth !== `Bearer ${PASS}`) return { status: 401 };
+      if (body.method === "SendMessage") return { body: { jsonrpc: "2.0", id: body.id, result: { task: task("TASK_STATE_WORKING") } } };
+      polls += 1;
+      return { body: { jsonrpc: "2.0", id: body.id, result: task(polls < 2 ? "TASK_STATE_WORKING" : "TASK_STATE_COMPLETED") } };
+    });
+    try {
+      const [, ask] = orchestrationTools({ hubUrl: s.hub.url, token: TOKEN });
+      const photo = "data:image/jpeg;base64,AAAA";
+      const out: any = await ask.run({ agent: "diet", request: "저녁 뭐 먹을까?" }, { turn: "turn-5678", images: [photo] });
+      assert.equal(out.answered, true);
+      assert.equal(out.reply, "단백질 위주로 드세요");
+      assert.deepEqual(out.home, [{ change: "거실 안내 방송 meal_warning", done: true }]);
+      const sent = s.diet.calls[0].body;
+      assert.equal(sent.method, "SendMessage");
+      assert.deepEqual(sent.params.message.metadata, { audience: "home" });
+      assert.deepEqual(sent.params.message.parts, [{ text: "저녁 뭐 먹을까?" }, { raw: "AAAA", mediaType: "image/jpeg", filename: "photo-1.jpg" }]);
+      assert.deepEqual(s.diet.calls.slice(1).map((c) => c.body.method), ["GetTask", "GetTask"]);
+      assert.ok(s.diet.calls.every((c) => c.auth === `Bearer ${PASS}`)); // never LG Home Agent's own token
+      const told = s.hub.calls.find((c) => c.path.endsWith("/answered"))!.body;
+      assert.deepEqual(told.trace, [{ from: "diet", to: "health", kind: "a2a", label: "context.query glucose_trend" }]);
+      assert.equal(told.home[0].device, "input_select.living_announcement");
+      assert.equal(JSON.stringify(told).includes("단백질"), false); // the answer stays with LG Home Agent
+      assert.equal(s.hub.calls.some((c) => c.path.endsWith("/ask")), false);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("an agent that does not answer: answered false, and the Hub is told", async () => {
+    const s = await setup(() => ({ status: 503 }));
+    try {
+      const [, ask] = orchestrationTools({ hubUrl: s.hub.url, token: TOKEN });
+      const out: any = await ask.run({ agent: "diet", request: "저녁 뭐 먹을까?" }, { turn: "turn-5678" });
+      assert.equal(out.answered, false);
+      assert.match(out.reason, /식단 에이전트이\(가\) 답하지 못했어요/);
+      assert.deepEqual(s.hub.calls.find((c) => c.path.endsWith("/answered"))!.body, { agent_id: "diet", answered: false });
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("the person's own records (for_person) go through the Hub, never to LG Home Agent", async () => {
+    const s = await setup(() => ({ status: 500 }));
+    try {
+      const [, ask] = orchestrationTools({ hubUrl: s.hub.url, token: TOKEN });
+      await ask.run({ agent: "diet", request: "내 식사 기록 보여줘", for_person: true }, { turn: "turn-5678" });
+      assert.deepEqual(s.hub.calls.map((c) => c.path), ["/turns/turn-5678/ask"]);
+      assert.equal(s.diet.calls.length, 0);
+    } finally {
+      await s.close();
+    }
   });
 });
 

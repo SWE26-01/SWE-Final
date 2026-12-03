@@ -11,7 +11,10 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
   startup and on `/sim/reset`, so the repo files never change). `records.py` reads and writes them,
   `rules.py` turns them into labels, `chat.py` answers the person's Korean chat from them. Only the
   person sees or adds raw records: `records.read`/`records.write` or a TextPart from the Hub with
-  this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. The person's chat is answered
+  this agent's `hub_key`; any other caller gets `FIELD_NOT_ALLOWED`. LG Home Agent may send a
+  TextPart itself with the Hub's pass for one chat turn (`turn.…`, checked with the Hub's `POST
+  /turns/verify`, caller `tasks.HOME_TURN`): that answer is always for LG Home Agent (audience
+  "home", below) and the pass carries nothing else (`UNAUTHORIZED`). The person's chat is answered
   by an LLM with tools (`assistant.py`, since 2026-11-29 at the user's request): their own records
   may go into that one LLM call answering that same person, nothing else. When LG Home Agent asks (A2A `metadata.audience` "home", `codec.audience_of`) the answer goes to it, so it holds conclusions and advice only: the prompt says so and `assistant.without_records` drops every sentence with a record's value (measures, kcal/g, record times and dates); without the LLM it is one fixed line, never the rules' records. Photos the person sends
   with their words (A2A file parts) go into that same LLM call only (`VISION_MODEL`), never stored,
@@ -24,7 +27,7 @@ message rules are `../spec/home-a2a.md`. Change those first, then `config.yaml`,
 - The evening scenario's decisions are deterministic rules (the same demo every time); the
   person's chat is the LLM's (`assistant.py`), with chat.py's rules only when it is off or fails. Text shown to people comes from `messages.py` templates, which
   take only labels; `llm.py` may reword them (Haiku via OpenRouter) and must keep the guard, the
-  cache, the 4 s timeout and the fallback. Never log a chat text; never put a value in a log line, except in the A2A wire log (`wire.py`, read by `../scripts/a2a_log.sh`): it writes the A2A JSON-RPC this agent sends and gets with text parts, files and records masked and a DataPart reduced to the protocol's keys, so it may show the conclusion labels agents share and device commands, never a person's words, a photo, a record or a header.
+  cache, the 4 s timeout and the fallback. Never log a chat text; never put a value in a log line, except in the A2A wire log (`wire.py`, read by `../scripts/a2a_log.sh`): it writes the A2A JSON-RPC this agent sends and gets, and LG Home Agent's own messages to it with the answers (`server.BearerAuth`, `wire.inbound`), with text parts, files and records masked and a DataPart reduced to the protocol's keys, so it may show the conclusion labels agents share and device commands, never a photo, a record or a header. A person's words and the answers to LG Home Agent are written only when the Hub's pass check says so (`wire_text`, the Hub's `A2A_WIRE_TEXT`).
 - Authentication stays at the HTTP layer (`server.BearerAuth`), before the SDK, so GetTask and
   CancelTask are covered too. The caller's name is the SDK task owner; proposal Tasks are saved under
   `tasks.HUB_CALLER` so only the Hub (with this agent's `hub_key`) can see or continue them.

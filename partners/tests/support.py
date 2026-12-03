@@ -1,7 +1,8 @@
 """Test doubles and helpers: everything runs for real over HTTP on ephemeral 127.0.0.1 ports.
 
-- FakeCloud: the Agent Hub (tokens/verify, runtime/acl, runtime/peers, inbox, the token handoff and
-  user.decision) and the Event Collector (POST /events), recording every request.
+- FakeCloud: the Agent Hub (tokens/verify, LG Home Agent's turn passes and turns/verify,
+  runtime/acl, runtime/peers, inbox, the token handoff and user.decision) and the Event Collector
+  (POST /events), recording every request.
 - FakeRoot: the LG Home Agent's A2A endpoint as the TypeScript plugin answers it (plain JSON-RPC,
   no SDK): request:<entity> grants, value checks, and the sleep-mode policy.
 - Stack: both fakes plus the three partner agents, connected through the Hub handoff.
@@ -106,6 +107,13 @@ class FakeCloud:
     inbox: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str]] = field(default_factory=list)  # (method, path)
+    passes: dict[str, tuple[str, str, bool]] = field(default_factory=dict)  # -> agent, turn, words
+
+    def grant(self, agent_id: str, turn: str = "turn-1234", wire_text: bool = False) -> str:
+        """What POST /turns/{id}/pass gives LG Home Agent: a pass for one agent and turn."""
+        token = f"turn.{uuid.uuid4().hex}"
+        self.passes[token] = (agent_id, turn, wire_text)
+        return token
 
     def agent_of(self, request: Request) -> str | None:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
@@ -131,6 +139,18 @@ class FakeCloud:
                         }
                     )
             return JSONResponse({"active": False, "permissions": []})
+
+        async def turn_verify(request: Request) -> JSONResponse:
+            self.calls.append(("POST", "/turns/verify"))
+            me = self.agent_of(request)
+            if me is None:
+                return JSONResponse({"detail": "agents only"}, status_code=403)
+            found = self.passes.get((await request.json()).get("token"))
+            if found is None or found[0] != me:
+                return JSONResponse({"active": False})
+            return JSONResponse(
+                {"active": True, "agent_id": "root", "turn_id": found[1], "wire_text": found[2]}
+            )
 
         async def acl(request: Request) -> JSONResponse:
             self.calls.append(("GET", request.url.path))
@@ -174,6 +194,7 @@ class FakeCloud:
         return Starlette(
             routes=[
                 Route("/tokens/verify", verify, methods=["POST"]),
+                Route("/turns/verify", turn_verify, methods=["POST"]),
                 Route("/runtime/acl/{agent_id}", acl, methods=["GET"]),
                 Route("/runtime/peers", peers, methods=["GET"]),
                 Route("/inbox", inbox, methods=["POST"]),

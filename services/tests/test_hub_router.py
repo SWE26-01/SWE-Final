@@ -128,6 +128,7 @@ class Agents(httpx.BaseTransport):
 
     def __init__(self) -> None:
         self.keys: dict[str, str] = {}  # agent -> hub_key it was handed
+        self.tokens: dict[str, str] = {}  # agent -> its Hub-issued token
         self.chats: list[tuple[str, str, str]] = []  # (agent, authorization, text)
         self.parts: list[list] = []  # each chat's parts (the photos ride along)
         self.messages: list[dict] = []  # each chat's whole A2A message (its metadata too)
@@ -142,6 +143,7 @@ class Agents(httpx.BaseTransport):
         if request.url.path == "/hub/connection":
             if request.method == "POST" and self.handoff_status == 200:
                 self.keys[agent] = body["hub_key"]
+                self.tokens[agent] = body["token"]
             return httpx.Response(self.handoff_status if request.method == "POST" else 200)
         if request.url.path == "/a2a/v1":
             text = body["params"]["message"]["parts"][0]["text"]

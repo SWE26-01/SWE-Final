@@ -1,5 +1,5 @@
-"""Draws the A2A wire log as a sequence diagram in plain text (scripts/a2a_log.sh pipes the services'
-log lines here).
+"""Draws the A2A wire log as a sequence diagram in plain text (scripts/a2a_log.sh pipes the
+services' log lines here).
 
 `A2A-WIRE {json}` lines are the messages as they went over the wire (services/agenthub/wire.py,
 partners/partners/wire.py). The agents stand in boxes along the top, each with its line down the
@@ -8,13 +8,15 @@ dotted for an answer. Beside the arrow: its time, kind (SendMessage, Task COMPLE
 messageId or taskId and the text that was sent (‹…› where the services masked it: every account not
 in the Hub's A2A_WIRE_TEXT, and photos and records always); a DataPart as its type and fields.
 
-The Agent Hub carries LG Home Agent's asks (its door tools) and the person's chat, so it is drawn
-as what it carries: LG Home Agent asking the agent, the agent answering LG Home Agent (or the person,
-when LG Home Agent asked for them), the person talking to LG Home Agent; reading the A2A cards is a
-note on LG Home Agent's line. The JSON is the wire's own (`--json`; long lists and texts fold unless
-`--full`). Lines come in the order of their own time (the two log groups arrive in batches, so a
-line waits a few seconds for earlier ones). scripts/a2a_view.py draws the same in a browser page.
-Standard library only; no colours.
+LG Home Agent sends a cloud agent (workout, diet, health) the person's question itself, with the
+Agent Hub's pass for that agent and turn: the agent writes what it got and answered (src = the
+agent), drawn as LG Home Agent → agent; getting the pass and reading the A2A cards are notes on LG
+Home Agent's line. The Hub carries the person's chat, and the asks whose answer goes to the person
+as it is (their own records, Studio's agents), so those are drawn as what it carries: the person
+talking to LG Home Agent, LG Home Agent asking the agent, the agent answering the person. The JSON
+is the wire's own (`--json`; long lists and texts fold unless `--full`). Lines come in the order of
+their own time (the two log groups arrive in batches, so a line waits a few seconds for earlier
+ones). scripts/a2a_view.py draws the same in a browser page. Standard library only; no colours.
 """
 
 from __future__ import annotations
@@ -227,6 +229,12 @@ def summarize(entry: dict) -> dict:
             agents = body.get("agents") if isinstance(body.get("agents"), list) else []
             out["kind"] = f"A2A 카드 {len(agents)}개 읽음 (Agent Hub)"
             out["data"] = [", ".join(str(a.get("id")) for a in agents if isinstance(a, dict))]
+        elif url.endswith("/pass"):
+            name = NAMES.get(str(body.get("agent_id")), str(body.get("agent_id")))
+            out["kind"] = "출입증 받음 (Agent Hub)"
+            out["data"] = [f"{name}에게 직접 보냄 · 이번 대화만"]
+            if body.get("url"):
+                out["data"].append(str(body["url"]))
         elif request:
             out["kind"] = "ask_agent"
             out["texts"] = [body["request"]] if isinstance(body.get("request"), str) else []
@@ -359,6 +367,12 @@ class Story:
         if url.startswith("/turns/"):  # LG Home Agent's door tools
             if url.endswith("/cards"):
                 return [] if request else [{**view, "type": "note", "at": "root"}]
+            if url.endswith("/pass"):  # LG Home Agent sends that agent the message itself
+                if request or not body.get("direct"):
+                    return []  # without a pass the Hub carries the ask (POST /ask follows)
+                return [{**view, "type": "note", "at": "root"}]
+            if not url.endswith("/ask"):
+                return []
             agent = str(body.get("agent_id") or "")
             if request:
                 self.asks.setdefault(agent, []).append(bool(body.get("for_person")))

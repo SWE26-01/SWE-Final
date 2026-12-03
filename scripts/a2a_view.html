@@ -6,51 +6,60 @@
 <title>A2A Wire</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Nanum+Gothic+Coding:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&display=swap" rel="stylesheet">
 <style>
+  /* GitHub Dark (Primer dark default): canvas, borders and text; the drawing stays one colour */
   :root {
-    --bg: #0a0a0a;
-    --window: #111111;
-    --chrome: #1a1a1a;
-    --rule: #262626;
-    --text: #d6d6d6;
-    --dim: #7c7c7c;
-    --faint: #4a4a4a;
-    --mono: "JetBrains Mono", Menlo, "SF Mono", Consolas, "DejaVu Sans Mono", "Nanum Gothic Coding", "D2Coding", monospace;
+    --page: #010409;
+    --bg: #0d1117;
+    --chrome: #161b22;
+    --rule: #30363d;
+    --button: #21262d;
+    --text: #e6edf3;
+    --soft: #c9d1d9;
+    --dim: #7d8590;
+    --faint: #484f58;
+    --accent: #2f81f7;
+    --live: #3fb950;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "JetBrains Mono", "DejaVu Sans Mono", "Nanum Gothic Coding", "D2Coding", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--mono); padding: 24px; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.5 var(--mono); padding: 24px; }
   .window {
     max-width: 1400px; height: calc(100vh - 48px); margin: 0 auto; display: flex; flex-direction: column;
-    background: var(--window); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden;
-    box-shadow: 0 24px 70px -20px #000;
+    background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden;
+    box-shadow: 0 8px 24px #010409;
   }
   .chrome {
     display: flex; align-items: center; gap: 14px; padding: 9px 14px; background: var(--chrome);
-    border-bottom: 1px solid var(--rule); user-select: none;
+    border-bottom: 1px solid var(--rule); user-select: none; font-family: var(--sans);
   }
   .lights { display: flex; gap: 7px; }
-  .lights i { width: 11px; height: 11px; border-radius: 50%; background: #3a3a3a; display: block; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; background: var(--faint); display: block; }
   .title { flex: 1; text-align: center; color: var(--dim); font-size: 12px; }
-  .title b { color: var(--text); font-weight: 400; }
+  .title b { color: var(--text); font-weight: 600; }
   .live { color: var(--dim); font-size: 12px; }
+  .live.on { color: var(--live); }
   .bar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 16px;
-    border-bottom: 1px solid var(--rule); color: var(--dim); font-size: 12px;
+    border-bottom: 1px solid var(--rule); color: var(--dim); font-size: 12px; background: var(--chrome);
+    font-family: var(--sans);
   }
   .bar label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  .bar input { accent-color: #9a9a9a; margin: 0; }
+  .bar input { accent-color: var(--accent); margin: 0; }
   .bar button {
-    font: inherit; color: var(--dim); background: none; border: 1px solid var(--rule); border-radius: 5px;
-    padding: 1px 9px; cursor: pointer;
+    font: inherit; color: var(--soft); background: var(--button); border: 1px solid var(--rule); border-radius: 6px;
+    padding: 2px 10px; cursor: pointer;
   }
-  .bar button:hover { color: var(--text); border-color: var(--faint); }
+  .bar button:hover { color: var(--text); background: var(--rule); border-color: #8b949e; }
   .bar .spacer { flex: 1; }
   .stage { position: relative; flex: 1; min-height: 0; display: flex; }
   .screen { flex: 1; overflow: auto; padding: 14px 16px 30px; }
   .screen::-webkit-scrollbar { width: 10px; height: 10px; }
-  .screen::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; border: 3px solid var(--window); }
+  .screen::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; border: 3px solid var(--bg); }
   pre {
     margin: 0; font: 13px/1.32 var(--mono); white-space: pre; color: var(--text);
     font-variant-ligatures: none;
@@ -62,11 +71,11 @@
   }
   pre i.w { width: 2ch; }
   .block.msg { cursor: pointer; border-radius: 4px; }
-  .block.msg:hover { background: #ffffff07; }
-  .block.msg.open { background: #ffffff05; }
+  .block.msg:hover { background: #161b22; }
+  .block.msg.open { background: #161b2299; }
   pre.json {
-    margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--faint); border-radius: 6px;
-    color: #bdbdbd; white-space: pre-wrap; word-break: break-all; cursor: text; font-size: 12px; line-height: 1.5;
+    margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--chrome);
+    color: var(--soft); white-space: pre-wrap; word-break: break-all; cursor: text; font-size: 12px; line-height: 1.5;
   }
   .intro { color: var(--dim); margin-bottom: 12px; white-space: pre-wrap; line-height: 1.6; }
   .cursor { margin-top: 6px; color: var(--text); }
@@ -74,7 +83,7 @@
   @keyframes blink { 50% { opacity: 0; } }
   .jump {
     position: absolute; right: 24px; bottom: 20px; display: none; font: 12px var(--mono);
-    color: var(--bg); background: var(--text); border: 0; border-radius: 999px; padding: 5px 14px; cursor: pointer;
+    color: #ffffff; background: #1f6feb; border: 1px solid #388bfd; border-radius: 999px; padding: 5px 14px; cursor: pointer;
   }
   .jump.show { display: block; }
   #probe { position: absolute; visibility: hidden; white-space: pre; font: 13px/1.32 var(--mono); }
@@ -157,10 +166,10 @@
     log.innerHTML = "";
     cols = measure();
     source = new EventSource(`/events?cols=${cols}`);
-    source.addEventListener("open", () => { live.textContent = "● LIVE"; });
-    source.addEventListener("error", () => { live.textContent = "○ 다시 연결 중"; });
+    source.addEventListener("open", () => { live.textContent = "● LIVE"; live.classList.add("on"); });
+    source.addEventListener("error", () => { live.textContent = "○ 다시 연결 중"; live.classList.remove("on"); });
     source.addEventListener("block", (ev) => { try { add(JSON.parse(ev.data)); } catch (err) { console.error(err); } });
-    source.addEventListener("end", () => { live.textContent = "○ 스트림 끝"; source.close(); });
+    source.addEventListener("end", () => { live.textContent = "○ 스트림 끝"; live.classList.remove("on"); source.close(); });
   }
 
   log.addEventListener("click", (ev) => {

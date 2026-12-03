@@ -56,7 +56,7 @@ from agenthub import settings as connection_settings
 from agenthub.accounts import check_password, expired, hash_password, new_session
 from agenthub.callers import make_callers
 from agenthub.cards import CARD_PATH, CardError, CardInfo, fetch_card, read_card
-from agenthub.chat import Chats, a2a_endpoint, agent_steps, apply_external_card
+from agenthub.chat import Chats, a2a_endpoint, agent_steps, apply_external_card, home_changes
 from agenthub.context import Options, Routes
 from agenthub.inbox import register_inbox
 from agenthub.kakao import Kakao, KakaoError, KakaoLoginRow, safe_next
@@ -93,7 +93,7 @@ from agenthub.store import (
     renew_agent,
     token_hash,
 )
-from agenthub.turns import Turn, Turns, a2a_log, log_step
+from agenthub.turns import PASS_PREFIX, Turn, Turns, a2a_log, log_step
 from common.auth import make_auth
 from common.cors import allow_dashboards
 from common.db import add_missing_columns, database_url, ensure_database, make_engine
@@ -299,6 +299,37 @@ class AskOut(BaseModel):
         "Home Agent combines the answers into its own",
     )
     note: str | None = None
+
+
+class PassIn(_In):
+    agent_id: AgentId
+
+
+class PassOut(BaseModel):
+    agent_id: str
+    agent_name: str | None = None
+    direct: bool = Field(
+        description="LG Home Agent sends this agent the A2A message itself, to `url` with `token`"
+    )
+    url: str | None = Field(default=None, description="the agent's A2A 1.0 JSON-RPC interface")
+    token: str | None = Field(
+        default=None, description="Bearer for that agent and this turn only (never logged)"
+    )
+    reason: str | None = Field(default=None, description="why the agent cannot be asked")
+
+
+class AnsweredIn(_In):
+    agent_id: AgentId
+    answered: bool
+    trace: list[Any] = Field(default_factory=list, max_length=32)
+    home: list[Any] = Field(default_factory=list, max_length=32)
+
+
+class PassCheck(BaseModel):
+    active: bool
+    agent_id: str | None = None
+    turn_id: str | None = None
+    wire_text: bool = False
 
 
 class ConsultedAnswer(BaseModel):
@@ -1424,13 +1455,15 @@ def create_app(
         wire.response("hub", HOME_AGENT, 200, where, out.model_dump(), turn.id, shown)
         return out
 
-    def ask(turn: Turn, body: AskIn, db: Session) -> AskOut:
+    def reach(turn: Turn, agent_id: str, db: Session) -> tuple[AgentRow, ConnectionRow] | AskOut:
+        """The agent LG Home Agent asks in this turn, connected for the person (its context:
+        grants only) if it is not yet; else why it cannot be asked."""
         found = chat_candidates(db, turn.caller)
-        if body.agent_id not in found:
+        if agent_id not in found:
             return AskOut(
-                agent_id=body.agent_id, answered=False, reason="이 사람이 쓸 수 없는 에이전트예요"
+                agent_id=agent_id, answered=False, reason="이 사람이 쓸 수 없는 에이전트예요"
             )
-        row = found[body.agent_id][0]
+        row = found[agent_id][0]
         turn.stage = {"stage": "asking", "agent_id": row.id, "agent_name": row.name}
         conn = active_connection(db, row.id)
         if conn is None:
@@ -1447,6 +1480,13 @@ def create_app(
                 ConnectedAgent(id=row.id, name=row.name, permissions=conn.permissions)
             )
             turn.add(step("hub", row.id, "connect", "우리 집에 연결 (기기 권한 없음)"))
+        return row, conn
+
+    def ask(turn: Turn, body: AskIn, db: Session) -> AskOut:
+        reached = reach(turn, body.agent_id, db)
+        if isinstance(reached, AskOut):
+            return reached
+        row, conn = reached
         a2a = row.origin == "external"
         for_home = a2a and not body.for_person and options.is_partner(row.url)
         sent = "A2A SendMessage로 요청" + (f" (사진 {len(turn.images)}장)" if turn.images else "")
@@ -1499,6 +1539,75 @@ def create_app(
             answered=True,
             home=changes,
             note="답은 사람에게 바로 보여 줬어요. 개인 기록이 있어 내용은 전하지 않아요.",
+        )
+
+    def direct_url(row: AgentRow) -> str | None:
+        """Where LG Home Agent sends a cloud agent its A2A message itself: the JSON-RPC interface
+        of its card, on a partner host only (else the Hub carries the ask)."""
+        if row.origin != "external" or not partners.is_partner(row):
+            return None
+        url = row.a2a_url or a2a_endpoint(row.card)
+        return url if url and hub_options.is_partner(url) else None
+
+    @app.post("/turns/{turn_id}/pass")
+    def turn_pass(turn_id: TurnId, body: PassIn, db: DB, who: callers.agent) -> PassOut:
+        """For LG Home Agent answering a turn: send a cloud agent the person's question itself.
+        The Hub checks that this person may use the agent, connects it for them if it is not yet
+        and gives LG Home Agent the agent's A2A address and a pass for it and this turn only
+        (`direct`); the agent answers LG Home Agent with conclusions and no record value (A2A
+        metadata audience "home"). Not `direct`: the Hub carries this ask (POST
+        /turns/{id}/ask), or `reason` says why it cannot be asked."""
+        turn = turn_of_home(turn_id, who)
+        reached = reach(turn, body.agent_id, db)
+        if isinstance(reached, AskOut):
+            out = PassOut(agent_id=body.agent_id, direct=False, reason=reached.reason)
+        else:
+            row = reached[0]
+            url = direct_url(row)
+            out = PassOut(agent_id=row.id, agent_name=row.name, direct=url is not None, url=url)
+            if url is not None:
+                out.token = turns.grant(turn, row.id)
+                photos = f" (사진 {len(turn.images)}장)" if turn.images else ""
+                turn.add(step(HOME_AGENT, row.id, "a2a", f"A2A SendMessage로 직접 요청{photos}"))
+        where = f"/turns/{turn_id}/pass"
+        wire.request(HOME_AGENT, "hub", "POST", where, body.model_dump(), turn.id)
+        wire.response("hub", HOME_AGENT, 200, where, out.model_dump(exclude={"token"}), turn.id)
+        return out
+
+    @app.post("/turns/{turn_id}/answered")
+    def turn_answered(turn_id: TurnId, body: AnsweredIn, db: DB, who: callers.agent) -> AskOut:
+        """For LG Home Agent answering a turn: what came of a cloud agent it asked itself (POST
+        /turns/{id}/pass): whether it answered, the agent's own steps and the device changes it
+        asked LG Home Agent for (the screen shows them under the answer). Never the answer."""
+        turn = turn_of_home(turn_id, who)
+        if body.agent_id not in turn.passes.values():
+            raise _problem(409, "NOT_ASKED", "LG Home Agent got no pass for this agent")
+        row = db.get(AgentRow, body.agent_id)
+        name = row.name if row is not None else body.agent_id
+        if not body.answered:
+            turn.add(step(body.agent_id, HOME_AGENT, "a2a", "답하지 못함"))
+            return AskOut(agent_id=body.agent_id, agent_name=name, answered=False)
+        known = {"hub", HOME_AGENT, "user", *db.scalars(select(AgentRow.id))}
+        turn.add(*[TraceStep.model_validate(s) for s in agent_steps(body.trace, known)])
+        turn.add(step(body.agent_id, HOME_AGENT, "a2a", "LG Home Agent에게 결론"))
+        router.answered(turn.user, body.agent_id)
+        turn.stage = {"stage": "closing"}
+        changes = [
+            HomeChange(change=device_words(c), done=c["accepted"], reason_code=c["reason_code"])
+            for c in home_changes(body.home)
+        ]
+        return AskOut(agent_id=body.agent_id, agent_name=name, answered=True, home=changes)
+
+    @app.post("/turns/verify")
+    def turn_verify(body: VerifyRequest, who: callers.agent) -> PassCheck:
+        """For a cloud agent LG Home Agent sends a message itself: is this pass LG Home Agent's,
+        for the calling agent (its own Hub token) and a turn still open? `wire_text`: whether
+        the A2A wire log may write the words of that person's turn (A2A_WIRE_TEXT)."""
+        turn = turns.passed(body.token, who.id) if body.token.startswith(PASS_PREFIX) else None
+        if turn is None:
+            return PassCheck(active=False)
+        return PassCheck(
+            active=True, agent_id=HOME_AGENT, turn_id=turn.id, wire_text=wire.reveals(turn.user)
         )
 
     @app.get("/turns/{turn_id}")

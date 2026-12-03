@@ -24,7 +24,7 @@ from partners.feed import Session
 from partners.messages import DISCLAIMER
 from partners.records import RecordBook
 
-from .support import Port, Stack, start_stack
+from .support import Port, Stack, rpc, send_params, start_stack, task_result
 
 RUN = "evadvice"
 EVENING = datetime(2026, 11, 30, 19, 30)  # the scenario's clock before the first scene
@@ -671,3 +671,78 @@ async def test_without_the_llm_lg_home_agent_gets_one_line_and_no_record() -> No
         await stack.close()
     assert text.startswith("식단 에이전트가 지금 답을 정리하지 못했어요")
     assert data and data["accepted"] and "records" not in data
+
+
+async def test_lg_home_agent_asks_with_its_turn_pass_and_gets_conclusions_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """LG Home Agent sends the person's question itself, with the Hub's pass for this agent and
+    chat turn: the answer is for LG Home Agent (conclusions, no record value) whatever the message
+    says, the pass carries nothing but that question, and it works for its own agent only."""
+
+    async def llm(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if not body.get("tools"):
+            return httpx.Response(500)
+        message = {
+            "role": "assistant",
+            "content": "혈당이 빠르게 오르고 있어요. 오늘 19:30에 194 mg/dL였어요. 걸어요.",
+        }
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    caplog.set_level(logging.INFO, logger="partners.wire")
+    stack = await start_stack(llm=llm)
+    try:
+        await stack.reset(RUN)
+        token = stack.cloud.grant("health", wire_text=True)
+        message = {"messageId": "m-1", "role": "ROLE_USER", "parts": [{"text": "내 혈당 어때?"}]}
+        text, data = reply_of(await stack.a2a("health", token, {"message": message}))
+        records = await stack.a2a(
+            "health", token, send_params({"type": "records.read", "kind": "glucose"})
+        )
+        query = send_params({"type": "context.query", "fields": ["glucose_trend"]})
+        refused = await stack.a2a("health", token, query)
+        other = await stack.http.post(
+            f"{stack.urls['diet']}/a2a/v1",
+            json=rpc("SendMessage", {"message": message}),
+            headers={"Authorization": f"Bearer {token}", "A2A-Version": "1.0"},
+        )
+    finally:
+        await stack.close()
+    assert text == "혈당이 빠르게 오르고 있어요. 걸어요."
+    assert data and data["accepted"]
+    assert task_result(records)[1]["reason_code"] == "UNAUTHORIZED"
+    assert task_result(refused)[1]["reason_code"] == "UNAUTHORIZED"
+    assert other.status_code == 401  # the pass is health's, not diet's
+    lines = [
+        json.loads(r.getMessage().removeprefix("A2A-WIRE "))
+        for r in caplog.records
+        if r.name == "partners.wire" and r.getMessage().startswith("A2A-WIRE ")
+    ]
+    sent = [w for w in lines if w["from"] == "root" and w["dir"] == "request"]
+    answered = [w for w in lines if w["to"] == "root" and w.get("turn")]
+    assert sent and answered and sent[0]["turn"] == "turn-1234"
+    assert sent[0]["body"]["params"]["message"]["parts"][0]["text"] == "내 혈당 어때?"
+    reply = answered[0]["body"]["result"]["task"]["artifacts"][0]["parts"][0]["text"]
+    assert reply == "혈당이 빠르게 오르고 있어요. 걸어요."
+    leaked = [r for r in caplog.records if token in r.getMessage() or "mg/dL" in r.getMessage()]
+    assert not leaked, [(r.name, r.getMessage()[:300]) for r in leaked]
+
+
+async def test_the_wire_log_masks_lg_home_agents_words_unless_the_hub_shows_them(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def llm(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    caplog.set_level(logging.INFO, logger="partners.wire")
+    stack = await start_stack(llm=llm)
+    try:
+        token = stack.cloud.grant("diet")
+        message = {"messageId": "m-2", "role": "ROLE_USER", "parts": [{"text": "저녁 추천해 줘"}]}
+        await stack.a2a("diet", token, {"message": message})
+    finally:
+        await stack.close()
+    said = [r.getMessage() for r in caplog.records if r.name == "partners.wire"]
+    assert any("‹텍스트 8자›" in line for line in said)
+    assert not any("저녁 추천해 줘" in line for line in said)

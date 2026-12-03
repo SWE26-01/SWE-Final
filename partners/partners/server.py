@@ -10,7 +10,9 @@
 Authentication happens here, before the A2A request handler, so it also covers GetTask and
 CancelTask, which never reach the executor. The caller's identity becomes the SDK's task owner:
 a peer's Hub token (checked with the Hub's POST /tokens/verify) names the agent; this agent's
-`hub_key` names the Hub, the only caller that sees proposal Tasks.
+`hub_key` names the Hub, the only caller that sees proposal Tasks; LG Home Agent's pass for one
+chat turn (checked with the Hub's POST /turns/verify) is `HOME_TURN`, which may only ask what the
+person said (spec §6). Those messages and their answers go to the A2A wire log (wire.inbound).
 """
 
 from __future__ import annotations
@@ -38,12 +40,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import wire
 from .agent import RUN, Busy, Partner, make_partner
 from .card import build_card
 from .codec import audience_of, data_part, first_data, first_text, photos_of
 from .config import CLOCK, Settings
 from .hub import HubError
-from .tasks import HUB_CALLER
+from .tasks import HOME_TURN, HUB_CALLER
 
 log = logging.getLogger(__name__)
 
@@ -61,8 +64,13 @@ def _bearer(headers: list[tuple[bytes, bytes]]) -> str | None:
     return None
 
 
+PASS_PREFIX = "turn."  # the Hub's pass for one chat turn (services/agenthub/turns.py)
+BODY_MAX = 8 * 1024 * 1024  # bytes of a request the wire log reads first (three photos fit)
+
+
 class BearerAuth:
-    """Every A2A request needs a Bearer: a peer's Hub token or this agent's hub_key."""
+    """Every A2A request needs a Bearer: a peer's Hub token, this agent's hub_key or LG Home
+    Agent's pass for one chat turn."""
 
     def __init__(self, app: ASGIApp, partner: Partner) -> None:
         self.app = app
@@ -75,6 +83,19 @@ class BearerAuth:
         token = _bearer(scope["headers"])
         if token is None:
             await _deny(send, 401, "missing bearer token")
+            return
+        if token.startswith(PASS_PREFIX):
+            try:
+                turn = await self.partner.hub.verify_pass(token)
+            except HubError as e:
+                await _deny(send, 503, f"cannot check the pass now ({e})")
+                return
+            if turn is None:
+                await _deny(send, 401, "unknown or expired pass")
+                return
+            scope["user"] = SimpleUser(HOME_TURN)
+            scope["auth"] = AuthCredentials(["home"])
+            await self._logged(scope, receive, send, turn)
             return
         if self.partner.hub.is_hub(token):
             caller = HUB_CALLER
@@ -90,6 +111,46 @@ class BearerAuth:
         scope["user"] = SimpleUser(caller)
         scope["auth"] = AuthCredentials(["hub" if caller == HUB_CALLER else "agent"])
         await self.app(scope, receive, send)
+
+    async def _logged(self, scope: Scope, receive: Receive, send: Send, turn: Any) -> None:
+        """LG Home Agent's message as it came and the answer as it went, in the wire log."""
+        chunks: list[bytes] = []
+        size, more = 0, True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > BODY_MAX:
+                await _deny(send, 413, "request too large")
+                return
+            chunks.append(chunk)
+            more = message.get("more_body", False)
+        body = b"".join(chunks)
+        url = self.partner.settings.public_url.rstrip("/") + A2A_PATH
+        wire.inbound(self.partner.id, url, turn, body)
+        sent = False
+
+        async def replay() -> dict[str, Any]:
+            nonlocal sent
+            if sent:
+                return await receive()  # the client going away, if it does
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        status, answer = 0, bytearray()
+
+        async def capture(message: dict[str, Any]) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body" and len(answer) < BODY_MAX:
+                answer.extend(message.get("body", b""))
+            await send(message)
+
+        await self.app(scope, replay, capture)
+        wire.inbound(self.partner.id, url, turn, bytes(answer), status)
 
 
 async def _deny(send: Send, status: int, detail: str) -> None:

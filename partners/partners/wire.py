@@ -1,11 +1,14 @@
 """The A2A wire log (../scripts/a2a_log.sh): every A2A request this agent sends and the answer it
 gets, as the JSON-RPC that went over the wire, one `A2A-WIRE {json}` line each.
 
-Only the A2A client's traffic (agent.py `a2a_http`: context.query to the other agents,
-device.control to LG Home Agent), never the Hub's, the Collector's or the LLM's. What may not be
-logged is masked before the line is written: text parts (people's words, answers), files (photos)
-and records become their size; a DataPart keeps its type, the conclusion labels other agents may
-read and the device commands. Headers (the tokens) are never logged.
+The A2A client's traffic (agent.py `a2a_http`: context.query to the other agents, device.control
+to LG Home Agent) and the messages LG Home Agent sends this agent itself in a chat turn, with the
+Task that answers them (server.py, `inbound`); never the Hub's, the Collector's or the LLM's. What
+may not be logged is masked before the line is written: text parts (people's words, answers),
+files (photos) and records become their size; a DataPart keeps its type, the conclusion labels
+other agents may read and the device commands. LG Home Agent's messages keep their words when the
+Hub says the person's are shown (its pass check's `wire_text`, the Hub's A2A_WIRE_TEXT); files and
+records stay masked. Headers (the tokens) are never logged.
 """
 
 from __future__ import annotations
@@ -79,34 +82,34 @@ def _data(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _parts(parts: list[Any]) -> list[Any]:
+def _parts(parts: list[Any], reveal: bool = False) -> list[Any]:
     return [
-        {**mask({k: v for k, v in p.items() if k != "data"}), "data": _data(p["data"])}
+        {**mask({k: v for k, v in p.items() if k != "data"}, reveal), "data": _data(p["data"])}
         if isinstance(p, dict) and isinstance(p.get("data"), dict)
-        else mask(p)
+        else mask(p, reveal)
         for p in parts
     ]
 
 
-def mask(value: Any) -> Any:
-    """`value` with what may not reach a log replaced by its size."""
+def mask(value: Any, reveal: bool = False) -> Any:
+    """`value` with what may not reach a log replaced by its size (with `reveal`, words stay)."""
     if isinstance(value, list):
-        return [mask(v) for v in value]
+        return [mask(v, reveal) for v in value]
     if not isinstance(value, dict):
         return value
     out: dict[str, Any] = {}
     for key, v in value.items():
         if key == "parts" and isinstance(v, list):
-            out[key] = _parts(v)
+            out[key] = _parts(v, reveal)
             continue
-        if key == "text" and isinstance(v, str):
+        if key == "text" and isinstance(v, str) and not reveal:
             out[key] = f"‹텍스트 {len(v)}자›"
         elif key == "raw" and isinstance(v, str):
             out[key] = f"‹파일 {len(v) * 3 // 4}B›"
         elif key in RECORD_KEYS:
             out[key] = f"‹기록 {len(v) if isinstance(v, list) else 1}건›"
         else:
-            out[key] = mask(v)
+            out[key] = mask(v, reveal)
     return out
 
 
@@ -163,3 +166,22 @@ def hooks(agent_id: str, root_url: str, ports: dict[int, str]) -> dict[str, list
             pass
 
     return {"request": [on_request], "response": [on_response]}
+
+
+def inbound(agent_id: str, url: str, turn: Any, body: bytes, status: int | None = None) -> None:
+    """LG Home Agent's own A2A message to this agent in a chat turn (`status` None), or this
+    agent's answer to it, as one line. `turn`: the pass check's {turn_id, wire_text}."""
+    try:
+        shown = bool(turn.get("wire_text")) if isinstance(turn, dict) else False
+        common = {
+            "src": agent_id,
+            "url": url,
+            "body": mask(_json(body), shown),
+            "turn": turn.get("turn_id") if isinstance(turn, dict) else None,
+        }
+        if status is None:
+            emit(dir="request", **{"from": "root"}, to=agent_id, method="POST", **common)
+        else:
+            emit(dir="response", **{"from": agent_id}, to="root", status=status, **common)
+    except Exception:  # noqa: BLE001 - the log never stops a message
+        pass

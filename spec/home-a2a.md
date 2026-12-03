@@ -139,9 +139,24 @@ Studio로 만든 에이전트도 Hub에서 연결되면 같은 규칙을 따른�
   Agent 대화에 그 과정을 보여 준다. 답하는 동안 LG Home Agent에게 `device.control`을 보냈다면 같은 DataPart의 `home`
   (`[{"device", "command", "value", "accepted", "reason_code"}]`, 기기 id와 값과 결과만)에 담는다. Hub는 그 답을 사람에게
   보여 준다. 폰 대화의 모든 메시지는 LG Home Agent가 먼저 받는다: LG Home Agent가 그 사람이 쓸 수 있는 에이전트들의 A2A
-  카드를 읽고(Hub `GET /turns/{id}/cards`) 맞는 에이전트에게 요청하면(`POST /turns/{id}/ask`) Hub가 그 사람으로서 위의
-  `SendMessage`를 보낸다. LG Home Agent에게는 답했는지와 `home`만 돌아가고(에이전트의 답 내용은 사람의 기록이 있어 넘기지
-  않는다), LG Home Agent가 집에서 바뀐 것을 확인해 마지막으로 답한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
+  카드를 읽고(Hub `GET /turns/{id}/cards`) 맞는 에이전트에게 묻는다(아래 "LG Home Agent가 직접 묻기"). 사람이 자기 기록을
+  보고 싶어 할 때와, 클라우드 에이전트가 아닌 에이전트(Studio의 것, 오픈소스 에이전트)에게는 LG Home Agent가 Hub에
+  부탁하고(`POST /turns/{id}/ask`) Hub가 그 사람으로서 위의 `SendMessage`를 보낸다. 그 답은 사람에게 그대로 가고, LG Home
+  Agent에게는 답했는지와 `home`만 돌아간다(답 내용은 사람의 기록이 있어 넘기지 않는다). LG Home Agent가 집에서 바뀐 것을
+  확인해 마지막으로 답한다. 연결을 해제하면 Hub가 `DELETE <base>/hub/connection`(Bearer `hub_key`)을 보내고 토큰은 바로 무효가 된다.
+- **LG Home Agent가 직접 묻기 (클라우드 에이전트):** LG Home Agent가 `POST /turns/{id}/pass {"agent_id"}`를 보내면 Hub가 그 사람이
+  쓸 수 있는 에이전트인지 확인하고, 필요하면 그 사람을 위해 연결한 뒤(`context:` 권한만), 그 에이전트 카드의 A2A 1.0
+  JSON-RPC 주소(`url`)와 **이번 턴의 출입증**(`token`, `turn.`으로 시작)을 준다(`direct: true`). 출입증은 그 에이전트 한 곳,
+  그 대화 턴이 열려 있는 동안만 LG Home Agent를 뜻한다. Hub 발급 토큰이 아니어서 `POST /tokens/verify`는 `active: false`이고
+  Device Gateway와 다른 에이전트는 거절한다. Hub는 그 sha256만 메모리에 둔다. LG Home Agent는 자기 토큰을 다른 에이전트에게
+  보내지 않는다. LG Home Agent가 `Authorization: Bearer <출입증>`으로 그 에이전트에게 `SendMessage`를 직접 보낸다: TextPart 하나
+  (사람의 요청)와 사진의 파일 Part, `metadata.audience` `"home"`. 에이전트는 Hub `POST /turns/verify {"token"}`(자기 Hub 토큰으로)에
+  물어 `{"active": true, "agent_id": "root", "turn_id", "wire_text"}`를 받으면 받아들인다. 출입증으로 받는 것은 이 TextPart
+  대화뿐이고, 답은 LG Home Agent에게 가므로 결론과 조언만 담는다(기록의 값 없음). DataPart(`records.*`, `context.*`,
+  `user.decision`)는 `UNAUTHORIZED`다. 답이 끝나면 LG Home Agent가 Hub에 무엇이 있었는지 알린다(`POST /turns/{id}/answered
+  {"agent_id", "answered", "trace", "home"}`, 답 내용은 보내지 않는다). Hub는 그 `trace`를 대화 아래 과정으로 보여 주고,
+  `home`을 기기 이름의 말로 돌려준다. `direct: false`이면 `reason`이 왜 물을 수 없는지 말하거나, 없으면 Hub가 그
+  요청을 나른다(`POST /turns/{id}/ask`).
 - Hub가 발급한 토큰은 에이전트 호출자로 인정된다: `POST /tokens/verify`, `GET /runtime/peers`, `GET /runtime/acl/<자기 id>`,
   `POST /inbox`, Collector `POST /events`.
 
