@@ -117,7 +117,23 @@ def compact(value: Any) -> str:
     return text if len(text) <= TEXT_MAX else text[:TEXT_MAX] + "…"
 
 
-QUIET = {"type", "action", "target", "requester", "subject", "trace"}  # said in the head or noise
+# Said in the head, or bookkeeping that says nothing on a slide: a summary keeps what was asked
+# (fields, the device command), what came back (values, denied) and why it was refused.
+QUIET = {
+    "type",
+    "action",
+    "target",
+    "requester",
+    "subject",
+    "trace",
+    "sequence",
+    "expires_at",
+    "request_id",
+    "granted",
+    "accepted",
+    "reason_code",
+    "message",
+}
 
 
 def masked(value: Any) -> bool:
@@ -136,14 +152,18 @@ def describe(data: dict) -> str:
         if action.get("value") is not None:
             head += f" = {action['value']}"
     bits = []
+    code = data.get("reason_code")
+    refused = data.get("accepted") is False or (isinstance(code, str) and code not in ("", "OK"))
+    if refused:  # why it was refused is the point of the line
+        bits.append(f"reason_code={code or 'REFUSED'}")
+        if isinstance(data.get("message"), str) and not masked(data["message"]):
+            bits.append(data["message"])
     for key, value in data.items():
         if key in QUIET or value in (None, "", [], {}) or masked(value):
             continue
-        if key == "accepted" and "reason_code" in data:
-            continue  # reason_code says it
         bits.append(f"{key}={value if isinstance(value, str) else compact(value)}")
-    if isinstance(data.get("trace"), list):
-        bits.append(f"trace {len(data['trace'])}단계")
+    if not bits and kind == "결과":
+        return ""  # an answer with nothing to say beyond its text
     return " · ".join([head, *bits])
 
 
@@ -156,7 +176,9 @@ def _parts(parts: Any) -> tuple[list[str], list[str], list[str]]:
         if isinstance(part.get("text"), str):
             texts.append(part["text"])
         elif isinstance(part.get("data"), dict):
-            datas.append(describe(part["data"]))
+            line = describe(part["data"])
+            if line:
+                datas.append(line)
         elif "raw" in part or "url" in part:
             kind = part.get("mediaType") or "file"
             files.append(f"{kind} {part.get('raw') or part.get('url')}")
@@ -198,15 +220,15 @@ def summarize(entry: dict) -> dict:
                     f"카드 {len(agents)}개 · "
                     + ", ".join(str(a.get("id")) for a in agents if isinstance(a, dict))
                 ]
-        elif url.endswith("/pass"):  # LG Home Agent then sends that agent the message itself
+        elif url.endswith("/pass"):  # the Hub checks the person may use that agent: one line
             agent = NAMES.get(body.get("agent_id"), body.get("agent_id"))
-            out["kind"] = "출입증 요청" if request else "출입증"
-            if request:
-                out["note"] = f"→ {agent}"
-            elif body.get("direct"):
-                out["note"] = f"{agent}에게 직접 보냄 · 이번 대화만"
+            out["kind"] = "권한 검사 요청" if request else "권한 검사"
+            if body.get("direct"):
+                out["note"] = f"{agent} 통과"
+            elif body.get("reason"):
+                out["note"] = f"{agent} 거절: {body['reason']}"
             else:
-                out["note"] = body.get("reason") or "Agent Hub가 대신 보냄 (ask_agent)"
+                out["note"] = f"{agent}: Agent Hub가 전달"
         elif url.endswith("/answered"):
             out["kind"] = "결과 알림"
         elif request:
@@ -396,6 +418,12 @@ def said(text: str) -> str:
 
 def show(entry: dict, seen: dict) -> None:
     pad = " " * 14
+    if seen["kind"] == "권한 검사 요청":
+        return  # its answer says it
+    if seen["kind"] == "권한 검사":
+        check = paint("─── 권한 검사 ───", "2")
+        print(f"\n{paint(clock(entry.get('t')), '2')}  {check} {seen['note']}")
+        return
     ids = "  ".join(f"{label} {value}" for label, value in seen["ids"])
     took = f" · {seen['took']:.1f}초" if "took" in seen else ""
     print(
