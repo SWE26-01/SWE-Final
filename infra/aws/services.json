@@ -306,6 +306,64 @@
           "health": "node -e \"fetch('http://127.0.0.1:18700/health').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\""
         }
       ]
+    },
+    "web": {
+      "family": "swe-web",
+      "cpu": 512,
+      "memory": 1024,
+      "security_groups": ["swe-svc"],
+      "discovery": "web",
+      "grace": 90,
+      "_comment": [
+        "The two screens (web/Dockerfile, Next.js standalone servers): Agent Cloud on cloud.a2alite.site",
+        "(:3000) and the smart home app on a2alite.site/home (:3001), behind their own CloudFront",
+        "distribution (70_web.sh). They call the services server to server over Cloud Map names; the",
+        "browser holds only its session cookie."
+      ],
+      "load_balancers": [
+        {"target_group": "swe-web-cloud", "container": "cloud", "port": 3000},
+        {"target_group": "swe-web-home", "container": "home", "port": 3001}
+      ],
+      "containers": [
+        {
+          "name": "cloud",
+          "image": "ecr:web",
+          "command": ["node", "cloud/apps/cloud/server.js"],
+          "ports": [3000],
+          "environment": {
+            "HOSTNAME": "0.0.0.0",
+            "PORT": "3000",
+            "HUB_URL": "http://core.swe.internal:8400",
+            "STUDIO_URL": "http://core.swe.internal:8500",
+            "COLLECTOR_URL": "http://core.swe.internal:8200",
+            "GATEWAY_URL": "http://home.swe.internal:8100",
+            "CLOUD_APP_URL": "https://cloud.a2alite.site",
+            "HOME_APP_URL": "https://a2alite.site/home",
+            "SESSION_COOKIE_SECURE": "true"
+          },
+          "secret_map": {"DASHBOARD_TOKEN": "DASHBOARD_TOKEN"},
+          "health": "node -e \"fetch('http://127.0.0.1:3000/login', {redirect: 'manual'}).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\""
+        },
+        {
+          "name": "home",
+          "image": "ecr:web",
+          "command": ["node", "home/apps/home/server.js"],
+          "ports": [3001],
+          "environment": {
+            "HOSTNAME": "0.0.0.0",
+            "PORT": "3001",
+            "HUB_URL": "http://core.swe.internal:8400",
+            "STUDIO_URL": "http://core.swe.internal:8500",
+            "COLLECTOR_URL": "http://core.swe.internal:8200",
+            "GATEWAY_URL": "http://home.swe.internal:8100",
+            "CLOUD_APP_URL": "https://cloud.a2alite.site",
+            "HOME_APP_URL": "https://a2alite.site/home",
+            "SESSION_COOKIE_SECURE": "true"
+          },
+          "secret_map": {"DASHBOARD_TOKEN": "DASHBOARD_TOKEN"},
+          "health": "node -e \"fetch('http://127.0.0.1:3001/home/login', {redirect: 'manual'}).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\""
+        }
+      ]
     }
   }
 }

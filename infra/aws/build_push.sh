@@ -4,8 +4,9 @@
 #   swe/services  services/Dockerfile   Hub, Studio, Collector, Device Gateway
 #   swe/agents    agents/Dockerfile     the runner: the home (LG Home Agent) and Studio's agents
 #   swe/partners  partners/Dockerfile   workout, diet, health
-#   infra/aws/build_push.sh [services] [agents] [partners]      (default: all three)
-# The ecosystem agents run their published ghcr.io images. The screens are on Vercel.
+#   swe/web       web/Dockerfile        the two screens: Agent Cloud and the smart home (phone) app
+#   infra/aws/build_push.sh [services] [agents] [partners] [web] (default: all four)
+# The ecosystem agents run their published ghcr.io images.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 require_profile
@@ -27,7 +28,8 @@ for name in $targets; do
     services) context=$ROOT/services file=$ROOT/services/Dockerfile ;;
     agents) context=$ROOT file=$ROOT/agents/Dockerfile ;;
     partners) context=$ROOT/partners file=$ROOT/partners/Dockerfile ;;
-    *) die "unknown image $name (services, agents or partners)" ;;
+    web) context=$ROOT/web file=$ROOT/web/Dockerfile ;;
+    *) die "unknown image $name (services, agents, partners or web)" ;;
   esac
   repo="$REGISTRY/swe/$name"
   say "$name -> $repo:$TAG"

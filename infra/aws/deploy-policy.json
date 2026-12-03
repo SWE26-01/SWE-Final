@@ -59,6 +59,21 @@
       "Resource": "*"
     },
     {
+      "Sid": "CertificatesForTheScreens",
+      "Effect": "Allow",
+      "Action": [
+        "acm:RequestCertificate",
+        "acm:DescribeCertificate",
+        "acm:GetCertificate",
+        "acm:ListCertificates",
+        "acm:DeleteCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:ListTagsForCertificate"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": ["us-east-1", "ap-northeast-2"]}}
+    },
+    {
       "Sid": "CloudMapPrivateDnsZone",
       "Effect": "Allow",
       "Action": [

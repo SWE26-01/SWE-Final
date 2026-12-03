@@ -11,8 +11,8 @@ NAMESPACE=swe.internal
 REGION=$AWS_REGION
 INFRA=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$INFRA/../.." && pwd)
-SERVICES="core home partners ecosystem runtime" # ECS services (services.json)
-REPOS="services agents partners"                # ECR repositories swe/<name> (build_push.sh)
+SERVICES="core home partners ecosystem runtime web" # ECS services (services.json)
+REPOS="services agents partners web"            # ECR repositories swe/<name> (build_push.sh)
 
 say() { printf '\033[1;36m▸ %s\033[0m\n' "$*" >&2; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$*" >&2; }
