@@ -2,6 +2,8 @@
 
 **한국어** | [English](README.en.md)
 
+발표자료: https://canva.link/ytmyzap0nj2zmd7
+
 **G01 | A2A-Lite** · 고라희, 신윤수, 홍예원 · 한양대 CSE406 소프트웨어공학 · LG전자 IC-PBL "Proactive Agentic Home"
 
 집의 기기는 **LG Home Agent** 하나가 맡고, 운동·식단·건강 같은 판단은 집 밖의 AI 에이전트들이 자기 분야별로 나눠 맡는다.
