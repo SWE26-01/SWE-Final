@@ -1,0 +1,196 @@
+{
+  "candidates": {
+    "eval/dailylifeapis": 200,
+    "eval/huggingface": 200,
+    "train/dailylifeapis": 1000,
+    "train/huggingface": 1000
+  },
+  "pass1_verdicts": {
+    "eval/dailylifeapis/drop": 53,
+    "eval/dailylifeapis/fix": 112,
+    "eval/dailylifeapis/keep": 35,
+    "eval/huggingface/drop": 78,
+    "eval/huggingface/fix": 53,
+    "eval/huggingface/keep": 69,
+    "train/dailylifeapis/drop": 197,
+    "train/dailylifeapis/fix": 596,
+    "train/dailylifeapis/keep": 207,
+    "train/huggingface/drop": 333,
+    "train/huggingface/fix": 274,
+    "train/huggingface/keep": 393
+  },
+  "pass2_verdicts": {},
+  "merge": {
+    "dropped_pass1_eval": 131,
+    "dropped_pass1_train": 530
+  },
+  "removed_from_train_for_leakage": {
+    "signature_in_eval": 12
+  },
+  "invalid_verdicts_skipped": 0,
+  "eval": {
+    "dailylifeapis": {
+      "episodes": 147,
+      "by_type": {
+        "single": 40,
+        "chain": 24,
+        "dag": 83
+      },
+      "by_verdict": {
+        "fix": 112,
+        "keep": 35
+      },
+      "by_type_and_verdict": {
+        "chain/fix": 17,
+        "chain/keep": 7,
+        "dag/fix": 83,
+        "single/fix": 12,
+        "single/keep": 28
+      },
+      "reviewed_in_pass2": 0,
+      "node_count_histogram": {
+        "1": 40,
+        "2": 16,
+        "3": 53,
+        "4": 21,
+        "5": 11,
+        "6": 5,
+        "7": 1
+      },
+      "edge_count_histogram": {
+        "0": 67,
+        "1": 24,
+        "2": 41,
+        "3": 7,
+        "4": 3,
+        "5": 3,
+        "6": 1,
+        "7": 1
+      }
+    },
+    "huggingface": {
+      "episodes": 122,
+      "by_type": {
+        "single": 41,
+        "chain": 56,
+        "dag": 25
+      },
+      "by_verdict": {
+        "fix": 53,
+        "keep": 69
+      },
+      "by_type_and_verdict": {
+        "chain/fix": 31,
+        "chain/keep": 25,
+        "dag/fix": 16,
+        "dag/keep": 9,
+        "single/fix": 6,
+        "single/keep": 35
+      },
+      "reviewed_in_pass2": 0,
+      "node_count_histogram": {
+        "1": 41,
+        "2": 24,
+        "3": 23,
+        "4": 26,
+        "5": 5,
+        "6": 3
+      },
+      "edge_count_histogram": {
+        "0": 42,
+        "1": 25,
+        "2": 23,
+        "3": 24,
+        "4": 5,
+        "5": 3
+      }
+    },
+    "total": 269
+  },
+  "train": {
+    "dailylifeapis": {
+      "episodes": 801,
+      "by_type": {
+        "single": 207,
+        "chain": 151,
+        "dag": 443
+      },
+      "by_verdict": {
+        "keep": 207,
+        "fix": 594
+      },
+      "by_type_and_verdict": {
+        "chain/fix": 95,
+        "chain/keep": 56,
+        "dag/fix": 441,
+        "dag/keep": 2,
+        "single/fix": 58,
+        "single/keep": 149
+      },
+      "reviewed_in_pass2": 0,
+      "node_count_histogram": {
+        "1": 207,
+        "2": 93,
+        "3": 226,
+        "4": 160,
+        "5": 63,
+        "6": 38,
+        "7": 11,
+        "8": 3
+      },
+      "edge_count_histogram": {
+        "0": 354,
+        "1": 166,
+        "2": 156,
+        "3": 77,
+        "4": 27,
+        "5": 11,
+        "6": 6,
+        "7": 3,
+        "8": 1
+      }
+    },
+    "huggingface": {
+      "episodes": 657,
+      "by_type": {
+        "single": 205,
+        "chain": 334,
+        "dag": 118
+      },
+      "by_verdict": {
+        "keep": 389,
+        "fix": 268
+      },
+      "by_type_and_verdict": {
+        "chain/fix": 154,
+        "chain/keep": 180,
+        "dag/fix": 77,
+        "dag/keep": 41,
+        "single/fix": 37,
+        "single/keep": 168
+      },
+      "reviewed_in_pass2": 0,
+      "node_count_histogram": {
+        "1": 205,
+        "2": 104,
+        "3": 177,
+        "4": 114,
+        "5": 39,
+        "6": 14,
+        "7": 3,
+        "8": 1
+      },
+      "edge_count_histogram": {
+        "0": 216,
+        "1": 118,
+        "2": 162,
+        "3": 104,
+        "4": 36,
+        "5": 16,
+        "6": 3,
+        "7": 2
+      }
+    },
+    "total": 1458
+  }
+}

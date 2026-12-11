@@ -1,0 +1,164 @@
+{
+ "all": {
+  "episodes": 100,
+  "runs": 395,
+  "k": 4,
+  "success": 0.7164556962025317,
+  "pass^k": 0.68,
+  "pass@k": 0.76,
+  "node_precision": 0.9946413502109704,
+  "node_recall": 0.9932489451476794,
+  "node_f1": 0.9936186457705445,
+  "edge_acc": 0.946534056660639,
+  "arg_score": 0.9066487021647234,
+  "format_error_rate": 0.002531645569620253,
+  "format_errors_per_turn": 0.0008097165991902834,
+  "success_std_runs": 0.019932276994333465,
+  "success_std_episode": 0.03799038105676658,
+  "failures": {
+   "wrong_agent_or_skill": 0.015189873417721518,
+   "missing_node": 0.02278481012658228,
+   "extra_call": 0.005063291139240506,
+   "order_violation": 0.05569620253164557,
+   "bad_ref": 0.007594936708860759,
+   "bad_args": 0.2481012658227848,
+   "format_error": 0.002531645569620253
+  }
+ },
+ "by_domain": {
+  "dailylifeapis": {
+   "episodes": 50,
+   "runs": 200,
+   "k": 4,
+   "success": 0.535,
+   "pass^k": 0.48,
+   "pass@k": 0.6,
+   "node_precision": 0.999,
+   "node_recall": 0.995,
+   "node_f1": 0.9964444444444445,
+   "edge_acc": 0.9060714285714285,
+   "arg_score": 0.8540750054566475,
+   "format_error_rate": 0.005,
+   "format_errors_per_turn": 0.0017605633802816902,
+   "success_std_runs": 0.029580398915498064,
+   "success_std_episode": 0.05598076211353316,
+   "failures": {
+    "wrong_agent_or_skill": 0.005,
+    "missing_node": 0.015,
+    "order_violation": 0.11,
+    "bad_args": 0.415,
+    "format_error": 0.005
+   }
+  },
+  "huggingface": {
+   "episodes": 50,
+   "runs": 195,
+   "k": 4,
+   "success": 0.9025641025641026,
+   "pass^k": 0.88,
+   "pass@k": 0.92,
+   "node_precision": 0.9901709401709402,
+   "node_recall": 0.9914529914529915,
+   "node_f1": 0.9907203907203908,
+   "edge_acc": 0.9880341880341881,
+   "arg_score": 0.9605704423781347,
+   "format_error_rate": 0,
+   "format_errors_per_turn": 0.0,
+   "success_std_runs": 0.009868996661171527,
+   "success_std_episode": 0.02,
+   "failures": {
+    "wrong_agent_or_skill": 0.02564102564102564,
+    "missing_node": 0.03076923076923077,
+    "extra_call": 0.010256410256410256,
+    "bad_ref": 0.015384615384615385,
+    "bad_args": 0.07692307692307693
+   }
+  }
+ },
+ "by_type": {
+  "chain": {
+   "episodes": 31,
+   "runs": 121,
+   "k": 4,
+   "success": 0.8264462809917356,
+   "pass^k": 0.8064516129032258,
+   "pass@k": 0.8387096774193549,
+   "node_precision": 0.9896694214876033,
+   "node_recall": 0.9917355371900827,
+   "node_f1": 0.9905548996458088,
+   "edge_acc": 0.9889807162534435,
+   "arg_score": 0.9618617251912098,
+   "format_error_rate": 0,
+   "format_errors_per_turn": 0.0,
+   "success_std_runs": 0.013469289114158933,
+   "success_std_episode": 0.016129032258064516,
+   "failures": {
+    "wrong_agent_or_skill": 0.04132231404958678,
+    "missing_node": 0.03305785123966942,
+    "bad_ref": 0.008264462809917356,
+    "bad_args": 0.14049586776859505
+   }
+  },
+  "dag": {
+   "episodes": 39,
+   "runs": 154,
+   "k": 4,
+   "success": 0.487012987012987,
+   "pass^k": 0.4358974358974359,
+   "pass@k": 0.5641025641025641,
+   "node_precision": 0.9943722943722944,
+   "node_recall": 0.9891774891774892,
+   "node_f1": 0.9910533910533911,
+   "edge_acc": 0.87152133580705,
+   "arg_score": 0.8634904570031892,
+   "format_error_rate": 0.006493506493506494,
+   "format_errors_per_turn": 0.001941747572815534,
+   "success_std_runs": 0.024347663363925378,
+   "success_std_episode": 0.0589496950173502,
+   "failures": {
+    "wrong_agent_or_skill": 0.006493506493506494,
+    "missing_node": 0.032467532467532464,
+    "extra_call": 0.012987012987012988,
+    "order_violation": 0.14285714285714285,
+    "bad_ref": 0.012987012987012988,
+    "bad_args": 0.44805194805194803,
+    "format_error": 0.006493506493506494
+   }
+  },
+  "single": {
+   "episodes": 30,
+   "runs": 120,
+   "k": 4,
+   "success": 0.9,
+   "pass^k": 0.8666666666666667,
+   "pass@k": 0.9333333333333333,
+   "node_precision": 1.0,
+   "node_recall": 1.0,
+   "node_f1": 1.0,
+   "edge_acc": 1.0,
+   "arg_score": 0.9063619852369852,
+   "format_error_rate": 0,
+   "format_errors_per_turn": 0.0,
+   "success_std_runs": 0.02357022603955158,
+   "success_std_episode": 0.03333333333333333,
+   "failures": {
+    "bad_args": 0.1
+   }
+  }
+ },
+ "infra_error_runs": 5,
+ "usage": {
+  "prompt": 4069379,
+  "completion": 370993,
+  "reasoning": 299818,
+  "infra_errors": 5
+ },
+ "latency_per_call_s": {
+  "mean": 4.43,
+  "p50": 2.83,
+  "p95": 12.41,
+  "calls": 1238
+ },
+ "model": "google/gemini-3.8-flash",
+ "seconds": 373.6
+}

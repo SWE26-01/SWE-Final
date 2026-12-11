@@ -12,6 +12,7 @@ One module for evaluation and the RL reward, so both score the same way:
     episode_metrics(episode, call_log, end_reason, final_reply, format_errors=0) -> (metrics, nodes, edges, failures)
     step_reward(completion, state, episode)        -> (reward, details)
     gold_trajectory(episode, run_seed=0, cards=None) -> gold turns; oracle_policy(...) replays them
+    aggregate_runs(runs)                           -> stability report (success, pass^k, pass@k, ...) by domain/type
 
 A parsed call is a dict {"id", "name", "arguments", "error"}: `arguments` is a dict (None only when an OpenAI
 `arguments` string is not a JSON object), `error` is None or a short code (the call is then malformed).
@@ -25,6 +26,7 @@ import hashlib
 import json
 import os
 import re
+import statistics
 import string
 import sys
 import unicodedata
@@ -131,6 +133,11 @@ def stable_hex(episode_id: str, key: str, run_seed: Any) -> str:
 
 def default_max_turns(episode: dict) -> int:
     return len(episode["nodes"]) + 3
+
+
+def graph_type(episode: dict) -> str | None:
+    """single | chain | dag: the episode's own graph type, else TaskBench's."""
+    return episode.get("type") or (episode.get("source") or {}).get("type")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -308,10 +315,10 @@ def parse_openai_message(msg: Any) -> tuple[list[dict], str, bool]:
             call["raw_arguments"] = raw
             try:
                 v = json.loads(raw)
+                if not isinstance(v, dict):
+                    v, call["error"] = None, "arguments_not_object"
             except ValueError:
                 v, call["error"] = None, "bad_json"
-            if v is not None and not isinstance(v, dict):
-                v, call["error"] = None, "arguments_not_object"
             call["arguments"] = v
         else:
             call["arguments"], call["error"] = None, "arguments_not_object"
@@ -701,7 +708,7 @@ class EpisodeRunner:
             episode, mock.log, end_reason, final_reply, len(format_error_turns))
         metrics["turns"] = turns
         return {"episode_id": episode["id"], "domain": episode.get("domain"),
-                "type": (episode.get("source") or {}).get("type"), "run_seed": run_seed, "max_turns": max_turns,
+                "type": graph_type(episode), "run_seed": run_seed, "max_turns": max_turns,
                 "turns": turns, "end_reason": end_reason, "final_reply": final_reply,
                 "format_error_turns": format_error_turns, "metrics": metrics, "nodes": node_detail,
                 "edges": edge_detail, "failures": failures, "calls": mock.log, "other_calls": mock.other,
@@ -714,8 +721,9 @@ class EpisodeRunner:
 def gold_trajectory(episode: dict, run_seed: Any = 0, cards: list[dict] | None = None) -> list[dict]:
     """Gold turns: each turn asks the whole frontier (unmatched nodes whose predecessors have completed).
 
-    Returns [{"turn", "frontier", "completed" (before the turn: {"k": {"turn", "ref"}}), "messages": [assistant
-    message calling the frontier (OpenAI format, JSON-string arguments), its tool messages]}]. Refs come from
+    Returns [{"turn", "frontier", "completed" (before the turn: {"k": {"turn", "ref"}}), "added" (this turn's
+    nodes, same shape), "messages": [assistant message calling the frontier (OpenAI format, JSON-string arguments),
+    its tool messages]}]. A "<node-k>" inside a longer text value is replaced by the ref as well. Refs come from
     MockA2A with the same seed, so they equal the refs a run with run_seed issues. Raises ValueError when the
     graph has a cycle or a gold call does not match its own node (a data or scoring bug).
     """
@@ -756,6 +764,7 @@ def gold_trajectory(episode: dict, run_seed: Any = 0, cards: list[dict] | None =
             results.append({"role": "tool", "tool_call_id": cid, "content": result})
         turns.append({"turn": t, "frontier": frontier,
                       "completed": {str(k): dict(v) for k, v in sorted(completed.items())},
+                      "added": {str(k): dict(v) for k, v in sorted(new.items())},
                       "messages": [{"role": "assistant", "content": None, "tool_calls": tool_calls}] + results})
         completed.update(new)
     return turns
@@ -830,9 +839,53 @@ def step_reward(completion: Any, state: dict, episode: dict) -> tuple[float, dic
     return float(reward), details
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Stability report (SPEC 4)
+# ---------------------------------------------------------------------------------------------------------------
+_MEAN_KEYS = ("node_precision", "node_recall", "node_f1", "edge_acc", "arg_score")
+
+
+def _summarize(runs: list[dict]) -> dict:
+    by_ep: dict[str, list[dict]] = {}
+    for r in runs:
+        by_ep.setdefault(r["episode_id"], []).append(r)
+    per_ep = [[bool(x["metrics"]["success"]) for x in v] for v in by_ep.values()]
+    k = max(len(v) for v in per_ep)
+    run_rates = [statistics.mean(v[i] for v in per_ep if len(v) > i) for i in range(k)]
+    turns = sum(r["metrics"].get("turns", r.get("turns", 0)) for r in runs)
+    fails = Counter(f for r in runs for f in r.get("failures", []))
+    out = {
+        "episodes": len(by_ep), "runs": len(runs), "k": k,
+        "success": statistics.mean(x for v in per_ep for x in v),
+        "pass^k": statistics.mean(all(v) for v in per_ep),
+        "pass@k": statistics.mean(any(v) for v in per_ep),
+        **{key: statistics.mean(r["metrics"][key] for r in runs) for key in _MEAN_KEYS},
+        "format_error_rate": statistics.mean(r["metrics"]["format_errors"] > 0 for r in runs),
+        "format_errors_per_turn": (sum(r["metrics"]["format_errors"] for r in runs) / turns) if turns else 0.0,
+        # std over the k runs of the success rate, and mean over episodes of the std of its own k successes
+        "success_std_runs": statistics.pstdev(run_rates) if k > 1 else 0.0,
+        "success_std_episode": statistics.mean(statistics.pstdev(v) if len(v) > 1 else 0.0 for v in per_ep),
+        "failures": {f: n / len(runs) for f, n in sorted(fails.items(), key=lambda kv: FAILURE_REASONS.index(kv[0]))},
+    }
+    return out
+
+
+def aggregate_runs(runs: list[dict]) -> dict:
+    """Stability report over EpisodeRunner.run results of one model and one setting (e.g. the k = 3 runs at
+    temperature 0.7; report the temperature-0 run as a separate call). Runs of one episode are taken in list
+    order. Returns {"all": {...}, "by_domain": {domain: {...}}, "by_type": {single|chain|dag: {...}}} with mean
+    success, pass^k, pass@k, mean node/edge/arg scores, format-error rate, success std and failure-reason rates."""
+    if not runs:
+        return {"all": {}, "by_domain": {}, "by_type": {}}
+    group = lambda key: {g: _summarize([r for r in runs if r.get(key) == g])  # noqa: E731
+                         for g in sorted({r.get(key) for r in runs}, key=str)}
+    return {"all": _summarize(runs), "by_domain": group("domain"), "by_type": group("type")}
+
+
 __all__ = [
     "SYSTEM_PROMPT", "TOOLS", "TOOL_NAMES", "FAILURE_REASONS", "GOLD_REPLY", "build_messages", "to_template_messages",
     "load_cards", "MockA2A", "parse_qwen_tool_calls", "parse_openai_message", "EpisodeRunner", "value_sim", "arg_f1",
     "normalize_text", "normalize_tokens", "match_node", "predecessors", "episode_metrics", "step_reward",
-    "gold_trajectory", "oracle_policy", "default_max_turns", "stable_hex", "output_kind",
+    "gold_trajectory", "oracle_policy", "default_max_turns", "graph_type", "stable_hex", "output_kind",
+    "aggregate_runs",
 ]

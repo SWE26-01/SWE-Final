@@ -288,7 +288,7 @@ def make_episode(domain: str, raw_id: str, raw_type: str, request: str, nodes: l
                        "file": SOURCE_FILE},
             "request": request, "nodes": nodes, "edges": [list(e) for e in edges],
             "signature": signature(domain, nodes, edges), "type": graph_type(len(nodes), edges),
-            "flags": flags}
+            "flags": list(dict.fromkeys(flags))}
 
 
 def reorder(nodes: list[dict], edges, order: list[int]):

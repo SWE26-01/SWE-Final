@@ -1,0 +1,170 @@
+{
+ "all": {
+  "episodes": 100,
+  "runs": 400,
+  "k": 4,
+  "success": 0.515,
+  "pass^k": 0.44,
+  "pass@k": 0.57,
+  "node_precision": 0.9104166666666667,
+  "node_recall": 0.87875,
+  "node_f1": 0.8874431818181818,
+  "edge_acc": 0.8189226190476191,
+  "arg_score": 0.7735173690970518,
+  "format_error_rate": 0.005,
+  "format_errors_per_turn": 0.0017467248908296944,
+  "success_std_runs": 0.02291287847477922,
+  "success_std_episode": 0.05830127018922193,
+  "failures": {
+   "wrong_agent_or_skill": 0.0425,
+   "missing_node": 0.185,
+   "extra_call": 0.005,
+   "order_violation": 0.095,
+   "bad_ref": 0.0225,
+   "bad_args": 0.2875,
+   "format_error": 0.005
+  }
+ },
+ "by_domain": {
+  "dailylifeapis": {
+   "episodes": 50,
+   "runs": 200,
+   "k": 4,
+   "success": 0.33,
+   "pass^k": 0.3,
+   "pass@k": 0.36,
+   "node_precision": 0.94,
+   "node_recall": 0.8795833333333334,
+   "node_f1": 0.8970476190476191,
+   "edge_acc": 0.7518452380952381,
+   "arg_score": 0.7209049530526312,
+   "format_error_rate": 0,
+   "format_errors_per_turn": 0.0,
+   "success_std_runs": 0.017320508075688763,
+   "success_std_episode": 0.02732050807568877,
+   "failures": {
+    "wrong_agent_or_skill": 0.02,
+    "missing_node": 0.18,
+    "order_violation": 0.185,
+    "bad_args": 0.47
+   }
+  },
+  "huggingface": {
+   "episodes": 50,
+   "runs": 200,
+   "k": 4,
+   "success": 0.7,
+   "pass^k": 0.58,
+   "pass@k": 0.78,
+   "node_precision": 0.8808333333333334,
+   "node_recall": 0.8779166666666667,
+   "node_f1": 0.8778387445887446,
+   "edge_acc": 0.886,
+   "arg_score": 0.8261297851414725,
+   "format_error_rate": 0.01,
+   "format_errors_per_turn": 0.003129890453834116,
+   "success_std_runs": 0.0374165738677394,
+   "success_std_episode": 0.08928203230275508,
+   "failures": {
+    "wrong_agent_or_skill": 0.065,
+    "missing_node": 0.19,
+    "extra_call": 0.01,
+    "order_violation": 0.005,
+    "bad_ref": 0.045,
+    "bad_args": 0.105,
+    "format_error": 0.01
+   }
+  }
+ },
+ "by_type": {
+  "chain": {
+   "episodes": 31,
+   "runs": 124,
+   "k": 4,
+   "success": 0.5887096774193549,
+   "pass^k": 0.45161290322580644,
+   "pass@k": 0.6774193548387096,
+   "node_precision": 0.8911290322580645,
+   "node_recall": 0.8286290322580645,
+   "node_f1": 0.8446044546850998,
+   "edge_acc": 0.728494623655914,
+   "arg_score": 0.7796331862646979,
+   "format_error_rate": 0.008064516129032258,
+   "format_errors_per_turn": 0.002325581395348837,
+   "success_std_runs": 0.05759216474631331,
+   "success_std_episode": 0.10209882288584182,
+   "failures": {
+    "wrong_agent_or_skill": 0.07258064516129033,
+    "missing_node": 0.2661290322580645,
+    "order_violation": 0.06451612903225806,
+    "bad_ref": 0.04032258064516129,
+    "bad_args": 0.16129032258064516,
+    "format_error": 0.008064516129032258
+   }
+  },
+  "dag": {
+   "episodes": 39,
+   "runs": 156,
+   "k": 4,
+   "success": 0.30128205128205127,
+   "pass^k": 0.28205128205128205,
+   "pass@k": 0.3333333333333333,
+   "node_precision": 0.9433760683760684,
+   "node_recall": 0.9086538461538461,
+   "node_f1": 0.9203823953823954,
+   "edge_acc": 0.751510989010989,
+   "arg_score": 0.7723246036170683,
+   "format_error_rate": 0.00641025641025641,
+   "format_errors_per_turn": 0.002070393374741201,
+   "success_std_runs": 0.02126041532279102,
+   "success_std_episode": 0.02392340261262101,
+   "failures": {
+    "wrong_agent_or_skill": 0.02564102564102564,
+    "missing_node": 0.1794871794871795,
+    "extra_call": 0.00641025641025641,
+    "order_violation": 0.19230769230769232,
+    "bad_ref": 0.02564102564102564,
+    "bad_args": 0.4807692307692308,
+    "format_error": 0.00641025641025641
+   }
+  },
+  "single": {
+   "episodes": 30,
+   "runs": 120,
+   "k": 4,
+   "success": 0.7166666666666667,
+   "pass^k": 0.6333333333333333,
+   "pass@k": 0.7666666666666667,
+   "node_precision": 0.8875,
+   "node_recall": 0.8916666666666667,
+   "node_f1": 0.8888888888888888,
+   "edge_acc": 1.0,
+   "arg_score": 0.7687482864811296,
+   "format_error_rate": 0,
+   "format_errors_per_turn": 0.0,
+   "success_std_runs": 0.037267799624996524,
+   "success_std_episode": 0.057735026918962574,
+   "failures": {
+    "wrong_agent_or_skill": 0.03333333333333333,
+    "missing_node": 0.10833333333333334,
+    "extra_call": 0.008333333333333333,
+    "bad_args": 0.16666666666666666
+   }
+  }
+ },
+ "infra_error_runs": 0,
+ "usage": {
+  "prompt": 6721673,
+  "completion": 280071,
+  "reasoning": 86309,
+  "infra_errors": 0
+ },
+ "latency_per_call_s": {
+  "mean": 1.65,
+  "p50": 1.48,
+  "p95": 3.04,
+  "calls": 1145
+ },
+ "model": "anthropic/claude-haiku-5.5",
+ "seconds": 125.8
+}
